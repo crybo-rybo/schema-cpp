@@ -7,7 +7,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <cstdint>
-#include <iterator>
 #include <memory>
 #include <scrydantic/scrydantic.hpp>
 #include <string>
@@ -75,16 +74,6 @@ struct NoArguments {};
   return scrydantic::Json{.text = std::move(text)};
 }
 
-// The tools of two bindings, the first's then the second's.
-template <typename Context>
-[[nodiscard]] std::vector<scrydantic::BoundTool<Context>>
-joined(std::vector<scrydantic::BoundTool<Context>> first,
-       std::vector<scrydantic::BoundTool<Context>> second) {
-  first.insert(first.end(), std::make_move_iterator(second.begin()),
-               std::make_move_iterator(second.end()));
-  return first;
-}
-
 // A tool built by hand, which answers its own name.
 [[nodiscard]] scrydantic::BoundTool<> named(std::string name) {
   scrydantic::BoundTool<> tool{.name = name};
@@ -142,8 +131,8 @@ static_assert(!invocable_by_name<const scrydantic::ToolSet<Session>, scrydantic:
 static_assert(noexcept(std::declval<scrydantic::ToolSet<Session>&>().release()));
 
 TEST_CASE("a tool set keeps its tools in the order it was given them") {
-  auto set = scrydantic::ToolSet<>::make(joined(
-      scrydantic::bind<^^room_tools>(), scrydantic::bind(std::make_shared<Counter>())));
+  auto set = scrydantic::ToolSet<>::make(scrydantic::bind<^^room_tools>(),
+                                         scrydantic::bind(std::make_shared<Counter>()));
 
   REQUIRE(set);
   CHECK(names_of(*set) == std::vector<std::string>{"look", "walk", "eat", "bump"});
@@ -236,8 +225,8 @@ TEST_CASE("a tool set tells the model which tools there are") {
 }
 
 TEST_CASE("a tool set refuses two tools of one name") {
-  const auto set = scrydantic::ToolSet<>::make(
-      joined(scrydantic::bind<^^room_tools>(), scrydantic::bind<^^room_tools>()));
+  const auto set = scrydantic::ToolSet<>::make(scrydantic::bind<^^room_tools>(),
+                                               scrydantic::bind<^^room_tools>());
 
   REQUIRE_FALSE(set);
   CHECK(set.error().message == R"(two tools are named "eat")");
@@ -392,11 +381,13 @@ TEST_CASE("several threads call one const tool set at once") {
   // it shares, as a const-callable handler must.
   auto calls = std::make_shared<std::atomic<std::int64_t>>(0);
   auto tools = scrydantic::bind<^^room_tools>();
-  tools.push_back(scrydantic::BoundTool<>{
-      .name = "count",
-      .invoke = scrydantic::bind_handler<NoArguments>(
-          [calls](NoArguments) { return calls->fetch_add(1) + 1; }),
-  });
+  tools.push_back(
+      scrydantic::make_tool<NoArguments>("count", "Count calls", [calls](NoArguments) {
+        return calls->fetch_add(1) + 1;
+      }));
+  CHECK(tools.back().input_schema.text == scrydantic::input_schema_v<NoArguments>);
+  REQUIRE(tools.back().output_schema);
+  CHECK(tools.back().output_schema->text == scrydantic::schema_v<std::int64_t>);
   auto made = scrydantic::ToolSet<>::make(std::move(tools));
   REQUIRE(made);
   const scrydantic::ToolSet<>& set = *made;

@@ -5,6 +5,8 @@
 // objects, std::monostate as null, where such a variant can stand in a model and
 // a tool, and every variant the compiler rejects, with its diagnostic.
 
+#include "mentions.hpp"
+
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
@@ -26,20 +28,6 @@ namespace {
 using scrydantic::DecodeOptions;
 using scrydantic::IssueKind;
 using scrydantic::Json;
-
-[[nodiscard]] consteval bool mentions(const std::string_view text,
-                                      const std::string_view fragment) {
-  for (std::size_t start = 0; start + fragment.size() <= text.size(); ++start) {
-    bool matched = true;
-    for (std::size_t index = 0; index < fragment.size() && matched; ++index) {
-      matched = text[start + index] == fragment[index];
-    }
-    if (matched) {
-      return true;
-    }
-  }
-  return false;
-}
 
 // "A string or a number": the id of a request.
 using Id = std::variant<std::int64_t, std::string>;

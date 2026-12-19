@@ -113,6 +113,7 @@ A type whose default value would be infinite, such as one that holds a plain
 Annotations are C++26 attributes of the form `[[= value]]`. A member or a
 function takes them before its declaration. A class takes them between `struct`
 and its name: `struct [[= scrydantic::skip_null]] Profile { ... };`.
+Annotation text used in schemas and tool descriptions must be valid UTF-8.
 
 | Annotation | Goes on | What it does |
 |---|---|---|
@@ -862,11 +863,27 @@ and checks its constraints and validators. If decoding fails for any reason —
 wrong JSON kind, out-of-range number, unknown enumerator, failed constraint or
 validator, or any issue inside a nested aggregate, container, map, variant, or
 transparent wrapper — the member keeps its default (or stays disengaged for a
-`skip_null` `std::optional`) with no partial mutation, and no issue is reported.
+`skip_null` `std::optional`) with no partial mutation. The failure stays out of the returned error.
 An absent member keeps its default and `null` disengages a `std::optional`, as
 they do without the annotation. On any other member `null` is a value that
 fails to decode, so the member keeps its default. A class validator on the
 enclosing struct still runs on the resulting object.
+
+To log recoveries separately, pass a callback to `decode`. It receives one
+`Error` per fallback, even if another field later fails. Missing fields do
+not trigger it. The reference is valid only during the callback.
+
+Use `error.message` for host logs. It includes any host-only validator details.
+Both `error.model_message` and the reasons in `error.issues` are model-safe.
+Each fallback reports up to `max_issues` with full paths. Both messages say
+when further issues were omitted.
+
+```cpp
+auto prefs = scrydantic::decode<Preferences>(text, {}, [](const scrydantic::Error& error) {
+  std::println("{}", error.message);
+});
+```
+
 Like `ignore_unknown` and `DecodeOptions`, `default_on_error` does not change
 `encode`, `encode_verbatim`, `schema_v`, `input_schema_v`, or `fields_v`.
 
@@ -1069,8 +1086,9 @@ std::string format(std::int64_t seconds, std::string zone = "UTC",
 // {"seconds":0,"with_date":true}     $.zone is required when "with_date" is given
 ```
 
-The schema does not state this rule, and it has no `default` for such a
-parameter, because reflection cannot read a default argument's value. If a tool
+The schema expresses this rule with `"dependentRequired":{"with_date":["zone"]}`.
+Each defaulted parameter after the first requires its predecessor. The schema
+omits `default` because reflection cannot read a default argument's value. If a tool
 has several independent optional arguments, or should publish its defaults,
 take an aggregate and give its members initializers.
 
@@ -1327,9 +1345,9 @@ that every binding of that pair sees it. C++ does not allow a specialization
 that some uses see and others do not, and a compiler does not have to report
 it.
 
-**Dispatching by name.** `ToolSet<Context>::make(tools)` gathers bound tools,
-such as the results of several `bind` calls, so a host can call them by the name
-the model used. It fails if two tools share a name, or if one has no handler.
+**Dispatching by name.** `ToolSet<Context>::make(first, ...)` accepts one or more
+vectors of bound tools, in order, so a host can call each tool by name.
+It fails if two tools share a name or if one has no handler.
 A name the set does not hold gets a refusal that lists the names it does, which
 `unknown_tool_error(name, known)` builds for a host that keeps its own table:
 
@@ -1394,21 +1412,13 @@ open_ticket(R"({"title":"Fix the lamp"})")->text; // 1
 open_ticket(R"({"title":"Oil the door"})")->text; // 2
 ```
 
-`bind_handler` returns the handler alone, so it carries no schema. To list such
-a tool, build the `BoundTool` yourself. `output_schema` may stay empty, or take
-the schema of what the callable returns:
+`make_tool` returns a `BoundTool` with both schemas inferred. As with a
+reflected function, `void` and `Status` omit the output schema and `Result<T>`
+uses the schema of `T`. Pass context and decode options as for `bind_handler`.
 
 ```cpp
-using scrydantic::Json;
-
-scrydantic::BoundTool<> tool{
-    .name = "open_ticket",
-    .description = "Open a ticket",
-    .input_schema = Json{.text = std::string{scrydantic::input_schema_v<Ticket>}},
-    .output_schema = Json{.text = std::string{scrydantic::schema_v<std::int64_t>}},
-    .invoke = scrydantic::bind_handler<Ticket>(
-        [next_id](Ticket) { return next_id->fetch_add(1); }),
-};
+auto tool = scrydantic::make_tool<Ticket>("open_ticket", "Open a ticket",
+    [next_id](Ticket) { return next_id->fetch_add(1); });
 ```
 
 `invoke` also takes a callable of your own that reads the JSON itself and

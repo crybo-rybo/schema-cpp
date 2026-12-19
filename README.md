@@ -84,9 +84,10 @@ Scrydantic is pre-1.0, so a minor release can change the API.
 ## Build and test
 
 ```sh
-cmake --workflow --preset dev    # configure, build, and run every test
-scripts/check.sh                 # formatting, static checks, and the tests
-scripts/format.sh --fix          # format the sources
+cmake --workflow --preset dev      # configure, build, and run development tests
+cmake --workflow --preset release  # also check compile-fail diagnostics
+scripts/check.sh                   # formatting, static checks, and the tests
+scripts/format.sh --fix            # format the sources
 ```
 
 Set `CXX` on the first configure if `g++` is not GCC 16.2. The other presets

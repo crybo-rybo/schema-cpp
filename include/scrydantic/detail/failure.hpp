@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <ranges>
 #include <scrydantic/decode_options.hpp>
 #include <scrydantic/error.hpp>
@@ -73,6 +74,7 @@ struct decode_report {
   std::vector<std::pair<std::size_t, std::string>> host_reasons{};
   bool stopped{};
   DecodeOptions options{};
+  std::optional<RecoveryHandler> on_recovery{};
   std::vector<spelled_value> spelled{};
 };
 
@@ -125,6 +127,10 @@ public:
 
   [[nodiscard]] const DecodeOptions& options() const noexcept {
     return report_->options;
+  }
+
+  [[nodiscard]] std::optional<RecoveryHandler> on_recovery() const noexcept {
+    return report_->on_recovery;
   }
 
   [[nodiscard]] std::size_t depth() const noexcept {

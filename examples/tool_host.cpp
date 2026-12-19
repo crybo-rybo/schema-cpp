@@ -179,11 +179,8 @@ constexpr Exchange exchanges[] = {
 } // namespace
 
 int main() {
-  auto bound = scrydantic::bind<^^unit_tools>();
-  for (auto& tool : scrydantic::bind(std::make_shared<Notebook>())) {
-    bound.push_back(std::move(tool));
-  }
-  const auto tools = scrydantic::ToolSet<>::make(std::move(bound));
+  const auto tools = scrydantic::ToolSet<>::make(
+      scrydantic::bind<^^unit_tools>(), scrydantic::bind(std::make_shared<Notebook>()));
   if (!tools) {
     std::cerr << tools.error().message << '\n';
     return 1;

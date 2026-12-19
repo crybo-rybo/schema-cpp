@@ -1,3 +1,5 @@
+#include "mentions.hpp"
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -319,26 +321,6 @@ static_assert(scrydantic::SupportedValue<Left>);
 static_assert(scrydantic::SupportedValue<TypedAlternative>);
 
 // ---- Diagnostics -------------------------------------------------------------
-
-namespace {
-
-// Index-based rather than string_view::find: under AddressSanitizer GCC 16 cannot
-// constant-fold find's null check on an interior pointer of a static string.
-[[nodiscard]] consteval bool mentions(const std::string_view text,
-                                      const std::string_view fragment) {
-  for (std::size_t start = 0; start + fragment.size() <= text.size(); ++start) {
-    bool matched = true;
-    for (std::size_t index = 0; index < fragment.size() && matched; ++index) {
-      matched = text[start + index] == fragment[index];
-    }
-    if (matched) {
-      return true;
-    }
-  }
-  return false;
-}
-
-} // namespace
 
 static_assert(mentions(scrydantic::supported_value_diagnostic<Outer>(),
                        "does not satisfy scrydantic::SupportedValue: "));
@@ -995,6 +977,9 @@ struct ByteKey {
 struct[[= scrydantic::tag{"t\xff"}]] ByteTag {
   std::int32_t value{};
 };
+
+static_assert(!scrydantic::SupportedValue<ByteKey> &&
+              !scrydantic::SupportedValue<ByteTag>);
 
 struct[[= scrydantic::tag{"plain"}]] PlainTag {
   std::string text{};

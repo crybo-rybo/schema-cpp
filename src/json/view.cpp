@@ -28,18 +28,22 @@ namespace {
 JsonView::JsonView(std::shared_ptr<const void> value) noexcept
     : value_(std::move(value)) {}
 
-Result<JsonView> JsonView::parse(const std::string_view text) {
+std::expected<JsonView, std::string>
+detail::json_node::parse(const std::string_view text) {
   auto document = detail::json::parse(text);
   if (!document) {
-    // Fixed phrase + input position; safe for model-facing errors.
-    auto message =
-        "JSON text is not valid: " + detail::json::describe(text, document.error());
-    return std::unexpected(
-        Error{.message = message, .model_message = std::move(message)});
+    return std::unexpected(detail::json::describe(text, document.error()));
   }
   auto owner = std::make_shared<const detail::json::Document>(std::move(*document));
   const detail::json::Value* const root = owner.get();
   return JsonView{std::shared_ptr<const void>{std::move(owner), root}};
+}
+
+Result<JsonView> JsonView::parse(const std::string_view text) {
+  return detail::json_node::parse(text).transform_error([](const std::string& reason) {
+    auto message = "JSON text is not valid: " + reason;
+    return Error{.message = message, .model_message = std::move(message)};
+  });
 }
 
 Result<JsonView> JsonView::parse(const Json& json) {

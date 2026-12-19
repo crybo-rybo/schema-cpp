@@ -200,7 +200,9 @@ TEST_CASE("a call ends after any of several trailing defaults") {
   REQUIRE(tools.size() == 1);
   const auto& join = tools[0].invoke;
   CHECK(tools[0].input_schema.text ==
-        R"({"additionalProperties":false,"properties":{)"
+        R"({"additionalProperties":false,)"
+        R"("dependentRequired":{"fourth":["third"],"third":["second"]},)"
+        R"("properties":{)"
         R"("first":{"type":"string"},"fourth":{"type":"string"},)"
         R"("second":{"type":"string"},"third":{"type":"string"}},)"
         R"("required":["first"],"type":"object"})");
@@ -234,10 +236,12 @@ TEST_CASE("a later default cannot be given without the ones before it") {
 TEST_CASE("a function whose every parameter has a default takes an empty object") {
   const auto tools = scrydantic::bind<^^sums::count>();
   REQUIRE(tools.size() == 1);
-  CHECK(tools[0].input_schema.text ==
-        R"({"additionalProperties":false,"properties":{"start":)" +
-            std::string{int32_schema} + R"(,"step":)" + std::string{int32_schema} +
-            R"(},"required":[],"type":"object"})");
+  CHECK(tools[0].input_schema.text == R"({"additionalProperties":false,)"
+                                      R"("dependentRequired":{"step":["start"]},)"
+                                      R"("properties":{"start":)" +
+                                          std::string{int32_schema} + R"(,"step":)" +
+                                          std::string{int32_schema} +
+                                          R"(},"required":[],"type":"object"})");
   CHECK(tools[0].invoke(json("{}"))->text == "11");
   CHECK(tools[0].invoke(json(R"({"start":1})"))->text == "2");
   CHECK(tools[0].invoke(json(R"({"start":1,"step":4})"))->text == "5");
@@ -279,7 +283,9 @@ TEST_CASE("a defaulted parameter keeps its annotations and its passing conventio
   const auto& pad = tools[0].invoke;
   CHECK(
       tools[0].input_schema.text ==
-      R"({"additionalProperties":false,"properties":{)"
+      R"({"additionalProperties":false,)"
+      R"("dependentRequired":{"margin":["fill"],"repeat":["margin"]},)"
+      R"("properties":{)"
       R"("fill":{"description":"What to pad with","maxLength":1,"minLength":1,"type":"string"},)"
       R"("line":{"type":"string"},)"
       R"("margin":{"additionalProperties":false,"properties":{"width":{"default":2,"type":"integer"}},"required":[],"type":"object"},)"
@@ -303,10 +309,12 @@ TEST_CASE("a defaulted parameter keeps its annotations and its passing conventio
 TEST_CASE("values after a context parameter keep their defaults") {
   const auto tools = scrydantic::bind<^^sums::greet, Session>();
   REQUIRE(tools.size() == 1);
-  CHECK(tools[0].input_schema.text ==
-        R"({"additionalProperties":false,"properties":{"greeting":{"type":"string"},)"
-        R"("times":)" +
-            std::string{int32_schema} + R"(},"required":[],"type":"object"})");
+  CHECK(tools[0].input_schema.text == R"({"additionalProperties":false,)"
+                                      R"("dependentRequired":{"times":["greeting"]},)"
+                                      R"("properties":{"greeting":{"type":"string"},)"
+                                      R"("times":)" +
+                                          std::string{int32_schema} +
+                                          R"(},"required":[],"type":"object"})");
   const Session session{.user = "ada"};
   CHECK(tools[0].invoke(session, json("{}"))->text == R"("hello ada;")");
   CHECK(tools[0].invoke(session, json(R"({"greeting":"hi"})"))->text == R"("hi ada;")");
@@ -372,7 +380,9 @@ TEST_CASE("the argument object holds a defaulted argument as an optional") {
   static_assert(std::same_as<decltype(Arguments::tip),
                              std::optional<std::optional<std::int32_t>>>);
   static constexpr std::string_view schema = scrydantic::input_schema_v<Arguments>;
-  CHECK(schema == R"({"additionalProperties":false,"properties":{"amount":)" +
+  CHECK(schema == R"({"additionalProperties":false,)"
+                  R"("dependentRequired":{"tip":["tax"]},)"
+                  R"("properties":{"amount":)" +
                       std::string{int32_schema} + R"(,"tax":)" +
                       std::string{int32_schema} + R"(,"tip":{"anyOf":[)" +
                       std::string{int32_schema} +

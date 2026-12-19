@@ -13,6 +13,7 @@
 #include <memory>
 #include <meta>
 #include <numeric>
+#include <ranges>
 #include <scrydantic/annotations.hpp>
 #include <scrydantic/bound_tool.hpp>
 #include <scrydantic/codec.hpp>
@@ -169,21 +170,33 @@ consteval std::meta::info toolbox_tools_of(const std::meta::info type,
 template <typename Args, typename Context = void, typename Handler>
 [[nodiscard]] ToolFunction<Context> bind_handler(Handler&& handler,
                                                  const DecodeOptions& options = {}) {
-  constexpr std::string_view arguments_problem =
-      detail::tool_arguments_diagnostic<Args>();
-  static_assert(arguments_problem.empty(), arguments_problem);
-  if constexpr (!arguments_problem.empty()) {
-    return {};
+  constexpr auto problem = detail::tool_handler_diagnostic<Handler, Args, Context>();
+  static_assert(problem.empty(), problem);
+  if constexpr (problem.empty()) {
+    return detail::make_tool_handler<Args, Context>(std::forward<Handler>(handler),
+                                                    options);
   } else {
-    constexpr std::string_view handler_problem =
-        detail::tool_handler_diagnostic<Handler, Args, Context>();
-    static_assert(handler_problem.empty(), handler_problem);
-    if constexpr (!handler_problem.empty()) {
-      return {};
-    } else {
-      return detail::make_tool_handler<Args, Context>(std::forward<Handler>(handler),
-                                                      options);
-    }
+    return {};
+  }
+}
+
+/// Binds a callable with the input and output schemas inferred from its signature.
+template <typename Args, typename Context = void, typename Handler>
+[[nodiscard]] BoundTool<Context>
+make_tool(std::string_view name, std::string_view description, Handler&& handler,
+          const DecodeOptions& options = {}) {
+  auto invoke = bind_handler<Args, Context>(std::forward<Handler>(handler), options);
+  if constexpr (ToolHandlerFor<Handler, Args, Context>) {
+    constexpr auto result =
+        detail::handler_return_type<std::decay_t<Handler>, Args, Context>();
+    return detail::bind_descriptor<Context>(
+        {.name = name,
+         .description = description,
+         .input_schema = input_schema_v<Args>,
+         .output_schema = detail::output_schema_of<result>()},
+        std::move(invoke));
+  } else {
+    return {};
   }
 }
 
@@ -269,6 +282,17 @@ public:
       return std::unexpected(detail::duplicate_tool_error(set.tools_[*duplicate].name));
     }
     return set;
+  }
+
+  /// Combines bindings in order, checking names across all groups.
+  template <typename... Groups>
+    requires(sizeof...(Groups) > 0 &&
+             (std::same_as<Groups, std::vector<BoundTool<Context>>> && ...))
+  [[nodiscard]] static Result<ToolSet> make(std::vector<BoundTool<Context>> first,
+                                            Groups... rest) {
+    first.reserve(first.size() + (rest.size() + ...));
+    (first.append_range(std::views::as_rvalue(rest)), ...);
+    return make(std::move(first));
   }
 
   /// Looks up a tool by exact name, or returns nullptr.
