@@ -22,59 +22,27 @@
 #include <variant>
 #include <vector>
 
-// Reflected encoding. The writer emits objects in canonical key order and strings
-// with canonical escapes directly, so the only parts of its output whose spelling
-// is a choice are numbers and spliced Json payloads; `spelling` makes that choice.
-// Every function here is reached only through an entry point that has already
-// checked the type against a value family.
-//
-// What the writer appends is JSON as the parser accepts it, by construction, so
-// no pass over the finished text checks it:
-//
-// - Structure, `true`, `false`, and `null` are the writer's own bytes.
-// - A number is std::to_chars' text of an integer or of a finite float or
-//   double, or the canonical spelling of one; a non-finite number is refused.
-// - A string is checked to be UTF-8 as it is escaped, and so is a map's key.
-//   Member keys, tags, and enumerator names are escaped at compile time, and
-//   checked then.
-// - A Json payload is read by the parser's own rules, with the arrays and
-//   objects open around it counted toward the depth limit.
-// - The writer refuses the array or object that would pass the depth limit.
-//
-// tests/codec/codec_tests.cpp holds the output to the parser's rules.
+// Reflected JSON encoder emitting canonical key order and validated UTF-8/depth.
 namespace scrydantic::detail {
 
-// How the writer spells floating-point numbers and spliced Json payloads.
-//
-// `verbatim` writes std::to_chars' shortest text of a number and splices a Json
-// payload byte for byte, after checking that it is JSON. Bound tool results use
-// it, as do hosts that must keep stored payload bytes as they are.
-//
-// `canonical` writes what canonicalizing the verbatim text would write, so
-// encode() needs no canonicalizing parse of the whole text.
-// tests/codec/codec_tests.cpp holds the two to the same bytes.
+// verbatim: to_chars floats & raw Json; canonical: matches JsonView::to_json().
 enum class spelling : std::uint8_t {
   verbatim,
   canonical,
 };
 
-// `depth` counts the arrays and objects open around `value`.
 template <typename Type, spelling Spelling = spelling::verbatim>
 [[nodiscard]] encode_result<void> write_value(std::string& output, const Type& value,
                                               std::size_t depth);
 
-// A recursive value can nest without bound, so the writer refuses the array or
-// object that the parser would refuse, before its own recursion can exhaust the
-// stack. The writers test the depth themselves and call this only to fail: an
-// encode_result<void> built and tested for every container cost 2% of an encode.
+// Callers check depth inline and call this only on failure (returning
+// encode_result<void> per container cost 2% on encode benchmarks).
 [[nodiscard]] inline std::unexpected<encode_failure> nested_too_deep() {
   return encode_fail("is an array or object nested more than " +
                      std::to_string(max_json_depth) +
                      " deep, so the value cannot be JSON");
 }
 
-// The two failures that are about the value as a whole. Their words say what a
-// check of the finished text would find, which is how they were first reported.
 [[nodiscard]] inline std::unexpected<encode_failure> not_utf8() {
   return encode_fail_whole("the value holds a string that is not valid UTF-8, so it "
                            "cannot be JSON");
@@ -86,9 +54,7 @@ template <typename Type, spelling Spelling = spelling::verbatim>
                            " deep, so it cannot be JSON");
 }
 
-// Whether the parser reads `text`, std::to_chars' spelling of a finite number,
-// as an integer: digits alone, after at most a '-', that fit uint64 when not
-// negative and int64 when negative. "-0" does not; it is the double -0.0.
+// True if std::to_chars text parses as a JSON integer (`-0` does not).
 [[nodiscard]] inline bool reads_as_integer(const std::string_view text) {
   if (text.find_first_of(".e") != std::string_view::npos) {
     return false;
@@ -105,11 +71,6 @@ template <typename Type, spelling Spelling = spelling::verbatim>
   return error == std::errc{} && end == last;
 }
 
-// The canonical spelling of a finite float or double whose shortest text is
-// `text`, as a canonicalizing parse of that text writes it: text the parser
-// reads as an integer keeps its digits, and anything else is respelled as the
-// double the text denotes. For a double that is the value itself, since its
-// shortest text round-trips; a float's text denotes the nearest double to it.
 template <std::floating_point Float>
 void append_canonical_float(std::string& output, const Float value,
                             const std::string_view text) {
@@ -121,7 +82,7 @@ void append_canonical_float(std::string& output, const Float value,
   if constexpr (std::same_as<Float, double>) {
     number = value;
   } else {
-    // Cannot fail: the text is std::to_chars' spelling of a finite float.
+    // Cannot fail: `text` is std::to_chars' output for a finite float.
     static_cast<void>(std::from_chars(text.data(), text.data() + text.size(), number));
   }
   append_canonical_json_number(output, number);
@@ -136,21 +97,14 @@ template <spelling Spelling, typename Number>
     }
   }
   if constexpr (Spelling == spelling::canonical && std::same_as<Number, double>) {
-    // Below 2^53 the canonical spelling of a double is the same whichever
-    // text std::to_chars would write for it: where that text is digits alone,
-    // they are the digits of a whole number that the canonical writer spells
-    // as that integer too. So the double is spelled once, not once here and
-    // again to respell it. From 2^53 up, std::to_chars decides, by length,
-    // whether the text reads back as an integer or as a double.
+    // Fast path below 2^53: format once without to_chars + respell.
     constexpr double max_exact_whole = 0x1p53;
     if (std::fabs(value) < max_exact_whole) {
       append_canonical_json_number(output, value);
       return {};
     }
   }
-  // Wide enough for any 64-bit integer and for the shortest round-trip form of any
-  // double (at most 24 characters), so to_chars cannot run out of room. With no
-  // precision argument it writes the shortest text that reads back as the value.
+  // 32 bytes fits any 64-bit integer or shortest round-trip double (<= 24 chars).
   std::array<char, 32> buffer{};
   const auto written =
       std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
@@ -163,7 +117,6 @@ template <spelling Spelling, typename Number>
   return {};
 }
 
-// A string is escaped and checked to be UTF-8 in one pass over it.
 [[nodiscard]] inline encode_result<void> write_string(std::string& output,
                                                       const std::string_view value) {
   if (!append_utf8_json_string(output, value)) [[unlikely]] {
@@ -172,9 +125,6 @@ template <spelling Spelling, typename Number>
   return {};
 }
 
-// Whether every enumerator of Enum has a JSON name that is UTF-8. An identifier
-// is, wherever the ordinary literal encoding is UTF-8; a scrydantic::name is
-// whatever bytes its literal holds, as a member's key is.
 template <typename Enum>
 inline constexpr bool utf8_names_v = std::ranges::all_of(
     declared_enumerators_v<Enum>,
@@ -194,11 +144,6 @@ template <typename Enum>
   return encode_fail("is not a declared enumerator value");
 }
 
-// A Json value is checked and then written byte for byte, or canonicalized; the
-// caller owns its verbatim spelling. `depth` arrays and objects are open around
-// it, and the ones it nests are counted on top of them, in the text that is
-// written: canonical text keeps only the last of an object's members of one
-// key, so it can be within the limit where the payload's own text is not.
 template <spelling Spelling>
 [[nodiscard]] encode_result<void>
 write_json_value(std::string& output, const Json& value, const std::size_t depth) {
@@ -214,9 +159,7 @@ write_json_value(std::string& output, const Json& value, const std::size_t depth
   if (validity == json_validity::valid) [[likely]] {
     return {};
   }
-  // Reading stopped where the payload nests too deep for where it stands, but
-  // it may not be JSON anywhere: it may nest too deep alone, or break another
-  // rule further on.
+  // Re-check standalone validity at depth > 0 so invalid JSON reports properly.
   if (validity == json_validity::too_deep && depth != 0 && is_valid_json(value.text)) {
     return text_too_deep();
   }
@@ -244,13 +187,7 @@ write_sequence(std::string& output, const Sequence& value, const std::size_t dep
   return {};
 }
 
-// A map is written as an object with its keys in canonical order, as every
-// object is. A std::map that iterates in that order (iterates_in_key_order) is
-// written as it stands; any other map has pointers to its entries sorted first,
-// which is the one allocation writing a map costs. Whatever a map's comparator
-// or hash, two of its keys are never the same string, so no key is written
-// twice. A key is the value's own text, so it is escaped and checked as a string
-// is.
+// Emits keys in canonical order directly if iterates_in_key_order, else sorts ptrs.
 template <spelling Spelling, typename Map>
 [[nodiscard]] encode_result<void> write_map(std::string& output, const Map& value,
                                             const std::size_t depth) {
@@ -302,8 +239,6 @@ template <spelling Spelling, typename Map>
   return {};
 }
 
-// Whether the keys of Type's members are UTF-8, and its tag and tag key too
-// when Tagged. A scrydantic::name, tag, or tag_key can hold any bytes.
 template <typename Type, bool Tagged>
 inline constexpr bool utf8_keys_v =
     (!Tagged ||
@@ -312,10 +247,6 @@ inline constexpr bool utf8_keys_v =
       return is_utf8(field.key_view());
     });
 
-// Tagged is true when the object is a tagged variant alternative, whose tag
-// member joins its members at its lexical position: before the first key that
-// sorts after it, or last. A field that a flattened member declares is written
-// at its own key's position like any other, from where it is stored.
 template <typename Type, bool Tagged, spelling Spelling>
 [[nodiscard]] encode_result<void> write_object(std::string& output, const Type& value,
                                                const std::size_t depth) {
@@ -333,9 +264,9 @@ template <typename Type, bool Tagged, spelling Spelling>
     }
     first = false;
   };
+  // Unused when Tagged is false.
   [[maybe_unused]] bool tag_pending = Tagged;
   [[maybe_unused]] const auto write_tag = [&] {
-    // Discarded for an untagged object, which has no tag member to spell.
     if constexpr (Tagged) {
       if (tag_pending) {
         separate();
@@ -373,10 +304,6 @@ template <typename Type, bool Tagged, spelling Spelling>
   return {};
 }
 
-// A variant is written as the alternative it holds: a tagged one as its object
-// with the tag, a std::monostate as null, and any other as its type is written
-// anywhere. Nothing marks which alternative it was but the tag and the value's
-// own kind, which is what the checks make enough to read it back by.
 template <spelling Spelling, typename Variant>
 [[nodiscard]] encode_result<void>
 write_variant(std::string& output, const Variant& value, const std::size_t depth) {
@@ -408,7 +335,6 @@ write_optional(std::string& output, const Optional& value, const std::size_t dep
   return write_value<typename Optional::value_type, Spelling>(output, *value, depth);
 }
 
-// An indirect is written as the value it owns, which a move leaves it without.
 template <spelling Spelling, typename Indirect>
 [[nodiscard]] encode_result<void>
 write_indirect(std::string& output, const Indirect& value, const std::size_t depth) {
@@ -461,14 +387,7 @@ encode_result<void> write_value(std::string& output, const Type& value,
   }
 }
 
-// Encodes a value checked against a family. Failures are host-only diagnostics,
-// with no model_message: the value is the program's own, not the model's. They
-// are rooted at `$`, but for a string that is not UTF-8 and for Json payloads
-// that nest too deep where they stand, which are reported of the whole value.
-// The text is valid JSON, as the top of this file explains.
-//
-// `Type` may be a reference or cv-qualified, as `encode<T>(value)` with a
-// forwarded T makes it; the writer sees the value type alone.
+// `Type` is cv/ref-stripped for value writers; failures are host-only.
 template <typename Type, spelling Spelling = spelling::verbatim>
 [[nodiscard]] Result<Json> encode_value(const Type& value) {
   std::string output{};

@@ -14,10 +14,7 @@
 namespace scrydantic {
 namespace {
 
-// Whether `key` is an ASCII identifier, the keys a path spells in dot shorthand.
-// Keys default to C++ member names, so this covers the common case; RFC 9535's
-// shorthand also admits non-ASCII letters, but quoting every other key keeps the
-// rule one sentence long.
+// ASCII identifier check for RFC 9535 dot shorthand (others are bracket-quoted).
 [[nodiscard]] bool is_identifier(const std::string_view key) noexcept {
   const auto starts_word = [](const char character) {
     return (character >= 'a' && character <= 'z') ||
@@ -30,7 +27,6 @@ namespace {
          std::ranges::all_of(key, continues_word);
 }
 
-// Appends one segment of a path: `.key`, `["key"]`, or `[index]`.
 struct segment_writer {
   std::string& text;
 
@@ -52,8 +48,7 @@ struct segment_writer {
   }
 };
 
-// Whether a tool name reads as one word in a list: ASCII letters, digits, `_`,
-// `-`, and `.`, and at least one of them. None of them is the list's own `, `.
+// True if `name` contains only [A-Za-z0-9_.-] and can appear unquoted in a list.
 [[nodiscard]] bool is_plain_tool_name(const std::string_view name) noexcept {
   constexpr auto is_plain = [](const char character) {
     return (character >= 'a' && character <= 'z') ||

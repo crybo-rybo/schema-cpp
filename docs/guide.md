@@ -786,7 +786,12 @@ broken.error().message;
 
 Tool arguments that are not JSON fail the same way, as
 `tool arguments are not valid JSON: ...`, and so does `JsonView::parse`, as
-`JSON text is not valid: ...`. Its documentation lists the reasons.
+`JSON text is not valid: ...`. The reason is one of `empty input`,
+`unexpected end of input`, `unexpected text after the value`, `expected a value`,
+`expected a string key`, `expected ':'`, `expected ',' or ']'`,
+`expected ',' or '}'`, `expected a digit`, `number out of range`,
+`unterminated string`, `unescaped control character`, `invalid escape`,
+`invalid UTF-8`, and `nesting deeper than 256`.
 
 **Decoding text-only sources.** Some sources carry every value as text: the
 variables of a URL, the fields of a form, environment variables, command-line

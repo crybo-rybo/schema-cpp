@@ -23,9 +23,6 @@
 
 namespace scrydantic::detail {
 
-// The three value families. They share one checker. Encoding only reads a value,
-// so `encodable` alone admits std::string_view and a value that cannot be stored.
-// Only `supported` has a schema, so it alone needs a name for each definition.
 enum class value_family : std::uint8_t {
   supported,
   encodable,
@@ -36,8 +33,6 @@ consteval std::string at_path(const std::string& path, const std::string& text) 
   return path.empty() ? text : path + ": " + text;
 }
 
-// Decoding default-constructs a value, move-assigns decoded parts into it, and
-// returns it by move.
 inline constexpr std::string_view unstorable_reason =
     "must be default-constructible, move-constructible, and move-assignable";
 
@@ -53,9 +48,6 @@ consteval bool is_qualified(const std::meta::info type) {
          std::meta::is_const_type(dealiased) || std::meta::is_volatile_type(dealiased);
 }
 
-// Why the schema whose definitions are `definitions` cannot give each its own
-// name, as the object of "has", or empty when it can. Sorted by name, two
-// definitions that share one are adjacent.
 consteval std::string
 definition_names_problem(const std::vector<schema_node>& definitions) {
   struct named_definition {
@@ -83,11 +75,7 @@ definition_names_problem(const std::vector<schema_node>& definitions) {
   return {};
 }
 
-// The name a diagnostic gives an annotation of Scrydantic's own, such as
-// "scrydantic::range", or empty for anyone else's. The test is the namespace
-// the annotation's type is declared in, not a list of today's annotations, so
-// one added later is covered wherever this is asked. The name is the type's, so
-// skip_null is "scrydantic::skip_null_t".
+// Matches scrydantic namespace membership so new annotations are checked automatically.
 consteval std::string own_annotation_name(const std::meta::info annotation) {
   const auto type = plain_type(std::meta::type_of(annotation));
   if (!std::meta::has_parent(type) || std::meta::parent_of(type) != (^^::scrydantic)) {
@@ -99,16 +87,11 @@ consteval std::string own_annotation_name(const std::meta::info annotation) {
                                                  : type));
 }
 
-// Explains why a type is outside a value family. The empty string means it is
-// inside. The text names the offending member or element by its C++ path, and it
-// is what the static_assert at every reflected entry point prints, so a rejected
-// type fails with the reason rather than with an unsatisfied constraint.
+// Returns empty string if valid, or diagnostic text for static_assert.
 class value_checker {
 public:
   explicit consteval value_checker(const value_family family) : family_{family} {}
 
-  // The shape of `type` first, then whether its recursion ends, and last, for a
-  // type with a schema, whether that schema can name each of its definitions.
   consteval std::string check_root(const std::meta::info type) {
     if (auto text = check(type, {}); !text.empty()) {
       return text;
@@ -120,12 +103,6 @@ public:
                                               : std::string{};
   }
 
-  // A function parameter that a synthesized argument object holds as a member,
-  // annotated as the parameter is. That object does not exist until its
-  // parameters have passed, so the parameter is checked in the member's place:
-  // its annotations and its constraints as a member's, by the member's own
-  // checks, and its type as a root. The text names no path; the caller names
-  // the parameter.
   consteval std::string check_parameter(const std::meta::info parameter) {
     if (auto text = check_member_annotations(parameter, {}); !text.empty()) {
       return text;
@@ -143,21 +120,14 @@ public:
 private:
   struct reached_aggregate {
     std::meta::info type{};
-    // Where the shape check first reached the aggregate.
     std::string path{};
   };
 
   value_family family_;
-  // Every aggregate the shape check has reached, in order. Each is checked where
-  // it is first reached and nowhere else, so a recursive aggregate ends its own
-  // walk, and an aggregate that many members share is not walked again.
   std::vector<reached_aggregate> reached_{};
-  // The construction walk's aggregates: those it is inside, and those it has
-  // finished. It finishes each once, so it visits every link once.
   std::vector<std::meta::info> constructing_{};
   std::vector<std::meta::info> constructed_{};
-  // Transparent wrappers currently open with no plain aggregate in between, to
-  // reject transparent-only recursion (which has no object node for $defs).
+  // Rejects transparent-only cycles (which lack an aggregate node for $defs).
   std::vector<std::meta::info> active_transparent_{};
 
   [[nodiscard]] consteval bool decodes() const {
@@ -190,8 +160,6 @@ private:
            owned_text(std::meta::identifier_of(member));
   }
 
-  // A field is named from the object down, through the flattened members that
-  // lead to it: "page.next_cursor".
   static consteval std::string field_name(const declared_field& field) {
     std::string name{};
     for (const auto flattened : field.path) {
@@ -207,10 +175,7 @@ private:
     return (path.empty() ? display(owner) + "::" : path + ".") + field_name(field);
   }
 
-  // The fields of `type` that have a key. Every member of `type` has passed its
-  // check by the time this is asked, but a flattened class may not have: in a
-  // recursive model it can still be mid-check, with an unnamed member that the
-  // check has yet to reach and report.
+  // Skips unnamed members on in-progress flattened classes until check_member runs.
   static consteval std::vector<declared_field>
   keyed_fields(const std::meta::info type) {
     auto fields = declared_fields_of(type);
@@ -225,14 +190,11 @@ private:
     return (path.empty() ? display(container) : path) + "[]";
   }
 
-  // The value under any key of a map, as "[]" is any element of an array.
   static consteval std::string entry_path(const std::string& path,
                                           const std::meta::info map) {
     return (path.empty() ? display(map) : path) + "{}";
   }
 
-  // A nested alternative is named after the variant's path ("Doc::blocks[]<Text>");
-  // a root one starts its own ("Text::body").
   static consteval std::string alternative_path(const std::string& path,
                                                 const std::meta::info alternative) {
     return path.empty() ? std::string{} : path + "<" + display(alternative) + ">";
@@ -254,10 +216,7 @@ private:
     }
   }
 
-  // `shown` is the reflection as the checker received it, so an alias the
-  // reflection still carries is printed as spelled rather than dealiased. GCC's
-  // type_of already dealiases member types, so a member's std::chrono::seconds is
-  // printed as the duration specialization it names.
+  // `shown` preserves top-level aliases; GCC's type_of dealiases member types.
   static consteval std::string unsupported(const std::meta::info shown,
                                            const std::string& path) {
     const auto type = plain_type(shown);
@@ -265,7 +224,7 @@ private:
       if (!is_character_type(type)) {
         return problem(path, shown, "is wider than 64 bits");
       }
-      // std::int8_t and std::uint8_t are these two, so they cannot be told apart.
+      // int8_t/uint8_t alias signed/unsigned char.
       return problem(path, shown,
                      type == (^^signed char) || type == (^^unsigned char)
                          ? "is a character type, as std::int8_t and std::uint8_t "
@@ -327,10 +286,6 @@ private:
     return check_enumerator_names(type, path);
   }
 
-  // An enum takes the annotations that name its enumerators or describe its
-  // schema, and no other of Scrydantic's. As for an enumerator, the test is the
-  // namespace the annotation's type is declared in, so one added later is
-  // rejected here until an enum gives it a meaning.
   static consteval std::string check_enum_annotations(const std::meta::info type,
                                                       const std::string& path) {
     for (const auto annotation : std::meta::annotations_of(type)) {
@@ -352,11 +307,6 @@ private:
     return {};
   }
 
-  // An enumerator takes scrydantic::name and scrydantic::title and no other
-  // annotation of Scrydantic's, since nothing reads one there. The test is the
-  // namespace the annotation's type is declared in, not a list of today's
-  // annotations, so one added later is rejected here until an enumerator gives
-  // it a meaning.
   static consteval std::string
   check_enumerator_annotations(const std::meta::info enumerator,
                                const std::string& path) {
@@ -399,12 +349,9 @@ private:
     return {};
   }
 
-  // Two enumerators with one JSON name would make that string decode to
-  // whichever is declared first, as two members with one key would write it twice.
   static consteval std::string check_enumerator_names(const std::meta::info type,
                                                       const std::string& path) {
     const auto enumerators = std::meta::enumerators_of(type);
-    // Each name is asked for once, since under a rename_all it is derived.
     std::vector<std::string_view> names{};
     for (const auto enumerator : enumerators) {
       names.push_back(json_name_of(enumerator));
@@ -454,8 +401,6 @@ private:
       const auto reason = null_problem(element);
       return reason.empty() ? check(element, path) : problem(path, type, reason);
     }
-    // An indirect is the value it owns, on the wire and in the schema, so it adds
-    // nothing to the path.
     if (kind == value_kind::indirect) {
       return kind_of(element) == value_kind::optional
                  ? problem(path, type,
@@ -472,17 +417,11 @@ private:
     return check(element, element_path(path, type));
   }
 
-  // Why an optional of `element` would give null two meanings, as what the
-  // optional does; empty when null is the empty optional alone. A variant's
-  // std::monostate is null too: the schema would allow null twice, and decoding
-  // could only ever read it as the empty optional.
   static consteval std::string_view null_problem(const std::meta::info element) {
     if (kind_of(element) == value_kind::optional) {
       return "nests std::optional directly; one optional layer is the only "
              "nullable form";
     }
-    // A transparent wrapper is the value it holds, a variant included. It never
-    // holds an optional, which the checks of the wrapper refuse.
     const auto owned = owned_type(unwrap_transparent(element));
     if (kind_of(owned) == value_kind::variant &&
         alternative_of_kind(owned, alternative_kind::null) != std::meta::info{}) {
@@ -523,11 +462,6 @@ private:
     return reason.empty() ? reason : problem(path, type, reason);
   }
 
-  // Why `member` cannot be the sole member of the transparent wrapper `type`;
-  // empty when it can. The member has no key, so an annotation that names or
-  // omits one has nothing to apply to. A std::optional member would make the
-  // wrapper nullable without making it an optional: skip_null would not skip it,
-  // and a class would require it. The optional goes around the wrapper instead.
   static consteval std::string check_transparent_member(const std::meta::info type,
                                                         const std::meta::info member,
                                                         const std::string& path) {
@@ -595,7 +529,6 @@ private:
 
   consteval std::string check_aggregate(const std::meta::info type,
                                         const std::string& path) {
-    // Reached again, an aggregate is either still being checked or has passed.
     if (std::ranges::contains(reached_, type, &reached_aggregate::type)) {
       return {};
     }
@@ -614,8 +547,7 @@ private:
       }
     }
     active_transparent_ = saved_transparent;
-    // After the members, so a const member is reported as such rather than as
-    // the missing assignment it causes.
+    // Checked after members so const members report before unstorable.
     if (decodes() && !is_storable(type)) {
       return problem(path, type, unstorable_reason);
     }
@@ -630,7 +562,6 @@ private:
     if (annotation_count(type, ^^tag_key) > 1) {
       return problem(path, type, "has more than one scrydantic::tag_key annotation");
     }
-    // Each says something of the class's tag, so without one it says nothing.
     if (!has_annotation(type, ^^tag)) {
       if (has_annotation(type, ^^tag_key)) {
         return problem(path, type,
@@ -720,8 +651,6 @@ private:
     if (std::meta::is_bit_field(member)) {
       return at_path(here, "is a bit-field");
     }
-    // Encoding only reads, so an encode-only aggregate may borrow a value through
-    // a reference member, as it borrows text through std::string_view.
     if (decodes() && std::meta::is_reference_type(type)) {
       return at_path(here, "is a reference member, which decoding cannot assign");
     }
@@ -737,8 +666,6 @@ private:
     return check_member_value(member, here);
   }
 
-  // The member's type, then its constraints and validators, which take a value
-  // of that type.
   consteval std::string check_member_value(const std::meta::info member,
                                            const std::string& here) {
     if (auto text = check(value_type_of(member), here); !text.empty()) {
@@ -751,11 +678,6 @@ private:
     return reason.empty() ? reason : at_path(here, reason);
   }
 
-  // A flattened member is no member of the JSON object; its class's fields are.
-  // So its type is a class with fields to give, which leaves out a
-  // std::optional or std::indirect of one, and nothing describes a key or a
-  // value that it does not have. A constraint, skip_null, and emit_null never
-  // apply to a member of aggregate type, and are rejected as such.
   static consteval std::string check_flattened(const std::meta::info member,
                                                const std::string& here) {
     const auto type = std::meta::type_of(member);
@@ -808,10 +730,6 @@ private:
     return {};
   }
 
-  // Why default_on_error does not apply to a required `member`, and how to make
-  // it optional on input. A tool parameter has no default member initializer,
-  // and a default argument is rejected beside default_on_error, so only
-  // skip_null is left to it.
   static consteval std::string
   required_default_on_error_problem(const std::meta::info member) {
     if (std::meta::is_nonstatic_data_member(member)) {
@@ -859,13 +777,9 @@ private:
     return reason.empty() ? reason : at_path(here, reason);
   }
 
-  // Runs after every member passed, so each has an identifier and a valid key.
-  // The keys are those of the whole object, so a flattened member's fields may
-  // collide with the class's own and with another flattened member's.
   static consteval std::string check_keys(const std::meta::info type,
                                           const std::string& path) {
     const auto fields = keyed_fields(type);
-    // Each key is asked for once, since under a rename_all it is derived.
     std::vector<std::string_view> keys{};
     for (const auto& field : fields) {
       keys.push_back(json_key_of(field.member));
@@ -884,8 +798,6 @@ private:
     return {};
   }
 
-  // Each alternative alone, and then every two of them together: a variant is
-  // admitted when no JSON value could be read as either of two alternatives.
   consteval std::string check_variant(const std::meta::info type,
                                       const std::string& path) {
     const auto alternatives = alternatives_of(type);
@@ -906,13 +818,6 @@ private:
     return {};
   }
 
-  // Why some JSON value could be read as either of two alternatives of one
-  // variant, as the object of the variant; empty when none could. Alternatives
-  // of two kinds share no value: an integer and a floating-point alternative
-  // divide the numbers by the integer's range. Those of one kind share every
-  // value of it, but for two tagged aggregates, which share the objects of a
-  // tag that both carry. The tag is read under one key, so the two must name
-  // the same one, and an object without that key can be only one of them.
   static consteval std::string shared_value_problem(const std::meta::info left,
                                                     const std::meta::info right) {
     const auto kind = alternative_kind_of(left);
@@ -938,7 +843,6 @@ private:
                        owned_text(*tag_of(left)) + "\""
                  : std::string{};
     }
-    // An aggregate beside another is a tagged union that is missing a tag.
     if (kind == alternative_kind::object && kind_of(left) == value_kind::aggregate &&
         kind_of(right) == value_kind::aggregate) {
       const bool untagged_left = !is_tagged_alternative(left);
@@ -954,9 +858,6 @@ private:
            "aggregates that each carry a scrydantic::tag can share one";
   }
 
-  // Why a type whose kind_of() is `kind` has no JSON kind of its own to be
-  // selected by, as what follows "which"; empty for a type that is no supported
-  // value at all, which the shape check explains.
   static consteval std::string_view kindless_reason(const value_kind kind) {
     switch (kind) {
     case value_kind::json:
@@ -1011,16 +912,7 @@ private:
     return {};
   }
 
-  // Default construction builds every member, the value a std::indirect owns,
-  // every element of a non-empty std::array, and a variant's first alternative;
-  // it leaves a std::optional disengaged and a std::vector or a map empty.
-  // Decoding starts from a default-constructed value, so on a cycle of the
-  // former links alone it never ends. Encoding builds nothing, and the variant
-  // it is given may hold any alternative, but a value with such a cycle that
-  // passes through no variant is infinite or, through a reference, cyclic.
-  // Reflection cannot see what a default member initializer holds, so the walk
-  // assumes each member starts as its type's default. It starts from each
-  // aggregate the shape check reached, at the path it was reached by.
+  // Assumes default-constructed members (reflection cannot read member initializers).
   consteval std::string check_recursion() {
     for (const auto& [type, path] : reached_) {
       if (auto text = check_construction(type, path); !text.empty()) {
@@ -1058,7 +950,6 @@ private:
     return {};
   }
 
-  // Follows the links of `reflected` that every value of it fills.
   consteval std::string check_filled(const std::meta::info reflected,
                                      const std::string& path) {
     const auto type = plain_type(reflected);
@@ -1084,8 +975,6 @@ private:
     }
   }
 
-  // A schema writes each recursive aggregate once, under a name spelled from its
-  // type, so each must have a name of its own.
   static consteval std::string check_definition_names(const std::meta::info type) {
     std::vector<schema_node> start{};
     append_held_nodes(start, type);
@@ -1100,8 +989,6 @@ consteval std::string value_problem(const std::meta::info type,
   return value_checker{family}.check_root(type);
 }
 
-// Why a function parameter cannot be a member of a synthesized argument object;
-// empty when it can. See value_checker::check_parameter.
 consteval std::string parameter_value_problem(const std::meta::info parameter) {
   return value_checker{value_family::supported}.check_parameter(parameter);
 }
@@ -1111,7 +998,6 @@ consteval std::string tool_arguments_problem(const std::meta::info type) {
     return display(type) + " is cv-qualified or a reference; tool arguments are a "
                            "plain aggregate type";
   }
-  // A map does decode from one JSON object, so it is told what it lacks instead.
   if (kind_of(type) == value_kind::map) {
     return display(type) + " is a map, whose keys are data; tool arguments are a "
                            "plain aggregate, whose members name the arguments";
@@ -1128,8 +1014,6 @@ consteval std::string tool_arguments_problem(const std::meta::info type) {
   return value_problem(type, value_family::supported);
 }
 
-// Formats a rejection for static_assert. An empty view means the type satisfies
-// the concept.
 consteval std::string_view unsatisfied(const std::string_view subject,
                                        const std::string_view concept_name,
                                        const std::string& reason) {
@@ -1150,7 +1034,6 @@ template <typename Type> consteval std::string_view encodable_diagnostic() {
                      value_problem(^^Type, value_family::encodable));
 }
 
-// Decoding produces a value, so the target is a cv-unqualified object type.
 template <typename Type> consteval std::string_view decodable_diagnostic() {
   return unsatisfied(display(^^Type), "Decodable",
                      is_qualified(^^Type)
@@ -1163,9 +1046,6 @@ template <typename Type> consteval std::string_view tool_arguments_diagnostic() 
   return unsatisfied(display(^^Type), "ToolArguments", tool_arguments_problem(^^Type));
 }
 
-// The wire names of a reflected type, as keys_v and tags_v list them. Each
-// checks the type as encode() does, so a type outside Encodable fails with the
-// same diagnostic, and then reads the names the codec itself writes.
 template <typename Type> consteval std::string_view keys_diagnostic() {
   if constexpr (kind_of(^^Type) == value_kind::transparent) {
     return static_string(display(^^Type) +
@@ -1193,9 +1073,6 @@ template <typename Type> consteval auto object_keys() {
   }
 }
 
-// The data member behind each of those keys, as field_members_v lists them: the
-// member that declares the field, which for a field of a flattened member is a
-// member of the flattened class.
 template <typename Type> consteval auto object_field_members() {
   constexpr std::string_view problem = keys_diagnostic<Type>();
   static_assert(problem.empty(), problem);
@@ -1204,16 +1081,13 @@ template <typename Type> consteval auto object_field_members() {
   } else {
     constexpr auto fields = field_layouts_v<Type>;
     std::array<std::meta::info, fields.size()> members{};
-    // Written through an iterator: an empty std::array's operator[] is not
-    // constexpr in libstdc++, which a function that returns a reflection has to
-    // be, so indexing would not compile for a class without members.
+    // Uses transform instead of operator[]: empty std::array::operator[] is not
+    // constexpr in libstdc++.
     std::ranges::transform(fields, members.begin(), &field_layout::member);
     return members;
   }
 }
 
-// The indexes into keys_v<Type>, fields_v<Type>, and field_members_v<Type> of
-// the fields in declaration order, as declaration_order_v lists them.
 template <typename Type> consteval auto object_declaration_order() {
   constexpr std::string_view problem = keys_diagnostic<Type>();
   static_assert(problem.empty(), problem);
@@ -1231,8 +1105,6 @@ template <typename Type> consteval auto object_declaration_order() {
   }
 }
 
-// tags_v pairs a tag with every alternative, by index, so it is defined for a
-// variant whose every alternative carries one.
 template <typename Type> consteval std::string_view tags_diagnostic() {
   if constexpr (kind_of(^^Type) != value_kind::variant) {
     return static_string(display(^^Type) + " is not a std::variant, so it has no tags");
@@ -1267,9 +1139,6 @@ template <typename Type> consteval auto variant_tags() {
   }
 }
 
-// enumerators_v, enumerator_named(), and enumerator_name() check an enum as
-// encode() does, which is where an unscoped enum and two enumerators of one
-// name are refused.
 template <typename Type> consteval std::string_view enumerators_diagnostic() {
   if constexpr (kind_of(^^Type) != value_kind::enumeration) {
     return static_string(display(^^Type) +
@@ -1303,30 +1172,23 @@ template <typename Value> struct expected_traits<std::expected<Value, Error>> {
   using value_type = Value;
 };
 
-// A result that tells the model only that the call succeeded: `void`, or a
-// Status that may instead carry the handler's error. Either is sent as `{}`.
 consteval bool is_acknowledgment(const std::meta::info result) {
   const auto type = plain_type(result);
   return type == (^^void) || type == plain_type(^^Status);
 }
 
-// Whether a type, without references and cv-qualifiers, is a Result.
 consteval bool is_result_type(const std::meta::info result) {
   const auto type = plain_type(result);
   return is_specialization_of(type, ^^std::expected) &&
          plain_type(std::meta::template_arguments_of(type)[1]) == (^^Error);
 }
 
-// The value a tool's return type sends to the model, which is the type its
-// output schema describes: the value type of a Result, or else the type itself.
 consteval std::meta::info result_value_type(const std::meta::info result) {
   return is_result_type(result)
              ? std::meta::template_arguments_of(plain_type(result))[0]
              : result;
 }
 
-// Why a tool's return type cannot be sent to the model; empty when it can. The
-// text follows "returns", so it completes a sentence about the handler.
 consteval std::string result_type_problem(const std::meta::info result) {
   if (std::meta::is_reference_type(result)) {
     return "the reference " + display(result) + "; a reflected tool returns a value";
@@ -1350,21 +1212,14 @@ consteval std::string handler_result_problem(const std::string& handler) {
   return reason.empty() ? std::string{} : handler + " returns " + reason;
 }
 
-// A binding's call context: a handler or a tool function may take one, as its
-// leading parameter, by const reference. `void` means the binding has none.
 template <typename Context>
 concept with_context = !std::is_void_v<Context>;
 
-// Whether a handler accepts the context. A handler that does is invoked that way.
-// A handler is invoked as const, because the ToolFunction that stores it is.
 template <typename Callable, typename Context, typename Args>
 concept takes_context_first =
     with_context<Context> && std::invocable<const Callable&, const Context&, Args>;
 
-// Whether a handler can be invoked when it is not const, in either form. Asked
-// of one that cannot be invoked as const, it tells a mutable lambda, or a functor
-// whose call operator is not const, from a callable that takes other arguments.
-// A concept, so that `const Context&` is never formed for a void context.
+// Concept prevents forming `const Context&` when Context is void.
 template <typename Callable, typename Context, typename Args>
 concept invocable_when_not_const =
     std::invocable<Callable&, Args> ||
@@ -1394,9 +1249,7 @@ consteval std::string tool_handler_problem() {
                 !std::move_constructible<Callable>) {
     return handler + " cannot be stored: a handler must be move-constructible";
   } else if constexpr (takes_context_first<Callable, Context, Args>) {
-    // A handler that accepts the context is invoked that way, so its result type
-    // is the one that has to be encodable. Checking the plain form as well would
-    // accept a callable whose two arities disagree about their return.
+    // Check only the selected contextual overload so mismatched arities aren't masked.
     return handler_result_problem<
         std::invoke_result_t<const Callable&, const Context&, Args>>(handler);
   } else if constexpr (std::invocable<const Callable&, Args>) {

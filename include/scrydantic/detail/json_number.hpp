@@ -11,16 +11,9 @@
 #include <utility>
 #include <vector>
 
-// The canonical spelling of numbers, in code that also runs at compile time, so
-// that a generated schema writes a bound exactly as the JSON core's canonical
-// writer spells the same number at run time. The core reads a double's shortest
-// round-trip digits from std::to_chars, which is not constexpr for floating-point
-// types, so these functions find the same digits from the exact decimal values of
-// the double and of the two halfway points to its neighbours. They favour plain
-// arithmetic over speed, since a schema spells each of its bounds once.
+// Constexpr canonical double formatting matching std::to_chars.
 namespace scrydantic::detail {
 
-// The decimal digits of `value`.
 constexpr std::string decimal(std::uint64_t value) {
   std::string digits{};
   do {
@@ -31,21 +24,18 @@ constexpr std::string decimal(std::uint64_t value) {
   return digits;
 }
 
-// A non-negative number, `digits` times ten to the `exponent`. The first digit
-// is not zero, and zero has no digits.
+// Non-negative `digits * 10^exponent`, no leading zero; zero has empty digits.
 struct exact_decimal {
   std::string digits{};
   int exponent{};
 };
 
-// A natural number in base 10^9, least significant limb first.
 using decimal_limbs = std::vector<std::uint32_t>;
 
 inline constexpr std::uint32_t decimal_limb_base = 1'000'000'000U;
 
 constexpr void multiply(decimal_limbs& number, const std::uint32_t factor) {
-  // A limb is below 10^9 and the factor below 2^32, so the product and the
-  // carry fit in 64 bits.
+  // limb < 10^9 and factor < 2^32, so product + carry fits in uint64_t.
   std::uint64_t carry = 0;
   for (auto& limb : number) {
     const std::uint64_t product = (std::uint64_t{limb} * factor) + carry;
@@ -57,8 +47,7 @@ constexpr void multiply(decimal_limbs& number, const std::uint32_t factor) {
   }
 }
 
-// The exact value of mantissa * 2^exponent. A negative power of two is the same
-// power of five over a power of ten, so both directions only multiply.
+// Exact mantissa * 2^exponent; negative exponents multiply by 5^|e| over 10^|e|.
 constexpr exact_decimal dyadic_decimal(std::uint64_t mantissa, const int exponent) {
   if (mantissa == 0) {
     return {};
@@ -68,7 +57,7 @@ constexpr exact_decimal dyadic_decimal(std::uint64_t mantissa, const int exponen
     number.push_back(static_cast<std::uint32_t>(mantissa % decimal_limb_base));
   }
   const bool fraction = exponent < 0;
-  // 5^13 and 2^31 are the largest powers of each that fit in a factor.
+  // 5^13 and 2^31 are the largest powers fitting in uint32_t.
   const int step = fraction ? 13 : 31;
   const std::uint32_t base = fraction ? 5U : 2U;
   for (int remaining = fraction ? -exponent : exponent; remaining > 0;
@@ -94,7 +83,7 @@ constexpr std::strong_ordering compare(const exact_decimal& left,
   if (left.digits.empty() || right.digits.empty()) {
     return !left.digits.empty() <=> !right.digits.empty();
   }
-  // With no leading zeros, the position past the first digit orders magnitudes.
+  // Position past first digit orders magnitudes when there are no leading zeros.
   const auto left_top = std::ssize(left.digits) + left.exponent;
   const auto right_top = std::ssize(right.digits) + right.exponent;
   if (left_top != right_top) {
@@ -111,7 +100,6 @@ constexpr std::strong_ordering compare(const exact_decimal& left,
   return std::strong_ordering::equal;
 }
 
-// The first `count` digits of `value`, which has more, rounded down or up.
 constexpr exact_decimal rounded(const exact_decimal& value, const std::size_t count,
                                 const bool up) {
   exact_decimal result{
@@ -132,8 +120,6 @@ constexpr exact_decimal rounded(const exact_decimal& value, const std::size_t co
   return result;
 }
 
-// How the digits of `value` past the first `count`, of which there is at least
-// one, compare with half a unit of the last digit kept.
 constexpr std::strong_ordering remainder_against_half(const exact_decimal& value,
                                                       const std::size_t count) {
   const auto rest = std::string_view{value.digits}.substr(count);
@@ -145,8 +131,7 @@ constexpr std::strong_ordering remainder_against_half(const exact_decimal& value
              : std::strong_ordering::greater;
 }
 
-// The decimals that read back as one double: the open interval between the
-// halfway points to its neighbours, closed when ties to even round to it.
+// Open interval between neighbor midpoints; closed when tie-to-even rounds to it.
 struct round_trip_interval {
   exact_decimal lower{};
   exact_decimal upper{};
@@ -159,13 +144,10 @@ struct round_trip_interval {
   }
 };
 
-// A positive finite double as mantissa * 2^exponent.
 struct binary_value {
   std::uint64_t mantissa{};
   int exponent{};
-  // Whether the double below is half as far away as the one above, as it is at a
-  // power of two, except at the smallest normal, below which the spacing stays
-  // the same.
+  // True at powers of 2 above smallest normal, where lower neighbor is half as far.
   bool narrow_below{};
 };
 
@@ -180,15 +162,12 @@ constexpr binary_value binary_value_of(const double magnitude) {
   };
 }
 
-// The exact value of a positive finite double.
 constexpr exact_decimal exact_decimal_of(const double magnitude) {
   const auto binary = binary_value_of(magnitude);
   return dyadic_decimal(binary.mantissa, binary.exponent);
 }
 
-// The shortest decimal that reads back as `magnitude`, a positive finite double,
-// and of those the nearest, a tie going to an even last digit: the digits that
-// std::to_chars writes.
+// Shortest round-trip decimal (nearest, tie to even), matching std::to_chars.
 constexpr exact_decimal shortest_decimal(const double magnitude) {
   const auto [mantissa, exponent, narrow_below] = binary_value_of(magnitude);
   const round_trip_interval interval{
@@ -198,8 +177,7 @@ constexpr exact_decimal shortest_decimal(const double magnitude) {
       .closed = mantissa % 2U == 0U,
   };
   const auto value = dyadic_decimal(mantissa, exponent);
-  // Of all the decimals with `count` digits, the two around the value are the
-  // nearest to it, so if neither reads back as it, none does.
+  // Only the two `count`-digit decimals bracketing `value` can be nearest.
   for (std::size_t count = 1; count < value.digits.size(); ++count) {
     const auto down = rounded(value, count, false);
     const auto up = rounded(value, count, true);
@@ -217,11 +195,7 @@ constexpr exact_decimal shortest_decimal(const double magnitude) {
   return value;
 }
 
-// Appends a finite double as the JSON core's canonical writer spells it
-// (append_canonical_json_number): the shortest round-trip digits, laid out
-// positionally when the decimal exponent of the first digit is from -4 to 15
-// (0.0001, 1, 1234567890123456.8) and otherwise as `1.5E300` or `1E-5`. Zero is
-// `0` and negative zero `-0`.
+// Canonical double format (positional for exp -4..15, else `1.5E300`/`1E-5`; keeps -0).
 constexpr void append_canonical_double(std::string& output, const double value) {
   constexpr std::uint64_t sign_bit = std::uint64_t{1} << 63U;
   const auto bits = std::bit_cast<std::uint64_t>(value);

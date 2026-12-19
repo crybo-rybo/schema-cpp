@@ -14,15 +14,9 @@
 #include <utility>
 #include <vector>
 
-// The annotations that add a keyword to a schema and do nothing else: neither
-// encoding nor decoding reads them. A data member or a class carries them. One
-// resolution serves the family checks, which reject what cannot be written, and
-// the schema generator, which writes the rest.
+// Schema-only annotations (title, format, deprecated, keyword, keyword_string).
 namespace scrydantic::detail {
 
-// ---- Annotations -------------------------------------------------------------
-
-// The name a diagnostic gives one of these annotations, or empty for any other.
 consteval std::string_view extra_keyword_name(const std::meta::info annotation) {
   if (annotation_matches(annotation, ^^title)) {
     return "scrydantic::title";
@@ -42,21 +36,17 @@ consteval std::string_view extra_keyword_name(const std::meta::info annotation) 
   return {};
 }
 
-// A keyword or a keyword_string: an annotation that names its own keyword.
 consteval bool is_custom_keyword(const std::meta::info annotation) {
   return annotation_matches(annotation, ^^keyword) ||
          annotation_matches(annotation, ^^keyword_string);
 }
 
-// A custom keyword, or a shorthand annotation (format, deprecated) that emits a
-// fixed JSON Schema keyword and participates in duplicate-key checking with it.
+// Annotations emitting fixed or custom keys that participate in duplicate-key checks.
 consteval bool is_keyed_extra_annotation(const std::meta::info annotation) {
   return is_custom_keyword(annotation) || annotation_matches(annotation, ^^format) ||
          annotation_matches(annotation, ^^deprecated_t);
 }
 
-// The two texts of a custom keyword, read as annotation_text_v reads the one
-// text of an annotation that has one.
 template <auto Annotation>
 inline constexpr static_text keyword_key_v{Annotation.key.text,
                                            sizeof(Annotation.key.text) - 1};
@@ -76,9 +66,6 @@ consteval std::string_view keyword_key(const std::meta::info annotation) {
   return keyword_text(annotation, ^^keyword_key_v);
 }
 
-// The value a custom keyword has in a schema: the JSON of a keyword without the
-// whitespace between its tokens, or the text of a keyword_string as a JSON
-// string. Nothing for a keyword whose value is not JSON.
 consteval std::optional<std::string> keyword_value(const std::meta::info annotation) {
   const auto text = keyword_text(annotation, ^^keyword_value_v);
   if (annotation_matches(annotation, ^^keyword)) {
@@ -89,11 +76,7 @@ consteval std::optional<std::string> keyword_value(const std::meta::info annotat
   return value;
 }
 
-// Every keyword that a schema writer writes of its own accord, in some schema.
-// A custom keyword may use none of them, whatever schema it would join: what a
-// generated keyword says is the codec's promise, which no annotation changes,
-// and one fixed list makes that a rule that no member's type bends. A writer
-// that learns a new keyword adds it here.
+// Keywords emitted by schema.hpp; custom keyword annotations cannot shadow them.
 inline constexpr std::array<std::string_view, 24> reserved_keywords{
     "$defs",
     "$ref",
@@ -149,9 +132,6 @@ consteval std::string custom_keyword_problem(const std::meta::info annotation,
   return {};
 }
 
-// Why the schema of `entity`, a data member, class, or enum, cannot state what
-// these annotations of it say; empty when it can. The text follows the entity's
-// name.
 consteval std::string extra_keywords_problem(const std::meta::info entity) {
   if (annotation_count(entity, ^^title) > 1) {
     return "has more than one scrydantic::title annotation";
@@ -176,9 +156,6 @@ consteval std::string extra_keywords_problem(const std::meta::info entity) {
   return {};
 }
 
-// The keywords that these annotations of `entity` add to its schema, in no
-// particular order. Only an entity that has passed extra_keywords_problem gets
-// here, so each value is JSON.
 consteval std::vector<schema_keyword> extra_keywords(const std::meta::info entity) {
   std::vector<schema_keyword> keywords{};
   for (const auto annotation : std::meta::annotations_of(entity)) {

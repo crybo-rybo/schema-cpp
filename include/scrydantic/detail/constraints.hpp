@@ -21,17 +21,10 @@
 #include <utility>
 #include <vector>
 
-// Constraint annotations, resolved against the type of the member that carries
-// them. One resolution serves the family checks, which reject a constraint that
-// cannot hold; the schema generator, which writes it as JSON Schema keywords; and
-// the decoder, which checks it and reports a value past it in those keywords'
-// words. The schema and the check therefore bound the same values. Everything
-// here assumes the member's type has passed its family check. The validators
-// that check annotations name, which no schema states, are resolved here too.
+// Constexpr resolution of constraint and validator annotations for checks, schemas, and
+// decoding.
 namespace scrydantic::detail {
 
-// A constraint annotation type, and the name a diagnostic gives it. The display
-// string of a pattern would name its extent, which says nothing to the reader.
 struct constraint_annotation {
   std::meta::info what{};
   std::string_view name{};
@@ -45,7 +38,6 @@ inline constexpr std::array constraint_annotations{
     constraint_annotation{.what = ^^pattern, .name = "scrydantic::pattern"},
 };
 
-// The name of a constraint annotation, or empty for any other annotation.
 consteval std::string_view constraint_name(const std::meta::info annotation) {
   for (const auto& constraint : constraint_annotations) {
     if (annotation_matches(annotation, constraint.what)) {
@@ -59,7 +51,6 @@ consteval bool is_constraint(const std::meta::info annotation) {
   return !constraint_name(annotation).empty();
 }
 
-// The bounds of a length or an items annotation, which have one shape.
 consteval std::pair<std::size_t, std::size_t>
 size_limits(const std::meta::info annotation) {
   if (annotation_matches(annotation, ^^length)) {
@@ -70,16 +61,13 @@ size_limits(const std::meta::info annotation) {
   return {size.min, size.max};
 }
 
-// The type a member's constraints bound: the member's own, or the value type of
-// an optional member, whose constraints bound the engaged value, each seen
-// through any std::indirect, which the codec treats as the value it owns.
+// Sees through std::optional and std::indirect.
 consteval std::meta::info constrained_type(const std::meta::info member) {
   const auto type = owned_type(value_type_of(member));
   return kind_of(type) == value_kind::optional ? owned_type(element_of(type)) : type;
 }
 
-// The constraint annotations a decoder checks, in declaration order. A pattern
-// is the schema's alone.
+// Checked constraints in declaration order (pattern is schema-only).
 consteval std::vector<std::meta::info>
 checked_constraints_of(const std::meta::info member) {
   std::vector<std::meta::info> constraints{};
@@ -95,14 +83,9 @@ template <std::meta::info Member>
 inline constexpr auto checked_constraints_v =
     std::define_static_array(checked_constraints_of(Member));
 
-// ---- Numbers -----------------------------------------------------------------
-
-// What a bound needs to know about an integer or floating-point type.
 struct numeric_type {
   bool floating{};
-  // A float rather than a double.
   bool single{};
-  // An integer type's largest value, and the magnitude of its lowest.
   std::uint64_t maximum{};
   std::uint64_t lowest_magnitude{};
 };
@@ -116,8 +99,7 @@ consteval numeric_type numeric_type_of(const std::meta::info type) {
   const auto maximum = magnitude_bits == 64U
                            ? std::numeric_limits<std::uint64_t>::max()
                            : (std::uint64_t{1} << magnitude_bits) - 1U;
-  // The lowest value of a signed type is -(maximum + 1), whose magnitude an
-  // unsigned holds.
+  // Signed min magnitude is maximum + 1.
   return {.maximum = maximum, .lowest_magnitude = is_signed ? maximum + 1U : 0U};
 }
 
@@ -138,16 +120,12 @@ consteval bound floating_bound(const double number) {
   return value;
 }
 
-// By the bits, since arithmetic that makes an infinity or a NaN is not a
-// constant expression: the exponent of a value that is not finite is all ones.
+// Inspects IEEE bits because Inf/NaN arithmetic is not a constant expression.
 consteval bool is_finite(const double number) {
   constexpr std::uint64_t exponent = std::uint64_t{0x7FF} << 52U;
   return (std::bit_cast<std::uint64_t>(number) & exponent) != exponent;
 }
 
-// A bound as JSON spells it: an integer's digits, or a double's canonical
-// spelling, which for a float is the spelling of the double it is. JSON cannot
-// spell a value that is not finite, which only a diagnostic names.
 consteval std::string bound_text(const bound value) {
   if (value.form == bound_form::integer) {
     return (value.negative ? "-" : "") + decimal(value.magnitude);
@@ -164,7 +142,6 @@ consteval std::string bound_text(const bound value) {
   return text;
 }
 
-// `value` as an integer of `type`, or why it is not one.
 consteval std::expected<bound, std::string>
 integer_in(bound value, const numeric_type type, const std::string& name) {
   if (value.form == bound_form::floating) {
@@ -173,7 +150,7 @@ integer_in(bound value, const numeric_type type, const std::string& name) {
     if (!is_finite(number)) {
       return std::unexpected("is not finite");
     }
-    // 2^64 is past every integer type, and every double from 2^53 up is whole.
+    // >= 2^64 overflows every integer type; >= 2^53 doubles are exact integers.
     if (magnitude >= 0x1p64) {
       return std::unexpected("is outside the range of " + name);
     }
@@ -189,13 +166,11 @@ integer_in(bound value, const numeric_type type, const std::string& name) {
   return value;
 }
 
-// `value` as a floating-point value of `type`, or why it is not exactly one.
 consteval std::expected<bound, std::string>
 floating_in(const bound value, const numeric_type type, const std::string& name) {
   double number = value.floating;
   if (value.form == bound_form::integer) {
-    // A conversion rounds an integer that no double holds, and 2^64, where the
-    // largest magnitudes round to, is past every integer.
+    // Reject integers that round on conversion to double or reach 2^64.
     const auto converted = static_cast<double>(value.magnitude);
     if (converted >= 0x1p64 ||
         static_cast<std::uint64_t>(converted) != value.magnitude) {
@@ -215,8 +190,6 @@ floating_in(const bound value, const numeric_type type, const std::string& name)
   return floating_bound(number);
 }
 
-// `value` as a value of `type`: an integer for an integer type and a double for
-// a floating-point one, or why it is not exactly a value of `type`.
 consteval std::expected<bound, std::string> bound_in(const bound value,
                                                      const std::meta::info type) {
   const auto numeric = numeric_type_of(type);
@@ -225,12 +198,10 @@ consteval std::expected<bound, std::string> bound_in(const bound value,
                           : integer_in(value, numeric, name);
 }
 
-// A bound that has passed bound_in, as a value of `type`.
 consteval bound normalized(const bound value, const std::meta::info type) {
   return *bound_in(value, type);
 }
 
-// Both bounds are values of one type, so they have one form.
 consteval std::partial_ordering compare(const bound left, const bound right) {
   if (left.form == bound_form::floating) {
     return left.floating <=> right.floating;
@@ -242,14 +213,12 @@ consteval std::partial_ordering compare(const bound left, const bound right) {
                        : left.magnitude <=> right.magnitude;
 }
 
-// The value of `type` just above `value`, which is below the type's largest.
 consteval bound next_above(const bound value, const numeric_type type) {
   if (!type.floating) {
     return value.negative ? integer_bound(true, value.magnitude - 1U)
                           : integer_bound(false, value.magnitude + 1U);
   }
-  // Finite floating-point values of one sign are ordered as their bit patterns,
-  // and the next above either zero is the smallest subnormal.
+  // Finite floats of equal sign are ordered by bit pattern; past +-0 is denorm_min.
   if (type.single) {
     const auto number = static_cast<float>(value.floating);
     const auto bits = std::bit_cast<std::uint32_t>(number);
@@ -264,17 +233,12 @@ consteval bound next_above(const bound value, const numeric_type type) {
           : std::bit_cast<double>(value.floating > 0.0 ? bits + 1U : bits - 1U));
 }
 
-// ---- Ranges ------------------------------------------------------------------
-
-// One end of a range, as a value of the member's type.
 struct range_end {
   bound value{};
   bool exclusive{};
-  // The range field that set it, for diagnostics.
   std::string_view field{};
 };
 
-// The lower end a range sets, if it sets one.
 consteval std::optional<range_end> lower_end(const range& bounds) {
   if (is_set(bounds.min)) {
     return range_end{.value = bounds.min, .field = "min"};
@@ -297,9 +261,6 @@ consteval std::optional<range_end> upper_end(const range& bounds) {
   return std::nullopt;
 }
 
-// A range's ends as values of `type`, in the order they bound it. An end the
-// range leaves open is the type's own: an integer type's limit, or the largest
-// finite float or double, since decoding admits no other.
 consteval std::array<range_end, 2> range_ends(const range& bounds,
                                               const std::meta::info type) {
   const auto numeric = numeric_type_of(type);
@@ -317,7 +278,6 @@ consteval std::array<range_end, 2> range_ends(const range& bounds,
   return {lower, upper};
 }
 
-// Whether a value of `type` lies between two ends that do not cross.
 consteval bool admits_value(const range_end& lower, const range_end& upper,
                             const std::meta::info type) {
   if (compare(lower.value, upper.value) == 0) {
@@ -374,11 +334,7 @@ consteval std::string range_problem(const range& bounds, const std::meta::info t
   return {};
 }
 
-// ---- Multiples ---------------------------------------------------------------
-
-// Whether a positive finite double's shortest decimal spelling, which the
-// schema writes, is its exact value, so that decimal and binary multiples of it
-// are the same numbers.
+// True when shortest decimal equals exact binary value (schema/decoder parity).
 consteval bool is_exact_decimal(const double factor) {
   return compare(shortest_decimal(factor), exact_decimal_of(factor)) == 0;
 }
@@ -408,8 +364,6 @@ consteval std::string multiple_problem(const multiple_of& multiple,
   return {};
 }
 
-// ---- Sizes -------------------------------------------------------------------
-
 consteval std::string size_problem(const std::string_view annotation,
                                    const std::size_t min, const std::size_t max) {
   if (min == 0U && max == std::numeric_limits<std::size_t>::max()) {
@@ -422,10 +376,6 @@ consteval std::string size_problem(const std::string_view annotation,
   return {};
 }
 
-// ---- Diagnostics -------------------------------------------------------------
-
-// Why a constraint annotation does not apply to a member of `declared` type,
-// whose constrained type is `type`; empty when it does.
 consteval std::string applicability_problem(const std::meta::info annotation,
                                             const std::meta::info declared,
                                             const std::meta::info type) {
@@ -472,7 +422,6 @@ consteval std::string annotation_problem(const std::meta::info annotation,
   return size_problem(constraint_name(annotation), min, max);
 }
 
-// Why the constraint annotations of `member` cannot hold; empty when they can.
 consteval std::string constraint_problem(const std::meta::info member) {
   for (const auto& constraint : constraint_annotations) {
     if (annotation_count(member, constraint.what) > 1) {
@@ -489,9 +438,6 @@ consteval std::string constraint_problem(const std::meta::info member) {
   return {};
 }
 
-// ---- Schema keywords ---------------------------------------------------------
-
-// One keyword of a schema object and its value, as JSON text.
 struct schema_keyword {
   std::string key{};
   std::string value{};
@@ -541,8 +487,6 @@ consteval void append_keywords_of(std::vector<schema_keyword>& keywords,
   }
 }
 
-// The keywords that the constraints of `member` add to the schema of its
-// constrained value, in no particular order.
 consteval std::vector<schema_keyword>
 constraint_keywords(const std::meta::info member) {
   std::vector<schema_keyword> keywords{};
@@ -554,16 +498,8 @@ constraint_keywords(const std::meta::info member) {
   return keywords;
 }
 
-// ---- Decoding ----------------------------------------------------------------
-
-// A floating-point member is checked twice: the number as the parser read it,
-// which is what the schema bounds, and the value once converted to the member's
-// type, which is what the host gets. Conversion rounds, and can carry a number
-// that the schema admits onto an exclusive bound or off a multiple, so that
-// second miss has a reason of its own: the bound's, and that it holds even once
-// rounded. The model's own number does meet the bound, so the bound's reason
-// alone would only make it send that number again. The words are the schema's
-// and Scrydantic's, and none of them the host's.
+// Floating-point constraints check both the parsed number (schema parity) and the
+// converted host value (rounding onto an exclusive bound or off a multiple).
 consteval std::string rounded_reason(const std::string& reason,
                                      const std::meta::info type) {
   return reason + (numeric_type_of(type).single
@@ -571,10 +507,6 @@ consteval std::string rounded_reason(const std::string& reason,
                        : " even once rounded to double precision");
 }
 
-// One end of a range as decoding checks it: its value in the constrained type,
-// which way and how it bounds, the reason a value past it is reported with, the
-// keyword's meaning in words, and for a floating-point member the reason for a
-// number that only its conversion carries onto the end.
 struct checked_end {
   bool present{};
   bool lower{};
@@ -584,7 +516,6 @@ struct checked_end {
   std::string_view rounded_reason{};
 };
 
-// The two ends of a range on a value of `type`.
 struct checked_range {
   checked_end lower{};
   checked_end upper{};
@@ -619,9 +550,7 @@ consteval checked_range checked_range_of(const std::meta::info annotation,
           .upper = checked_end_of(upper_end(bounds), type, false)};
 }
 
-// A multiple_of as decoding checks it. For a floating-point member the factor is
-// also kept as an odd integer times a power of two, so that an integer input,
-// which the parser reads exactly, is tested exactly however large it is.
+// Keeps odd * 2^two_exponent for exact testing of parsed integer inputs.
 struct checked_multiple {
   bound value{};
   std::uint64_t odd{};
@@ -648,8 +577,6 @@ consteval checked_multiple checked_multiple_of(const std::meta::info annotation,
   return multiple;
 }
 
-// The size limits of a length or items annotation. A limit at its default bounds
-// nothing and is never reported.
 struct checked_size {
   std::size_t min{};
   std::size_t max{};
@@ -670,22 +597,17 @@ consteval checked_size checked_size_of(const std::meta::info annotation) {
           .max_reason = static_string("must have at most " + counted(max, noun))};
 }
 
-// A bound as a value of `Number`, which holds it exactly.
 template <typename Number> consteval Number bound_value(const bound value) {
   if constexpr (std::floating_point<Number>) {
     return static_cast<Number>(value.floating);
   } else if (value.negative) {
-    // Through magnitude - 1, so that the lowest int64 does not overflow.
+    // Avoids signed overflow for INT64_MIN via (magnitude - 1).
     return static_cast<Number>(-static_cast<std::int64_t>(value.magnitude - 1U) - 1);
   } else {
     return static_cast<Number>(value.magnitude);
   }
 }
 
-// ---- Validators --------------------------------------------------------------
-
-// The validators that the check annotations of `entity`, a data member or a
-// class, name, in declaration order: each the reflection of a function pointer.
 consteval std::vector<std::meta::info> validators_of(const std::meta::info entity) {
   std::vector<std::meta::info> validators{};
   for (const auto annotation : std::meta::annotations_of(entity)) {
@@ -700,15 +622,13 @@ consteval std::vector<std::meta::info> validators_of(const std::meta::info entit
 template <std::meta::info Entity>
 inline constexpr auto validators_v = std::define_static_array(validators_of(Entity));
 
-// The function types a validator of a `Value` may have.
 template <typename Value> using validator_function = Status(const Value&);
 template <typename Value>
 using noexcept_validator_function = Status(const Value&) noexcept;
 
-// Whether `function`, a function type, is that of a validator of a `type`.
 consteval bool is_validator_of(const std::meta::info function,
                                const std::meta::info type) {
-  // Parenthesized so clang-format, which does not know `^^`, lays them out.
+  // Parenthesized for clang-format (does not understand ^^).
   for (const auto alias : {(^^validator_function), (^^noexcept_validator_function)}) {
     if (function == std::meta::dealias(std::meta::substitute(alias, {type}))) {
       return true;
@@ -719,18 +639,15 @@ consteval bool is_validator_of(const std::meta::info function,
 
 template <typename Pointer> inline constexpr Pointer null_pointer_v = nullptr;
 
-// Compares reflections rather than pointers: under -fsanitize=null, which
-// -fsanitize=undefined enables, GCC 16 does not constant-fold the comparison of
-// a function's address with nullptr.
+// Compares reflections rather than pointers: under -fsanitize=null (UBSan), GCC 16
+// does not constant-fold comparing a function's address with nullptr.
 consteval bool is_null_pointer(const std::meta::info pointer) {
-  // Parenthesized so clang-format, which does not know `^^`, lays it out.
+  // Parenthesized for clang-format (does not understand ^^).
   const auto variable = (^^null_pointer_v);
   return pointer == std::meta::constant_of(
                         std::meta::substitute(variable, {std::meta::type_of(pointer)}));
 }
 
-// Why `validator`, a check annotation's argument, is not a validator of a value
-// of `type`; empty when it is one.
 consteval std::string validator_problem(const std::meta::info validator,
                                         const std::meta::info type) {
   const auto pointer = std::meta::type_of(validator);
@@ -752,8 +669,6 @@ consteval std::string validator_problem(const std::meta::info validator,
   return {};
 }
 
-// Why the check annotations of `entity` do not each name a distinct validator of
-// a value of `type`; empty when they do.
 consteval std::string validators_problem(const std::meta::info entity,
                                          const std::meta::info type) {
   const auto validators = validators_of(entity);
@@ -772,8 +687,7 @@ consteval std::string validators_problem(const std::meta::info entity,
   return {};
 }
 
-// Whether a class member carries scrydantic::validator. Catches the exception
-// annotations_of throws on templates and aliases inside a class.
+// Catches exceptions: annotations_of throws on templates/aliases inside a class.
 consteval bool is_annotated_validator(const std::meta::info member) {
   try {
     return has_annotation(member, ^^validator_t);
@@ -782,8 +696,6 @@ consteval bool is_annotated_validator(const std::meta::info member) {
   }
 }
 
-// The member functions of class `type` annotated with scrydantic::validator, in
-// declaration order.
 consteval std::vector<std::meta::info>
 member_validators_of(const std::meta::info type) {
   std::vector<std::meta::info> validators{};
@@ -868,12 +780,6 @@ consteval std::string member_validators_problem(const std::meta::info type) {
   return {};
 }
 
-// ---- Checked types -----------------------------------------------------------
-
-// Whether an object of class `type` has a constraint that decoding checks or a
-// validator of its own: on the class, on one of its members, or on a class
-// flattened into it, whose members are the object's and whose validators run on
-// the part of the object it is.
 consteval bool object_has_checks(const std::meta::info type) {
   if (!validators_of(type).empty() || !member_validators_of(type).empty()) {
     return true;
@@ -888,10 +794,6 @@ consteval bool object_has_checks(const std::meta::info type) {
   return false;
 }
 
-// Whether a value of `type` has a constraint that decoding checks or a validator
-// anywhere in it: in an object or transparent wrapper it is or, at any depth,
-// holds. A value of a type that has none meets its type whatever it holds, so
-// nothing walks it to find out.
 consteval bool value_has_checks(const std::meta::info reflected,
                                 std::vector<std::meta::info>& visited) {
   const auto type = plain_type(reflected);

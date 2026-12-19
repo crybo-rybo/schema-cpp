@@ -1,9 +1,6 @@
 #pragma once
 
-/// Scrydantic's release version, for preprocessor checks such as
-/// `#if SCRYDANTIC_VERSION >= 100`. CMakeLists.txt reads the project version
-/// from the three component macros, so this file is the one place that sets
-/// the version. The header is plain C++23 and declares no other names.
+/// Release version macros; CMakeLists.txt parses the three component macros via regex.
 
 #define SCRYDANTIC_VERSION_MAJOR 0
 #define SCRYDANTIC_VERSION_MINOR 7

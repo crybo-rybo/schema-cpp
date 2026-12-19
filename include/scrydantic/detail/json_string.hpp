@@ -9,9 +9,7 @@ constexpr void append_json_literal(Output& output, const std::string_view value)
   output.insert(output.end(), value.begin(), value.end());
 }
 
-// Upper-case digits, as the JSON core's canonical writer spells the escape, so
-// strings the codec writes without a canonicalizing pass (tool results) are
-// already in canonical form.
+// Uppercase hex matches the JSON core's canonical escapes for verbatim tool results.
 template <typename Output>
 constexpr void append_json_hex_escape(Output& output, const unsigned char value) {
   constexpr std::string_view hexadecimal = "0123456789ABCDEF";

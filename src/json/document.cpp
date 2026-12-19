@@ -27,7 +27,6 @@
 
 namespace scrydantic::detail::json {
 
-// The parser's only way to give a Value content.
 class Builder {
 public:
   [[nodiscard]] static Value make(std::nullptr_t) noexcept { return {}; }
@@ -68,8 +67,7 @@ public:
 };
 
 void* Arena::take(const std::size_t bytes, const std::align_val_t alignment) {
-  // A chunk's bytes start aligned for anything, so an offset into them that is
-  // a multiple of an alignment is aligned for it.
+  // Chunk base is max_align_t-aligned, so aligning `used_` yields an aligned address.
   const auto multiple = static_cast<std::size_t>(alignment);
   std::size_t start = (used_ + multiple - 1U) & ~(multiple - 1U);
   if (start > capacity_ || bytes > capacity_ - start) {
@@ -100,7 +98,7 @@ void Arena::release() noexcept {
 
 namespace {
 
-// Stands in for the value under construction when the reader only validates.
+// Placeholder value type for validation-only Reader<false>.
 struct Discard {};
 
 [[nodiscard]] bool is_whitespace(const char character) noexcept {
@@ -112,7 +110,6 @@ struct Discard {};
   return character >= '0' && character <= '9';
 }
 
-// The value of one hexadecimal digit, or -1.
 [[nodiscard]] int hex_value(const char character) noexcept {
   if (is_digit(character)) {
     return character - '0';
@@ -126,9 +123,7 @@ struct Discard {};
   return -1;
 }
 
-// String bodies are scanned eight bytes at a time until a word holds a byte
-// that needs a closer look. The byte-wise tests are the exact "has less than"
-// and "has zero" word tricks, valid for bounds up to 0x80.
+// SWAR 8-byte string scan; bytes_below/bytes_equal assume bound <= 0x80.
 constexpr std::size_t word_size = sizeof(std::uint64_t);
 constexpr std::uint64_t byte_ones = 0x0101010101010101U;
 constexpr std::uint64_t byte_highs = 0x8080808080808080U;
@@ -149,22 +144,16 @@ constexpr std::uint64_t byte_highs = 0x8080808080808080U;
   return bytes_below(word ^ (byte_ones * byte), 1U);
 }
 
-// A control character, a quote, or a backslash: what quoting must escape.
 [[nodiscard]] constexpr bool word_needs_escape(const std::uint64_t word) noexcept {
   return (bytes_below(word, 0x20U) | bytes_equal(word, '"') |
           bytes_equal(word, '\\')) != 0;
 }
 
-// Eight bytes a string body may hold as they are: ASCII needing no escape.
 [[nodiscard]] constexpr bool word_is_plain(const std::uint64_t word) noexcept {
   return (word & byte_highs) == 0 && !word_needs_escape(word);
 }
 
-// The first chunk of the arena of a document parsed from `size` bytes of text.
-// The arena holds the input copy itself alongside the document's values and any
-// unescaped strings it needs to materialize, so sizing the first chunk around
-// three times the input lets small and medium documents fit in one chunk and
-// larger ones in a couple.
+// 3x input covers the input copy plus parsed values/unescaped strings in one chunk.
 [[nodiscard]] std::size_t first_chunk_for(const std::size_t size) noexcept {
   constexpr std::size_t smallest = 256;
   constexpr std::size_t largest = std::size_t{1} << 16U;
@@ -175,12 +164,11 @@ constexpr std::uint64_t byte_highs = 0x8080808080808080U;
   return std::max(size * scale, smallest);
 }
 
-// A copy of [first, last) in `arena`.
 [[nodiscard]] std::string_view stored_text(Arena& arena, const char* const first,
                                            const char* const last) {
   const auto size = static_cast<std::size_t>(last - first);
   if (size == 0) {
-    // Not a null view: an empty string is a string.
+    // Non-null "" view: an empty string must remain distinguishable from null.
     return std::string_view{""};
   }
   auto* const stored = arena.allocate<char>(size);
@@ -188,7 +176,6 @@ constexpr std::uint64_t byte_highs = 0x8080808080808080U;
   return {stored, size};
 }
 
-// A copy of `values` in `arena`: the contents of a finished container.
 template <class T>
 [[nodiscard]] std::span<const T> stored_contents(Arena& arena,
                                                  const std::span<const T> values) {
@@ -240,7 +227,6 @@ void append_utf8(std::string& output, const std::uint32_t code_point) {
   }
 }
 
-// Whether `members` are in key order with no key twice, as an object's are.
 [[nodiscard]] bool in_key_order(const std::span<const Member> members) noexcept {
   return std::ranges::adjacent_find(members,
                                     [](const Member& left, const Member& right) {
@@ -248,11 +234,8 @@ void append_utf8(std::string& output, const std::uint32_t code_point) {
                                     }) == members.end();
 }
 
-// Stores in `arena` the object of `members`, which are in document order:
-// sorted by key, keeping the last of each run of equal keys. Members already in
-// order are copied as they are. Otherwise their positions are sorted, in
-// `order`, rather than the members themselves, and equal keys by position, so
-// the last of a run is the last occurrence.
+// Copies members sorted by key (last occurrence wins for duplicates); sorts indices
+// to preserve document order stability without moving Member structs.
 [[nodiscard]] Object stored_object(Arena& arena, const std::span<const Member> members,
                                    std::vector<std::size_t>& order) {
   if (in_key_order(members)) {
@@ -266,7 +249,7 @@ void append_utf8(std::string& output, const std::uint32_t code_point) {
     const auto compared = members[left].key <=> members[right].key;
     return std::is_eq(compared) ? left < right : std::is_lt(compared);
   });
-  // Room for every member; the few that an equal key replaces go unused.
+  // Allocates for all members; slots dropped by duplicate keys stay unused.
   auto* const stored = arena.allocate<Member>(members.size());
   std::size_t kept = 0;
   for (std::size_t index = 0; index < order.size(); ++index) {
@@ -281,26 +264,19 @@ void append_utf8(std::string& output, const std::uint32_t code_point) {
   return {stored, kept};
 }
 
-// What the parser keeps while it reads, and the validator has no use for.
 struct Workspace {
   explicit Workspace(Arena& document_arena) noexcept : arena{&document_arena} {}
 
-  // Where finished strings and containers go.
   Arena* arena;
-  // The elements and the members of every container still open, each
-  // container's above its parent's, so that a finished container is stored in
-  // one piece of exactly its size.
+  // Stacks of open container items; finished containers pop their tail slice.
   std::vector<Value> values{};
   std::vector<Member> members{};
-  // stored_object()'s positions.
   std::vector<std::size_t> order{};
-  // The text of a string that has an escape, while it is read.
+  // Scratch buffer for unescaping a string.
   std::string text{};
 };
 
-// The capacity a workspace's stack starts with: enough for most documents, so
-// that a small one, such as a tool's arguments, grows it once and not at each
-// power of two on the way.
+// Pre-reserve stacks so small documents avoid power-of-two reallocations.
 constexpr std::size_t initial_stack = 16;
 
 template <class T> void push(std::vector<T>& stack, const T& value) {
@@ -310,24 +286,19 @@ template <class T> void push(std::vector<T>& stack, const T& value) {
   stack.push_back(value);
 }
 
-// One recursive-descent reader for both the parser and the validator, so the
-// two cannot disagree about the grammar, nor about where and why they reject a
-// text. Build selects whether it produces a Value; without it the reader touches
-// no heap memory. Every failure goes through fail(), which records the
-// Rejection, so the success path does no work for it.
+// Shared recursive-descent grammar for parser (Build=true) and allocation-free
+// validator (Build=false); fail() isolates rejection state from the hot path.
 template <bool Build> class Reader {
 public:
   using Out = std::conditional_t<Build, Value, Discard>;
   using Text = std::conditional_t<Build, std::string_view, Discard>;
   using Work = std::conditional_t<Build, Workspace, Discard>;
 
-  // The validator. `depth` arrays and objects are already open around the text.
   explicit Reader(const std::string_view text, const std::size_t depth = 0) noexcept
     requires(!Build)
       : begin_(text.data()), cursor_(text.data()), end_(text.data() + text.size()),
         depth_(depth) {}
 
-  // The parser, whose values point into `arena`.
   Reader(const std::string_view text, Arena& arena) noexcept
     requires Build
       : begin_(text.data()), cursor_(text.data()), end_(text.data() + text.size()),
@@ -345,15 +316,12 @@ public:
     return at_end() || fail(Fault::text_after_value, cursor_);
   }
 
-  // After document() fails: where and why it stopped. Reading stops at the
-  // first problem, so the text may also break another rule further on.
   [[nodiscard]] Rejection rejection() const noexcept {
     return {.fault = fault_, .offset = static_cast<std::size_t>(stop_ - begin_)};
   }
 
 private:
-  // Records why reading stops and at which byte, and fails the read. Cold, so
-  // that GCC lays out every path into it as the unlikely one.
+  // Cold so GCC lays out error-recording paths off the hot parse path.
   [[gnu::cold]] [[nodiscard]] bool fail(const Fault fault,
                                         const char* const at) noexcept {
     fault_ = fault;
@@ -361,15 +329,12 @@ private:
     return false;
   }
 
-  // Fails at the cursor with `fault`, or with end_of_input when the text ends
-  // there instead.
   [[nodiscard]] bool fail_here(const Fault fault) noexcept {
     return fail(at_end() ? Fault::end_of_input : fault, cursor_);
   }
 
   [[nodiscard]] bool at_end() const noexcept { return cursor_ == end_; }
 
-  // The bytes left between the cursor and the end of the text.
   [[nodiscard]] std::size_t remaining() const noexcept {
     return static_cast<std::size_t>(end_ - cursor_);
   }
@@ -390,9 +355,7 @@ private:
     }
   }
 
-  // How many elements of the arrays still open the workspace holds, which is
-  // where those of an array opened now start; open_members() is the same for
-  // objects.
+  // Current stack depth marking where the newly opened container's items begin.
   [[nodiscard]] std::size_t open_values() const noexcept {
     if constexpr (Build) {
       return work_.values.size();
@@ -414,6 +377,7 @@ private:
     if (at_end()) {
       return fail(Fault::end_of_input, cursor_);
     }
+    // `start` (here) and `first` (array/object) are used only when Build == true.
     [[maybe_unused]] const char* const start = cursor_;
     if (!parse_value(out)) {
       return false;
@@ -454,9 +418,7 @@ private:
     return true;
   }
 
-  // Fails a literal whose bytes are not `word`: the text ends too early when
-  // all that is left of it begins the word, and otherwise there is no value at
-  // the literal's first byte.
+  // Distinguish truncated literal prefix (end_of_input) from invalid token.
   [[nodiscard]] bool wrong_literal(const std::string_view word) noexcept {
     const std::string_view rest{cursor_, remaining()};
     if (rest.size() < word.size() && word.starts_with(rest)) {
@@ -465,7 +427,6 @@ private:
     return fail(Fault::expected_value, cursor_);
   }
 
-  // Opens an array or object, the cursor on its bracket.
   [[nodiscard]] bool enter() noexcept {
     if (++depth_ > max_depth) {
       return fail(Fault::too_deep, cursor_);
@@ -474,8 +435,6 @@ private:
     return true;
   }
 
-  // After an element or member: a comma continues the container and the
-  // closing character ends it.
   [[nodiscard]] bool separator(const char close, bool& closed) noexcept {
     skip_whitespace();
     if (at_end()) {
@@ -577,13 +536,10 @@ private:
     return true;
   }
 
-  // Reads a string token, the cursor on its opening quote. A string with no
-  // escape, as most are, slices straight into the parser's arena copy of the
-  // input. One with an escape is put together in the workspace, the runs of
-  // bytes between its escapes copied whole, and then stored in the arena.
+  // Unescaped strings slice directly into the arena's input copy; escaped strings
+  // assemble runs in work_.text before copying into the arena.
   [[nodiscard]] bool read_string(Text& text) {
     const char* const quote = cursor_++;
-    // The bytes since the opening quote or the last escape.
     const char* run = cursor_;
     bool escaped = false;
     while (cursor_ != end_) {
@@ -617,8 +573,6 @@ private:
     return fail(Fault::unterminated_string, quote);
   }
 
-  // Before an escape is read: adds the run that it ends to the text in the
-  // workspace, which a string's first escape starts over.
   void keep_run(const char* const run, bool& escaped) {
     if constexpr (Build) {
       if (!escaped) {
@@ -632,9 +586,6 @@ private:
     }
   }
 
-  // At a string's closing quote: produces its text in the arena. When it had no
-  // escape, the bytes already live in the arena's input copy; otherwise what
-  // the workspace holds of it and then the final run are copied there.
   void finish_text(Text& text, const char* const run, const bool escaped) {
     if constexpr (Build) {
       if (!escaped) {
@@ -651,14 +602,11 @@ private:
     }
   }
 
-  // Fails the string that opens at `quote` after an escape or a UTF-8 sequence
-  // in it failed. One that failed because the text ended leaves the string
-  // unterminated, which is what a model cut off mid-string needs to hear.
+  // Remap premature EOF inside a string to unterminated_string at opening quote.
   [[nodiscard]] bool fail_inside(const char* const quote) noexcept {
     return fault_ == Fault::end_of_input && fail(Fault::unterminated_string, quote);
   }
 
-  // The UTF-8 sequence that `lead`, at the cursor, starts.
   [[nodiscard]] bool utf8_sequence(const unsigned char lead) noexcept {
     const auto expected = utf8_lead_of(lead);
     if (expected.length == 0) {
@@ -674,15 +622,13 @@ private:
     return true;
   }
 
-  // A sequence the text ends inside: the text ends too early only when what
-  // there is of the sequence is well formed.
+  // Truncated UTF-8 is end_of_input only if the prefix bytes are valid.
   [[nodiscard]] bool cut_short(const utf8_lead& expected) noexcept {
     return utf8_follows(cursor_, expected, remaining())
                ? fail(Fault::end_of_input, end_)
                : fail(Fault::invalid_utf8, cursor_);
   }
 
-  // The escape whose backslash is at the cursor.
   [[nodiscard]] bool escape() {
     const char* const backslash = cursor_++;
     if (at_end()) {
@@ -702,12 +648,10 @@ private:
     return true;
   }
 
-  // The four hex digits of the \u escape at `backslash`, the cursor on the
-  // first.
   [[nodiscard]] bool hex_quad(const char* const backslash,
                               std::uint32_t& value) noexcept {
     if (remaining() < 4) {
-      // The text ends too early, unless a byte before its end is no hex digit.
+      // EOF unless a remaining byte is already non-hex.
       const bool digits_so_far = std::ranges::all_of(
           std::string_view{cursor_, remaining()},
           [](const char character) { return hex_value(character) >= 0; });
@@ -743,9 +687,7 @@ private:
     return true;
   }
 
-  // The \u escape of the low surrogate that must come straight after the high
-  // one, `code_point`, escaped at `backslash`; joins the pair into
-  // `code_point`. A broken pair is an invalid escape at the high surrogate.
+  // Expect \uXXXX low surrogate immediately after high surrogate; errors blame high.
   [[nodiscard]] bool low_surrogate(const char* const backslash,
                                    std::uint32_t& code_point) noexcept {
     constexpr std::string_view introducer = "\\u";
@@ -766,7 +708,6 @@ private:
     return true;
   }
 
-  // One or more digits; false when there is none.
   [[nodiscard]] bool digits() noexcept {
     const char* start = cursor_;
     while (cursor_ != end_ && is_digit(*cursor_)) {
@@ -775,8 +716,6 @@ private:
     return cursor_ != start;
   }
 
-  // The digits a number requires after a '-', a '.', or an exponent's 'e' and
-  // sign.
   [[nodiscard]] bool required_digits() noexcept {
     return digits() || fail_here(Fault::expected_digit);
   }
@@ -789,8 +728,7 @@ private:
     return required_digits();
   }
 
-  // Scans the RFC 8259 number grammar; true when well formed. `plain` ends false
-  // when the number has a fraction or an exponent.
+  // Scans RFC 8259 number syntax; clears `plain` on fraction or exponent.
   [[nodiscard]] bool scan_number(bool& plain) noexcept {
     const bool negative = next_is('-');
     if (negative) {
@@ -799,8 +737,7 @@ private:
     if (next_is('0')) {
       ++cursor_;
     } else if (!digits()) {
-      // Past a '-' a digit is missing. Anywhere else this was never a number:
-      // value() sends here every byte that starts no other value.
+      // Missing digit after '-', else value() routed an invalid starting byte here.
       return negative ? fail_here(Fault::expected_digit)
                       : fail(Fault::expected_value, cursor_);
     }
@@ -836,7 +773,7 @@ private:
     return true;
   }
 
-  // A plain integer token that fits its kind; false sends it to the double path.
+  // Fast-path plain integer parsing; returns false to fall back to double.
   [[nodiscard]] static bool integer(std::string_view token, Out& out) {
     const bool negative = token.front() == '-';
     if (negative) {
@@ -868,14 +805,12 @@ private:
   const char* cursor_{};
   const char* end_{};
   std::size_t depth_{};
-  // What fail() recorded.
   Fault fault_{};
   const char* stop_{};
   [[no_unique_address]] Work work_{};
 };
 
-// Each fault's phrase, in Fault order. The phrases are short and fixed, so the
-// same text always gives a model the same words to act on.
+// Fixed model-facing fault phrases in Fault enum order.
 constexpr std::array<std::string_view, 15> fault_reasons{
     "empty input",         "unexpected end of input", "unexpected text after the value",
     "expected a value",    "expected a string key",   "expected ':'",
@@ -889,10 +824,6 @@ static_assert(max_depth == 256, "the too_deep phrase spells max_depth");
 [[nodiscard]] bool is_continuation(const char byte) noexcept {
   return (static_cast<unsigned char>(byte) & 0xC0U) == 0x80U;
 }
-
-// ---------------------------------------------------------------------------
-// The canonical writer.
-// ---------------------------------------------------------------------------
 
 template <class Integer> void append_integer(std::string& output, const Integer value) {
   std::array<char, 24> buffer{};
@@ -965,7 +896,7 @@ void write_object(const Object members, std::string& output) {
 }
 
 void write_scalar(const Value& value, std::string& output) {
-  // Integers before number(), which reports them too.
+  // Check integer kinds before number(), which accepts integers too.
   if (const auto flag = value.boolean()) {
     output.append(*flag ? "true" : "false");
   } else if (const auto negative = value.signed_integer()) {
@@ -1097,8 +1028,7 @@ std::expected<Document, Rejection> parse(const std::string_view text) {
     return std::unexpected(Rejection{.fault = Fault::empty_input, .offset = 0});
   }
   Arena arena{first_chunk_for(text.size())};
-  // Copy the input into the arena once so every value's source span and every
-  // unescaped string or key borrows from it with no second copy.
+  // Copy input once into the arena so source spans and unescaped strings borrow it.
   const std::string_view owned =
       stored_text(arena, text.data(), text.data() + text.size());
   Value root{};

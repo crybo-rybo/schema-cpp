@@ -17,9 +17,8 @@
 namespace scrydantic {
 namespace {
 
-// JsonView stores its node type-erased, as a shared_ptr<const void> aliasing the
-// parsed document, so the public header stays free of the document's types; every
-// accessor recovers the real node through here.
+// JsonView type-erases detail::json::Value* via an aliasing shared_ptr<const void>
+// owning the Document so the public header stays free of internal document types.
 [[nodiscard]] const detail::json::Value* node(const void* value) noexcept {
   return static_cast<const detail::json::Value*>(value);
 }
@@ -32,13 +31,12 @@ JsonView::JsonView(std::shared_ptr<const void> value) noexcept
 Result<JsonView> JsonView::parse(const std::string_view text) {
   auto document = detail::json::parse(text);
   if (!document) {
-    // A fixed phrase and a position in the input: nothing a model may not see.
+    // Fixed phrase + input position; safe for model-facing errors.
     auto message =
         "JSON text is not valid: " + detail::json::describe(text, document.error());
     return std::unexpected(
         Error{.message = message, .model_message = std::move(message)});
   }
-  // The view shares the whole document and points at its root value.
   auto owner = std::make_shared<const detail::json::Document>(std::move(*document));
   const detail::json::Value* const root = owner.get();
   return JsonView{std::shared_ptr<const void>{std::move(owner), root}};
@@ -90,7 +88,6 @@ std::size_t JsonView::size() const noexcept {
 
 std::optional<JsonView> JsonView::at(const std::size_t index) const noexcept {
   const auto* value = node(value_.get());
-  // No elements unless the value is an array.
   const auto elements = value == nullptr ? detail::json::Array{} : value->elements();
   if (index >= elements.size()) {
     return std::nullopt;
@@ -101,7 +98,6 @@ std::optional<JsonView> JsonView::at(const std::size_t index) const noexcept {
 std::optional<std::string_view>
 JsonView::key_at(const std::size_t index) const noexcept {
   const auto* value = node(value_.get());
-  // No members unless the value is an object.
   const auto members = value == nullptr ? detail::json::Object{} : value->members();
   if (index >= members.size()) {
     return std::nullopt;
@@ -111,7 +107,6 @@ JsonView::key_at(const std::size_t index) const noexcept {
 
 std::optional<JsonView> JsonView::value_at(const std::size_t index) const noexcept {
   const auto* value = node(value_.get());
-  // No members unless the value is an object.
   const auto members = value == nullptr ? detail::json::Object{} : value->members();
   if (index >= members.size()) {
     return std::nullopt;
@@ -153,7 +148,7 @@ std::string escape_json_string(const std::string_view value) {
 namespace detail {
 namespace {
 
-// What a default-constructed view shows.
+// Backing value for a default-constructed JsonView.
 const json::Value null_value{};
 
 } // namespace

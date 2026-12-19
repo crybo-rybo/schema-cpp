@@ -1,8 +1,6 @@
 #pragma once
 
-/// Scrydantic: C++26 reflection to JSON Schema, a strict JSON codec, and
-/// reflected tool definitions. This umbrella header includes every public
-/// Scrydantic header.
+/// Umbrella header including the full public Scrydantic API.
 
 #include <scrydantic/annotations.hpp>
 #include <scrydantic/bound_tool.hpp>

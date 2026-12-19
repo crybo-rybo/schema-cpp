@@ -11,19 +11,13 @@
 #include <string_view>
 #include <utility>
 
-// Constexpr JSON compaction, shared by the public scrydantic::compact_json()
-// and compile-time scrydantic::keyword values. It checks the same grammar,
-// UTF-8, finite-double range, and nesting-depth rules that JsonView::parse()
-// checks, while dropping only whitespace between tokens: object key order,
-// duplicate members, string escapes, and number spellings stay as written.
+// Constexpr JSON whitespace stripper matching JsonView::parse() grammar/UTF-8/depth.
 namespace scrydantic::detail {
 
 [[nodiscard]] constexpr bool is_json_digit(const char character) noexcept {
   return character >= '0' && character <= '9';
 }
 
-// The part of a JSON number before its exponent, as a decimal: its digits
-// without leading zeros, with the exponent that its fraction digits give them.
 [[nodiscard]] constexpr exact_decimal significand_of(const std::string_view spelling) {
   exact_decimal value{};
   bool in_fraction = false;
@@ -40,9 +34,6 @@ namespace scrydantic::detail {
   return value;
 }
 
-// The size of the digits that significand_of() gives, plus its exponent,
-// counted without storing a digit; nothing when the part is zero. A number
-// needs its digits only next to the largest double and the smallest.
 [[nodiscard]] constexpr std::optional<std::int64_t>
 significand_top(const std::string_view spelling) noexcept {
   std::int64_t top = 0;
@@ -63,8 +54,7 @@ significand_top(const std::string_view spelling) noexcept {
   return top;
 }
 
-// The exponent of a JSON number, from the text after its `e`. It is read no
-// further than a limit that the digits of no text are many enough to offset.
+// Exponent capped beyond any text length that could offset it.
 [[nodiscard]] constexpr std::int64_t
 exponent_of(const std::string_view spelling) noexcept {
   constexpr std::int64_t limit = 1'000'000'000'000'000;
@@ -77,11 +67,7 @@ exponent_of(const std::string_view spelling) noexcept {
   return spelling.starts_with('-') ? -exponent : exponent;
 }
 
-// Whether a number with this JSON spelling rounds to a finite double, and not to
-// zero unless it is zero; the parser rejects any other. Its first digit says so
-// but next to the largest double and the smallest, where the number is compared
-// with the halfway point beyond each, from which a tie rounds to the even
-// neighbour: infinity and zero.
+// Rejects numbers overflowing to inf or underflowing non-zero to 0 (ties to even).
 [[nodiscard]] constexpr bool rounds_to_finite_double(const std::string_view spelling) {
   const auto split = std::min(spelling.find_first_of("eE"), spelling.size());
   const auto significand = spelling.substr(0, split);
@@ -91,8 +77,7 @@ exponent_of(const std::string_view spelling) noexcept {
   }
   const auto exponent =
       split < spelling.size() ? exponent_of(spelling.substr(split + 1)) : 0;
-  // The value is at least 10^(top - 1) and below 10^top. The largest double is
-  // below 10^309, and the smallest above 10^-324.
+  // Value is in [10^(top - 1), 10^top); double max < 10^309, min > 10^-324.
   const auto top = *significand_digits + exponent;
   if (top > -322 && top <= 308) {
     return true;
@@ -109,16 +94,13 @@ exponent_of(const std::string_view spelling) noexcept {
   return compare(value, dyadic_decimal(1, -1075)) > 0;
 }
 
-// Reads JSON from the front of `text`, copying each token to `output` and none
-// of the whitespace between tokens. Each read_ function is false where the text
-// is not what it reads, and leaves the reader in no particular state.
 struct compact_json_reader {
   std::string_view text{};
   std::size_t max_depth{};
   std::size_t position{};
   std::string output{};
 
-  // The next character, or a NUL at the end, which no JSON holds unescaped.
+  // NUL sentinel at end; unescaped NUL is invalid in JSON strings.
   [[nodiscard]] constexpr char peek() const noexcept {
     return position < text.size() ? text[position] : '\0';
   }
@@ -161,7 +143,7 @@ struct compact_json_reader {
   constexpr bool read_number() {
     const auto begin = position;
     take_if('-');
-    // A leading zero stands alone.
+    // Leading zero must stand alone.
     if (!take_if('0') && !read_digits()) {
       return false;
     }
@@ -179,7 +161,6 @@ struct compact_json_reader {
     return rounds_to_finite_double(text.substr(begin, position - begin));
   }
 
-  // The four hexadecimal digits of a \u escape.
   constexpr bool read_code_unit(unsigned& unit) {
     unit = 0;
     for (int digit = 0; digit < 4; ++digit) {
@@ -198,8 +179,7 @@ struct compact_json_reader {
     return true;
   }
 
-  // What follows a backslash. A \u escape of a surrogate is a high one followed
-  // at once by a \u escape of a low one.
+  // Surrogate escapes require high (\uD800..\uDBFF) followed by low (\uDC00..\uDFFF).
   constexpr bool read_escape() {
     if (!take_if('u')) {
       constexpr std::string_view short_escapes = "\"\\/bfnrt";
@@ -227,7 +207,6 @@ struct compact_json_reader {
     }
     while (true) {
       const char character = peek();
-      // A control character, or the end of the text.
       if (static_cast<unsigned char>(character) < 0x20U) {
         return false;
       }
@@ -241,8 +220,6 @@ struct compact_json_reader {
     }
   }
 
-  // The rest of an array or an object whose opening bracket is `open`, which
-  // makes `depth` of them open.
   constexpr bool read_container(const char open, const std::size_t depth) {
     const char close = open == '[' ? ']' : '}';
     take();
@@ -274,7 +251,6 @@ struct compact_json_reader {
     }
   }
 
-  // One value, with `depth` arrays and objects open around it.
   constexpr bool read_value(const std::size_t depth) {
     skip_whitespace();
     switch (peek()) {
@@ -295,9 +271,6 @@ struct compact_json_reader {
   }
 };
 
-// `text` without the whitespace between its tokens, when it is exactly one JSON
-// value nested at most `max_depth` arrays and objects deep, and otherwise
-// nothing.
 [[nodiscard]] constexpr std::optional<std::string>
 compact_json(const std::string_view text, const std::size_t max_depth) {
   if (!is_utf8(text)) {

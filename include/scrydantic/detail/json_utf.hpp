@@ -3,21 +3,16 @@
 #include <cstddef>
 #include <string_view>
 
-// The one definition of well-formed UTF-8 that the JSON core, compact_json(),
-// and the reflected codec share.
+// Shared UTF-8 validation for the JSON core, compact_json(), and codec.
 namespace scrydantic::detail {
 
-// A UTF-8 lead byte's sequence length and the range its second byte must fall
-// in (Unicode Table 3-7, "Well-Formed UTF-8 Byte Sequences"). Length zero marks
-// a byte that cannot start a sequence: a continuation byte, an overlong lead
-// (C0, C1), or one beyond U+10FFFF (F5 and up).
+// Sequence length and allowed 2nd-byte range (Unicode Table 3-7); length 0 = invalid.
 struct utf8_lead {
   std::size_t length{};
   unsigned int low{};
   unsigned int high{};
 };
 
-// The sequence that `byte`, which is not ASCII, starts.
 [[nodiscard]] constexpr utf8_lead utf8_lead_of(const unsigned char byte) noexcept {
   if (byte < 0xC2U) {
     return {};
@@ -40,8 +35,6 @@ struct utf8_lead {
   return {};
 }
 
-// Whether the first `length` bytes of `sequence`, its lead byte among them,
-// follow the lead as `expected` requires.
 [[nodiscard]] constexpr bool utf8_follows(const char* const sequence,
                                           const utf8_lead& expected,
                                           const std::size_t length) noexcept {
@@ -61,8 +54,6 @@ struct utf8_lead {
   return true;
 }
 
-// The length of the well-formed UTF-8 sequence that starts `text`, whose first
-// byte is not ASCII, or zero when `text` starts with none.
 [[nodiscard]] constexpr std::size_t
 utf8_sequence_length(const std::string_view text) noexcept {
   const auto expected = utf8_lead_of(static_cast<unsigned char>(text.front()));
@@ -73,9 +64,6 @@ utf8_sequence_length(const std::string_view text) noexcept {
   return expected.length;
 }
 
-// Whether `text` is well-formed UTF-8: what a JSON string may hold. Usable at
-// compile time, for compact_json() and the keys, tags, and enumerator names the
-// codec writes.
 [[nodiscard]] constexpr bool is_utf8(std::string_view text) noexcept {
   while (!text.empty()) {
     std::size_t length = 1;

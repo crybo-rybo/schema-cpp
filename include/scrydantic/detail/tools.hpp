@@ -23,32 +23,16 @@
 #include <utility>
 #include <vector>
 
-// The compile-time model of bound functions and reflected tools: how a parameter
-// list becomes one argument object, which functions are tools, what they are
-// named, and why a declaration cannot be bound. Everything here is a consteval
-// function of a reflection; binding.hpp turns the answers into calls and
-// handlers.
-//
-// A binding may give its functions a call context, a type of the host's choosing
-// that a function receives by const reference as its leading parameter, and
-// from which the host's suppliers fill in other parameters. The consteval
-// functions take it as `context`, the reflection of that type, or of `void`
-// when the binding has none.
+// Consteval model for bound functions and tools; binding.hpp emits runtime handlers.
 namespace scrydantic {
 
-// The host's customization point, which tools.hpp declares for its users and
-// documents.
 template <typename Parameter, typename Context> struct supplier;
 
 } // namespace scrydantic
 
 namespace scrydantic::detail {
 
-// ---- Annotated declarations --------------------------------------------------
-
-// A class or namespace walk meets entities that cannot carry annotations, such
-// as templates and namespace aliases, where annotations_of throws. None of those
-// carries the annotation a walk looks for.
+// Catches annotations_of exceptions on templates and namespace aliases.
 consteval std::vector<std::meta::info>
 annotations_or_none(const std::meta::info entity) {
   try {
@@ -58,8 +42,6 @@ annotations_or_none(const std::meta::info entity) {
   }
 }
 
-// Whether an entity a walk meets carries `what`: an annotation type, or an
-// annotation class template, whose every specialization matches.
 consteval bool is_annotated(const std::meta::info entity, const std::meta::info what) {
   for (const auto annotation : annotations_or_none(entity)) {
     if (annotation_matches(annotation, what)) {
@@ -69,9 +51,6 @@ consteval bool is_annotated(const std::meta::info entity, const std::meta::info 
   return false;
 }
 
-// The functions a class or namespace declares that carry `what`, in declaration
-// order. This is the walk behind annotated_functions_of() in tools.hpp, and the
-// one that finds a scope's tools.
 consteval std::vector<std::meta::info>
 annotated_functions_of(const std::meta::info scope, const std::meta::info what) {
   std::vector<std::meta::info> functions{};
@@ -84,7 +63,6 @@ annotated_functions_of(const std::meta::info scope, const std::meta::info what) 
   return functions;
 }
 
-// The tool name the model sees: a name annotation, or else the identifier.
 consteval std::string_view tool_name_of(const std::meta::info function) {
   if (const auto annotated = annotated_text(function, ^^name)) {
     return *annotated;
@@ -96,13 +74,10 @@ consteval std::string_view tool_description_of(const std::meta::info function) {
   return *annotated_text(function, ^^tool);
 }
 
-// ---- Parameters ----------------------------------------------------------------
-
 consteval bool has_context(const std::meta::info context) {
   return std::meta::dealias(context) != ^^void;
 }
 
-// The type a context parameter is declared with: `const Context&`.
 consteval std::meta::info context_parameter_type(const std::meta::info context) {
   return std::meta::add_lvalue_reference(
       std::meta::add_const(std::meta::dealias(context)));
@@ -114,9 +89,6 @@ consteval bool is_context_parameter(const std::meta::info parameter,
                                      context_parameter_type(context);
 }
 
-// A C++23 explicit object parameter (`this const Box& self`) is the object a
-// member function is called on. Member-call syntax binds it to that object, so
-// it is neither the context nor an argument the model supplies.
 consteval bool has_explicit_object(const std::meta::info function) {
   const auto parameters = std::meta::parameters_of(function);
   return !parameters.empty() &&
@@ -127,26 +99,17 @@ consteval std::size_t object_parameter_count(const std::meta::info function) {
   return has_explicit_object(function) ? 1U : 0U;
 }
 
-// The supplier that a binding's context supplies a parameter of `type` through:
-// supplier<Parameter, Context>, with the parameter's type without references
-// and cv-qualifiers.
 consteval std::meta::info supplier_of(const std::meta::info type,
                                       const std::meta::info context) {
-  // Parenthesized so clang-format, which does not know `^^`, lays it out.
+  // Parenthesized for clang-format (does not understand ^^).
   return std::meta::substitute((^^supplier),
                                {plain_type(type), std::meta::dealias(context)});
 }
 
-// Whether the host has defined that supplier. A binding without a context
-// supplies nothing, so no supplier is looked for.
 consteval bool has_supplier(const std::meta::info type, const std::meta::info context) {
   return has_context(context) && is_complete_class(supplier_of(type, context));
 }
 
-// Whether a call fills the parameter at `index` from the binding's context
-// rather than from the argument object: the leading `const Context&`, which is
-// the context itself, and a parameter whose type has a supplier, wherever it
-// stands. An explicit object parameter is neither.
 consteval bool is_supplied(const std::meta::info function,
                            const std::meta::info context, const std::size_t index) {
   const auto parameters = std::meta::parameters_of(function);
@@ -156,8 +119,6 @@ consteval bool is_supplied(const std::meta::info function,
           has_supplier(std::meta::type_of(parameters[index]), context));
 }
 
-// The indices, in a function's parameter list, of the parameters after the
-// explicit object parameter that the context supplies, or of those it does not.
 consteval std::vector<std::size_t> parameter_positions(const std::meta::info function,
                                                        const std::meta::info context,
                                                        const bool supplied) {
@@ -171,19 +132,16 @@ consteval std::vector<std::size_t> parameter_positions(const std::meta::info fun
   return positions;
 }
 
-// Where the parameters the context supplies stand, in declaration order.
 consteval std::vector<std::size_t>
 supplied_positions_of(const std::meta::info function, const std::meta::info context) {
   return parameter_positions(function, context, true);
 }
 
-// Where the parameters the model supplies stand, in declaration order.
 consteval std::vector<std::size_t> value_positions_of(const std::meta::info function,
                                                       const std::meta::info context) {
   return parameter_positions(function, context, false);
 }
 
-// The parameters the model supplies, in declaration order.
 consteval std::vector<std::meta::info>
 value_parameters_of(const std::meta::info function, const std::meta::info context) {
   const auto parameters = std::meta::parameters_of(function);
@@ -194,31 +152,21 @@ value_parameters_of(const std::meta::info function, const std::meta::info contex
   return values;
 }
 
-// What `supply` of a supplier returns when it is called with the context.
 template <typename Supplier, typename Context>
 using supply_result_t = decltype(Supplier::supply(std::declval<const Context&>()));
 
-// What a call passes for a parameter whose supplier returned a Result: the
-// value in it, as an rvalue unless the supplier returned a reference to the
-// Result.
 template <typename Returned> using result_value_t = decltype(*std::declval<Returned>());
 
-// The type that `supply` of a parameter's supplier returns, or the null
-// reflection when the supplier has no static `supply` that takes a
-// `const Context&`.
 consteval std::meta::info supply_result_of(const std::meta::info type,
                                            const std::meta::info context) {
   const std::vector arguments{supplier_of(type, context), std::meta::dealias(context)};
-  // Parenthesized so clang-format, which does not know `^^`, lays it out.
+  // Parenthesized for clang-format (does not understand ^^).
   const auto result = (^^supply_result_t);
   return std::meta::can_substitute(result, arguments)
              ? std::meta::dealias(std::meta::substitute(result, arguments))
              : std::meta::info{};
 }
 
-// Where one parameter of a call gets its value: from the values the context
-// supplied or from the argument object, and which of them, counted in
-// declaration order.
 struct parameter_source {
   bool supplied{};
   std::size_t ordinal{};
@@ -236,12 +184,6 @@ consteval parameter_source parameter_source_of(const std::meta::info function,
   return source;
 }
 
-// How many parameters, after an explicit object parameter, a call passes when
-// it passes the first `values` of the function's value parameters: every one
-// that stands before the next value parameter, which the call leaves, with all
-// after it, to its default argument. Every supplied parameter is among those
-// passed, since none may follow a value parameter that a call can leave out
-// (supplied_order_problem).
 consteval std::size_t passed_parameter_count(const std::meta::info function,
                                              const std::meta::info context,
                                              const std::size_t values) {
@@ -251,9 +193,6 @@ consteval std::size_t passed_parameter_count(const std::meta::info function,
          object_parameter_count(function);
 }
 
-// How a bound function receives its arguments. A lone parameter of plain aggregate
-// type is the whole argument object, exactly as for bind_handler<Args>(); every other
-// non-empty list is synthesized into an aggregate with one member per parameter.
 enum class arguments_form : std::uint8_t {
   none,
   aggregate,
@@ -273,15 +212,8 @@ consteval arguments_form arguments_form_of(const std::meta::info function,
   return arguments_form::synthesized;
 }
 
-// The argument object of a function that takes no arguments. Its schema is the
-// empty closed object, and decoding accepts `{}` alone.
 struct no_arguments {};
 
-// ---- Binding identity ---------------------------------------------------------
-
-// The member names of a synthesized argument object, each followed by a comma:
-// the value parameters' identifiers. Empty for the other forms, whose generated
-// code does not depend on parameter names.
 consteval std::string synthesized_member_list(const std::meta::info function,
                                               const std::meta::info context) {
   std::string list{};
@@ -294,17 +226,8 @@ consteval std::string synthesized_member_list(const std::meta::info function,
   return list;
 }
 
-// What one member of a synthesized argument object carries: the annotations of
-// its parameter, as the constants they are, in declaration order, and after
-// them a defaulted_argument_t when the parameter has a default argument. Every
-// annotation of the parameter is here, not Scrydantic's alone: a library that
-// reads an annotation of its own off a member finds it where it wrote it.
 template <auto... Annotations> struct member_annotations {};
 
-// The member_annotations of each member of a synthesized argument object, in
-// order. None for the other forms, whose generated code reads no parameter's
-// annotations and never leaves an argument to its default: a lone aggregate
-// parameter is the argument object, which every call is given.
 consteval std::vector<std::meta::info>
 synthesized_member_annotations(const std::meta::info function,
                                const std::meta::info context) {
@@ -324,9 +247,6 @@ synthesized_member_annotations(const std::meta::info function,
   return members;
 }
 
-// Which parameters of a function the binding's context supplies: a '1' for each
-// that it does and a '0' for each other, in declaration order. Empty for a
-// binding without a context, which supplies nothing.
 consteval std::string supplied_parameter_marks(const std::meta::info function,
                                                const std::meta::info context) {
   std::string marks{};
@@ -339,63 +259,22 @@ consteval std::string supplied_parameter_marks(const std::meta::info function,
   return marks;
 }
 
-// The text of a reflect_constant_string array, without its terminator.
 template <std::meta::info Text>
 inline constexpr std::string_view constant_text_v{[:Text:], sizeof([:Text:]) - 1U};
 
-// One function as a binding sees it: the type binding_of() reflects, and the
-// `Binding` that arguments_t and apply() carry.
-//
-// A function's parameter names, its parameters' annotations, and which of its
-// parameters have a default argument come from the declarations of it that
-// precede the point of evaluation, so two translation units can see one function
-// differently. Each such fact is a template argument here, a constant that GCC
-// mangles by its content, so units that see different facts instantiate
-// differently named code, which the linker cannot merge. The code generated for
-// a binding reads these facts from here and never from the function's
-// declarations, so what a specialization's name records is exactly what its
-// code contains. Everything else it reads from the function, such as the
-// parameter types, the return type, and the object parameter, is part of the
-// function's type and the same in every unit. `Context` is the binding's call
-// context, which decides whether the leading parameter is an argument.
-//
-// `Supplied` is of another sort: which parameters the context supplies, as
-// supplied_parameter_marks writes it, which follows from the supplier
-// specializations that are declared and not from the function's declarations.
-// C++ itself requires a specialization to be declared before the first use
-// that asks for it, in every unit where one occurs, so a well-formed program
-// answers alike everywhere, and the generated code asks again rather than read
-// the answer from here. A program that breaks that rule needs no diagnostic,
-// and its two views of one function would otherwise share a name; recorded
-// here, they do not.
-//
-// The value of a default argument is the one fact that cannot be recorded:
-// reflection does not read it. A call that leaves an argument out is compiled
-// with the default its own unit sees. So two units that each bind one function
-// that is not inline, and each declare it with a different default for one
-// parameter, which C++ allows, are not kept apart here; their bindings differ in
-// nothing that a name can record.
-//
-// Another fact of the parameter list that a later declaration can change is one
-// more template argument here, gathered by bound_function_of(), before the
-// pack. No entry point spells the arguments: each carries the binding whole.
+// Records TU-local declarations (Members, Annotations, Supplied) as template arguments
+// so GCC mangling separates TUs with differing declarations (defaults stay per-TU).
 template <std::meta::info Function, std::meta::info Context, std::meta::info Members,
           std::meta::info Supplied, typename... Annotations>
 struct bound_function {
   static constexpr std::meta::info function = Function;
   static constexpr std::meta::info context = Context;
-  // The synthesized member names, as synthesized_member_list writes them.
   static constexpr std::string_view members = constant_text_v<Members>;
-  // What each synthesized member carries, as synthesized_member_annotations
-  // lists it: a member_annotations for each.
   static constexpr std::array<std::meta::info, sizeof...(Annotations)> annotations{
       ^^Annotations...};
 };
 
-// What binding_of() reflects for a function that cannot be bound: the reason,
-// as arguments_diagnostic() words it. It is recorded where the declarations
-// were read, so that the entry point that reports it does not read them again
-// at a point of instantiation, which may see more of them.
+// Captures binding diagnostics at declaration time before later instantiations.
 template <std::meta::info Diagnostic> struct unbound_function {};
 
 template <typename Binding> inline constexpr bool is_bound_v = true;
@@ -403,10 +282,7 @@ template <typename Binding> inline constexpr bool is_bound_v = true;
 template <std::meta::info Diagnostic>
 inline constexpr bool is_bound_v<unbound_function<Diagnostic>> = false;
 
-// One tool function as a registration sees it: how the function is bound, and
-// the two facts that only a tool has. Its tool name and description come from
-// the function's annotations, which accumulate across redeclarations, so they
-// are template arguments for the reason bound_function gives.
+// Records TU-accumulated tool name/description in mangling.
 template <typename Binding, std::meta::info Name, std::meta::info Description>
 struct bound_tool {
   using binding = Binding;
@@ -414,31 +290,11 @@ struct bound_tool {
   static constexpr std::string_view description = constant_text_v<Description>;
 };
 
-// The tools one binding call binds, as bound_tool types, in declaration order. The set
-// is part of the registration's identity too: a namespace can hold different functions
-// in different translation units, and a class's member functions can gain annotations,
-// including the tool annotation itself, from an out-of-class definition that only some
-// units see.
+// Records ordered bound_tool set in mangling as TU-visible declarations can differ.
 template <typename... Tools> struct tool_set {};
 
-// The argument object synthesized from a parameter list: one member per value
-// parameter, named and annotated as `Binding` records, of the parameter's type
-// without references or cv-qualifiers. A member that carries its parameter's
-// annotations is to the schemas and the codec a member that was written with
-// them, so a parameter's description, key, constraints, and checks mean what a
-// data member's do, by the same code.
-//
-// A member is required, but for one whose parameter has a default argument.
-// That one is a std::optional of the parameter's type marked defaulted_argument_t
-// (model.hpp), which the input may leave out and which is then disengaged, so
-// that the call can leave the argument out in turn (apply_function in
-// binding.hpp). A data_member_spec has no initializer to give the member
-// instead, and no initializer could hold a default that reflection cannot read.
-//
-// The consteval block runs when the specialization is instantiated, which C++26
-// permits because the aggregate it completes is a member of that same
-// specialization. The names are read one character at a time, for the reason
-// owned_text gives.
+// Synthesizes argument aggregate when instantiated; defaulted params become
+// optional<T> + defaulted_argument_t (names read char-by-char as owned_text).
 template <typename Binding> struct synthesized_arguments {
   struct type;
 
@@ -473,8 +329,6 @@ template <typename Binding> struct synthesized_arguments {
   }
 };
 
-// Instantiates synthesized_arguments only for the form that needs it, and only
-// for a function that has passed function_problem.
 template <typename Binding> consteval std::meta::info arguments_type() {
   constexpr auto form = arguments_form_of(Binding::function, Binding::context);
   if constexpr (form == arguments_form::none) {
@@ -487,16 +341,12 @@ template <typename Binding> consteval std::meta::info arguments_type() {
   }
 }
 
-// The argument object of a binding, which arguments_t names. A class rather
-// than an alias of the splice, so that apply() can spell the type in its
-// signature: GCC 16 cannot mangle a function template whose signature contains
-// a splice.
+// Wrapper struct rather than splice alias: GCC 16 cannot mangle function signatures
+// containing a splice.
 template <typename Binding> struct function_arguments {
   using type = typename[:arguments_type<Binding>():];
 };
 
-// A function that cannot be bound fails here with the recorded reason. The type
-// it names all the same keeps the failure to that one error.
 template <std::meta::info Diagnostic>
 struct function_arguments<unbound_function<Diagnostic>> {
   static_assert(constant_text_v<Diagnostic>.empty(), constant_text_v<Diagnostic>);
@@ -506,10 +356,7 @@ struct function_arguments<unbound_function<Diagnostic>> {
 template <typename Binding>
 using function_arguments_t = typename function_arguments<Binding>::type;
 
-// ---- Diagnostics -------------------------------------------------------------
-
-// The name a diagnostic calls an entity by: qualified through named namespaces
-// and classes, without the signature display_string_of adds to a function.
+// Qualified name without the function signature display_string_of adds.
 consteval std::string entity_name(const std::meta::info entity) {
   const auto own = std::meta::has_identifier(entity)
                        ? owned_text(std::meta::identifier_of(entity))
@@ -528,9 +375,6 @@ consteval std::string entity_name(const std::meta::info entity) {
   return own;
 }
 
-// The annotations that decide which keys an object has, on a function, which
-// has none: its arguments are named after its parameters, and an argument
-// aggregate carries these itself.
 consteval std::string key_annotation_problem(const std::meta::info function) {
   if (has_annotation(function, ^^flatten_t)) {
     return "carries scrydantic::flatten, which applies to data members";
@@ -598,12 +442,6 @@ consteval std::string tool_annotation_problem(const std::meta::info function) {
   return {};
 }
 
-// A member function with an explicit object parameter is called on an lvalue
-// object, const when the object is: the toolbox a tool's binding holds, or the
-// object passed to apply(). That lvalue must initialize the parameter, as for
-// any argument: a reference to the object's class or a base of it binds
-// directly, a by-value parameter copies the object, and a parameter of another
-// type needs an implicit conversion.
 consteval std::string explicit_object_problem(const std::meta::info function,
                                               const std::meta::info object,
                                               const bool const_object) {
@@ -631,7 +469,6 @@ consteval std::string explicit_object_problem(const std::meta::info function,
          ", which an lvalue of " + display(lvalue) + " does not convert to";
 }
 
-// The functions that no binding can call.
 consteval std::string uncallable_problem(const std::meta::info function) {
   if (std::meta::is_deleted(function)) {
     return "is deleted";
@@ -642,8 +479,6 @@ consteval std::string uncallable_problem(const std::meta::info function) {
   return {};
 }
 
-// Whether `object` is the class that declares `function`, or derives from it
-// publicly and unambiguously, so `object->function(...)` can call it.
 consteval bool object_has_member(const std::meta::info object,
                                  const std::meta::info function) {
   const auto owner = std::meta::parent_of(function);
@@ -652,9 +487,6 @@ consteval bool object_has_member(const std::meta::info object,
                                         std::meta::add_pointer(owner));
 }
 
-// Why `function` cannot be called on an object of class `object`, const when
-// `const_object` is, or without one when `object` is the null reflection. The
-// toolbox of a bound tool and the object of apply() are held to these alike.
 consteval std::string binding_problem(const std::meta::info function,
                                       const std::meta::info object,
                                       const bool const_object) {
@@ -696,12 +528,6 @@ consteval std::string parameter_label(const std::meta::info parameter,
              : "parameter " + decimal(index + 1U);
 }
 
-// Why what a supplier returns cannot fill the parameter it supplies; empty when
-// it can. The parameter is initialized from what `supply` returns for the
-// context, or from the value in the Result it returns, so that must convert to
-// the parameter's type, as an argument must: a value fills a parameter taken by
-// value, by const reference, or by rvalue reference, and only a reference
-// fills one taken by non-const lvalue reference.
 consteval std::string supplier_problem(const std::meta::info parameter,
                                        const std::meta::info context,
                                        const std::string& label) {
@@ -714,7 +540,7 @@ consteval std::string supplier_problem(const std::meta::info parameter,
            display(context_parameter_type(context));
   }
   const bool refusable = is_result_type(result);
-  // Parenthesized so clang-format, which does not know `^^`, lays it out.
+  // Parenthesized for clang-format (does not understand ^^).
   const auto value = (^^result_value_t);
   const auto passed =
       refusable ? std::meta::dealias(std::meta::substitute(value, {result})) : result;
@@ -727,11 +553,6 @@ consteval std::string supplier_problem(const std::meta::info parameter,
          "::supply() returns";
 }
 
-// Checks each parameter's passing convention. The decoded arguments are moved
-// into the call, so a parameter that takes one may take a value, a const
-// reference, or an rvalue reference. A supplied parameter takes what its
-// supplier returns, and the call context itself may appear only first.
-// Parameters are numbered as declared, counting an explicit object parameter.
 consteval std::string passing_problem(const std::meta::info function,
                                       const std::meta::info context) {
   const auto parameters = std::meta::parameters_of(function);
@@ -740,7 +561,6 @@ consteval std::string passing_problem(const std::meta::info function,
     const auto type = std::meta::dealias(std::meta::type_of(parameters[index]));
     const auto label = parameter_label(parameters[index], index);
     if (is_supplied(function, context, index)) {
-      // The context fills its own `const Context&` and needs no supplier to.
       auto reason = has_supplier(type, context)
                         ? supplier_problem(parameters[index], context, label)
                         : std::string{};
@@ -767,8 +587,6 @@ consteval std::string passing_problem(const std::meta::info function,
   return {};
 }
 
-// The name of the first annotation of Scrydantic's own that a parameter
-// carries, or empty when it carries none.
 consteval std::string own_annotation_of(const std::meta::info parameter) {
   for (const auto annotation : std::meta::annotations_of(parameter)) {
     if (auto own = own_annotation_name(annotation); !own.empty()) {
@@ -778,8 +596,6 @@ consteval std::string own_annotation_of(const std::meta::info parameter) {
   return {};
 }
 
-// Why a parameter that is no member of an argument object takes no Scrydantic
-// annotation, as the end of a sentence about one that carries one.
 consteval std::string unannotated_reason(const std::meta::info function,
                                          const std::meta::info context,
                                          const std::size_t index) {
@@ -796,13 +612,6 @@ consteval std::string unannotated_reason(const std::meta::info function,
                                      : "the call context is the host's to supply";
 }
 
-// Rejects a Scrydantic annotation on a parameter that is no member of an
-// argument object, where nothing would read it: the explicit object parameter,
-// the call context, and a parameter the context supplies, which are not
-// arguments, and a lone aggregate parameter, which is the whole argument object
-// and whose members carry their own. A parameter that becomes a synthesized
-// member takes what a member takes, and arguments_problem holds it to the
-// member's rules.
 consteval std::string parameter_annotation_problem(const std::meta::info function,
                                                    const std::meta::info context) {
   const auto parameters = std::meta::parameters_of(function);
@@ -821,11 +630,6 @@ consteval std::string parameter_annotation_problem(const std::meta::info functio
   return {};
 }
 
-// A call that leaves an argument to its default passes nothing after it, so a
-// supplied parameter that stands after a defaulted argument could not be
-// filled in such a call, and its own default argument would be used instead.
-// Empty when no supplied parameter stands there. A lone aggregate parameter is
-// always passed, so nothing follows from its default argument.
 consteval std::string supplied_order_problem(const std::meta::info function,
                                              const std::meta::info context) {
   if (arguments_form_of(function, context) != arguments_form::synthesized) {
@@ -851,9 +655,6 @@ consteval std::string supplied_order_problem(const std::meta::info function,
   return {};
 }
 
-// Two parameters under one JSON key, which scrydantic::name can give them,
-// would be two members of the argument object with one key. `positions` are
-// where the value parameters stand in the parameter list.
 consteval std::string
 parameter_keys_problem(const std::vector<std::meta::info>& values,
                        const std::vector<std::size_t>& positions) {
@@ -870,9 +671,6 @@ parameter_keys_problem(const std::vector<std::meta::info>& values,
   return {};
 }
 
-// What the rejection of a parameter adds when the codec cannot read its type at
-// all: such a parameter is often one the host meant to supply, and no supplier
-// of the binding's context supplies it either.
 consteval std::string unsupplied_note(const std::meta::info parameter,
                                       const std::meta::info context) {
   const auto type = std::meta::type_of(parameter);
@@ -901,23 +699,16 @@ consteval std::string arguments_problem(const std::meta::info function,
       return "has the unnamed " + label +
              "; an argument synthesized from a parameter is named after it";
     }
-    // A parameter is one argument under one key. An argument aggregate can
-    // flatten a member of its own.
     if (has_annotation(values[index], ^^flatten_t)) {
       return "has " + label +
              ": carries scrydantic::flatten, which applies to data members; a "
              "parameter is one argument under one key";
     }
-    // emit_null undoes a class's skip_null for one member. The argument object
-    // of a parameter list carries no skip_null, so it would undo nothing.
     if (has_annotation(values[index], ^^emit_null_t)) {
       return "has " + label +
              ": carries scrydantic::emit_null, which undoes a class's skip_null for "
              "one member; a parameter list has no skip_null to undo";
     }
-    // A parameter with a default argument cannot fall back to its default
-    // independently of later arguments, because C++ calls leave out only a
-    // trailing suffix of arguments.
     if (has_annotation(values[index], ^^default_on_error_t) &&
         std::meta::has_default_argument(values[index])) {
       return "has " + label +
@@ -930,8 +721,6 @@ consteval std::string arguments_problem(const std::meta::info function,
     if (!reason.empty()) {
       return "has " + label + ": " + reason + unsupplied_note(values[index], context);
     }
-    // skip_null says that an argument left out is disengaged, and a default
-    // argument that it is the default, so the annotation would do nothing.
     if (std::meta::has_default_argument(values[index]) &&
         has_annotation(values[index], ^^skip_null_t)) {
       return "has " + label +
@@ -942,10 +731,7 @@ consteval std::string arguments_problem(const std::meta::info function,
   if (auto reason = parameter_keys_problem(values, positions); !reason.empty()) {
     return reason;
   }
-  // Each parameter passed the check alone, as its own schema's root. In the
-  // synthesized object a recursive parameter type is a definition instead, and
-  // all the parameters' definitions share one $defs, so their names are checked
-  // together.
+  // Check merged $defs name collisions across all synthesized parameters.
   std::vector<schema_node> held{};
   for (const auto value : values) {
     append_held_nodes(held, std::meta::type_of(value));
@@ -954,8 +740,6 @@ consteval std::string arguments_problem(const std::meta::info function,
   return reason.empty() ? std::string{} : "has, among its parameters, " + reason;
 }
 
-// Why a function's parameter list cannot form an argument object; empty when it
-// can. Every binding of a function applies these rules to its parameters.
 consteval std::string parameters_problem(const std::meta::info function,
                                          const std::meta::info context) {
   auto reason = passing_problem(function, context);
@@ -971,10 +755,6 @@ consteval std::string parameters_problem(const std::meta::info function,
   return reason;
 }
 
-// Why apply() cannot call a function of a binding: a supplier of one of its
-// parameters returns a Result, so it may refuse, and apply() returns exactly
-// what the function returns, which has no place for the refusal. Empty when no
-// supplier may refuse.
 consteval std::string refusal_problem(const std::meta::info function,
                                       const std::meta::info context) {
   const auto parameters = std::meta::parameters_of(function);
@@ -991,10 +771,6 @@ consteval std::string refusal_problem(const std::meta::info function,
   return {};
 }
 
-// Why arguments_t and apply() cannot bind an entity, prefixed with its name;
-// empty when they can. The function's own annotations and what it returns are
-// its caller's business, and so is the object that calls a non-static member
-// function.
 consteval std::string function_problem(const std::meta::info entity,
                                        const std::meta::info context) {
   if (std::meta::is_function_template(entity)) {
@@ -1011,10 +787,6 @@ consteval std::string function_problem(const std::meta::info entity,
   return reason.empty() ? std::string{} : entity_name(entity) + " " + reason;
 }
 
-// Why apply() cannot call `entity` on an object of `object_type`, or without
-// one when `object_type` is void, prefixed with the entity's name; empty when
-// it can. Nothing is asked of the function's parameters, return type, or
-// annotations.
 consteval std::string member_call_problem(const std::meta::info entity,
                                           const std::meta::info object_type) {
   if (std::meta::is_function_template(entity)) {
@@ -1040,8 +812,6 @@ consteval std::string member_call_problem(const std::meta::info entity,
   return reason.empty() ? std::string{} : entity_name(entity) + " " + reason;
 }
 
-// Why a function cannot be bound as a tool, prefixed with its name; empty when
-// it can. It must already carry a tool annotation.
 consteval std::string tool_function_problem(const std::meta::info function,
                                             const std::meta::info toolbox,
                                             const bool const_toolbox,
@@ -1060,7 +830,6 @@ consteval std::string tool_function_problem(const std::meta::info function,
   return reason.empty() ? std::string{} : entity_name(function) + " " + reason;
 }
 
-// Rejects a tool annotation on anything a walk finds that is not a function.
 consteval std::string misplaced_tool_problem(const std::meta::info scope) {
   for (const auto member :
        std::meta::members_of(scope, std::meta::access_context::unchecked())) {
@@ -1086,8 +855,6 @@ duplicate_names_problem(const std::vector<std::meta::info>& tools) {
   return {};
 }
 
-// The checks a class or namespace of tools shares. `toolbox` is the class the
-// tools bind to, or the null reflection for a namespace.
 consteval std::string tool_scope_problem(const std::meta::info scope,
                                          const std::meta::info toolbox,
                                          const bool const_toolbox,
@@ -1143,21 +910,13 @@ consteval std::string entity_problem(const std::meta::info entity,
   return display(entity) + " is neither a function nor a namespace";
 }
 
-// ---- Bindings and tool sets ---------------------------------------------------
-
-// A fact as a template argument: a constant string, which GCC mangles by its
-// content.
 consteval std::meta::info constant_text(const std::string_view text) {
   return std::meta::reflect_constant(
       std::meta::reflect_constant_string(owned_text(text)));
 }
 
-// A member function as a walk of its class reflects it. GCC 16 keeps `^^Box::f`,
-// as a caller of apply() writes it, and the `f` that members_of(^^Box) returns
-// apart as template arguments, though they compare equal: each would name a
-// bound_function, and so an argument object, of its own, and code that meets
-// both in one translation unit would read one object through the other's
-// members. Every binding is therefore keyed on the walk's reflection.
+// Keys on the class walk's member reflection: GCC 16 mangles ^^Box::f and
+// members_of(^^Box) distinctly despite comparing equal.
 consteval std::meta::info canonical_function(const std::meta::info function) {
   if (std::meta::is_class_member(function)) {
     for (const auto member : std::meta::members_of(
@@ -1170,8 +929,6 @@ consteval std::meta::info canonical_function(const std::meta::info function) {
   return function;
 }
 
-// The bound_function of a function that has passed function_problem, with the
-// facts the declarations preceding this point give it.
 consteval std::meta::info bound_function_of(const std::meta::info declared,
                                             const std::meta::info context) {
   const auto function = canonical_function(declared);
@@ -1183,8 +940,6 @@ consteval std::meta::info bound_function_of(const std::meta::info declared,
   return std::meta::substitute(^^bound_function, arguments);
 }
 
-// The bound_tool of a function that has passed tool_function_problem, with the
-// facts the declarations preceding this point give it.
 consteval std::meta::info bound_tool_of(const std::meta::info function,
                                         const std::meta::info context) {
   return std::meta::substitute(^^bound_tool,
@@ -1203,9 +958,6 @@ consteval std::meta::info tool_set_of(const std::vector<std::meta::info>& functi
   return std::meta::substitute(^^tool_set, tools);
 }
 
-// The diagnostic of a binding of `entity` through `api`, the function the caller
-// called, such as "scrydantic::bind": the call, then the reason. Empty when the
-// entity binds, which an empty `reason` says.
 consteval std::string call_diagnostic(const std::string_view api,
                                       const std::meta::info entity,
                                       const std::string& reason) {
@@ -1222,7 +974,6 @@ consteval std::string_view entity_tools_diagnostic(const std::string_view api) {
   return text.empty() ? std::string_view{} : static_string(text);
 }
 
-// Why arguments_t and apply() cannot bind `Function`, as a call through `api`.
 template <std::meta::info Function, typename Context>
 consteval std::string_view function_arguments_diagnostic(const std::string_view api) {
   const auto text =
@@ -1230,8 +981,6 @@ consteval std::string_view function_arguments_diagnostic(const std::string_view 
   return text.empty() ? std::string_view{} : static_string(text);
 }
 
-// Why apply() cannot call `Function` on an `Object` (or without one when
-// `Object` is void), as a call through `api`.
 template <std::meta::info Function, typename Object>
 consteval std::string_view member_call_diagnostic(const std::string_view api) {
   const auto text =
@@ -1244,19 +993,7 @@ consteval std::string_view toolbox_diagnostic() {
   return unsatisfied(display(^^Type), "Toolbox", toolbox_problem(^^Type, ^^Context));
 }
 
-// The type-erased handler that ToolFunction<Context> names in bound_tool.hpp.
-// `Leading` is what a call passes before the arguments: the `const Context&` of
-// a binding with a context, or nothing.
-//
-// A handler reads its arguments from a parsed view, and that is the form bind()
-// and bind_handler() store: a call with a view decodes the caller's document
-// where it lies, and a call with text parses the text first, which is where
-// text that is not JSON fails. A callable that takes its arguments as `Json`,
-// as a handler written by hand may, is stored as it is instead: text goes to it
-// untouched and unchecked, and a view is written out for it as its canonical
-// text, once per call. A handler holds one form or the other, never both, so
-// each call tests which. Both call operators are const, so a const table of
-// tools can be called, and they call what they store as const.
+// Type-erased handler holding either a JsonView-taking or raw-Json-taking callable.
 template <typename... Leading> class tool_handler {
   using view_function =
       std::move_only_function<Result<Json>(Leading..., const JsonView&) const>;
@@ -1266,9 +1003,7 @@ public:
   tool_handler() noexcept = default;
   tool_handler(std::nullptr_t) noexcept {}
 
-  // A callable that can be called either way is stored as one that reads a
-  // view. The handler itself is such a callable, so it is excluded: copying
-  // one is the deleted copy, not a handler wrapped in a handler.
+  // Excludes tool_handler itself so copy attempts hit the deleted copy constructor.
   template <typename Handler>
     requires(!std::same_as<std::remove_cvref_t<Handler>, tool_handler> &&
              std::constructible_from<view_function, Handler>)
@@ -1297,9 +1032,7 @@ public:
     return text_(leading..., Json{.text = std::string{arguments.source()}});
   }
 
-  // Text that is not JSON is read once more to describe it, which only a
-  // failure pays for. Templated on Text so a braced initializer `{R"(...)"}`
-  // keeps selecting the Json overload unambiguously.
+  // Templated on Text so braced `{"..."}` selects the Json overload unambiguously.
   template <std::convertible_to<std::string_view> Text>
   [[nodiscard]] Result<Json> operator()(Leading... leading,
                                         const Text& arguments) const {
@@ -1332,8 +1065,7 @@ private:
   text_function text_{};
 };
 
-// Names the tool_handler of a context. A trait rather than a conditional type,
-// because a `const void&` could not even be named.
+// Trait instead of conditional_t so `const void&` is never formed.
 template <typename Context> struct tool_function {
   using type = tool_handler<const Context&>;
 };

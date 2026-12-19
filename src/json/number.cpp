@@ -15,17 +15,11 @@
 namespace scrydantic::detail::json {
 namespace {
 
-// ---------------------------------------------------------------------------
-// binary64 to canonical text.
-// ---------------------------------------------------------------------------
-
-// The canonical form's positional range, by decimal exponent of the first
-// significant digit; outside it the number is written in scientific form.
+// Positional exponent bounds; outside this range use scientific form.
 constexpr int min_positional_exponent = -4;
 constexpr int max_positional_exponent = 15;
 
-// A double's spelling, assembled in place and appended once. The longest is a
-// sign, "0.000", and 17 digits, or a sign, 17 digits, a point, and "E-324".
+// Fixed buffer for worst-case double spelling (32 chars).
 class Spelling {
 public:
   void push(const char character) noexcept { text_[size_++] = character; }
@@ -49,8 +43,6 @@ private:
   std::size_t size_{};
 };
 
-// The shortest round-trip decimal: its significant digits, without a point or
-// trailing zeros, and the decimal exponent of the first one.
 struct ShortestDecimal {
   std::array<char, 17> digit_storage{};
   std::size_t count{};
@@ -61,8 +53,7 @@ struct ShortestDecimal {
   }
 };
 
-// Reads std::to_chars' scientific spelling of a positive finite double,
-// "d[.ddd]e(+|-)XX", which is the shortest that round-trips.
+// Extracts digits and exponent from std::to_chars scientific output.
 [[nodiscard]] ShortestDecimal shortest_decimal(const double magnitude) noexcept {
   std::array<char, 32> buffer{};
   const auto written = std::to_chars(buffer.data(), buffer.data() + buffer.size(),
@@ -134,9 +125,7 @@ std::optional<double> parse_double(const char* first, const char* last) noexcept
 }
 
 void append_double(std::string& output, const double value) {
-  // A whole double below 2^53 is an exact integer whose shortest spelling is
-  // its own digits (a neighbor is at most 1 away, so no shorter decimal rounds
-  // to it), and below 10^16 the canonical form spells it positionally.
+  // Whole doubles in (-2^53, 2^53) format directly via to_chars without respelling.
   constexpr double max_exact_whole = 9007199254740992.0;
   if (value != 0.0 && value > -max_exact_whole && value < max_exact_whole) {
     const auto integer = static_cast<std::int64_t>(value);

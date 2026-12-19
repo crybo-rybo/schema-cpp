@@ -25,53 +25,17 @@
 #include <utility>
 #include <variant>
 
-// Strict reflected decoding. Every function here is reached only through an entry
-// point that has already checked the type against a value family, so none of them
-// repeats the check.
-//
-// The decoder walks the document through json_node, the JSON core's borrowed
-// handle on a value, under the JsonView that its entry point was given: `view`
-// names the node a function reads.
-//
-// A failure does not end the decode. Each function reports what it finds through
-// its cursor and goes on to the siblings of a value that failed, so one decode
-// reports every issue until max_issues stops it. Every loop checks for that stop
-// before it descends, so a function is only entered while the decode goes on,
-// and a loop that finds it stopped has already seen one of its own values fail.
-// A value fails when it, or any value inside it, does, and a member also fails
-// when its decoded value misses one of its constraints or fails a check, as an
-// object does that fails its class's checks. Those run only once the value has
-// decoded without an issue, so while the decode goes on.
+// Strict reflected JSON decoder walking json_node; reports up to max_issues errors.
 namespace scrydantic::detail {
 
 template <typename Type>
 [[nodiscard]] decode_result<Type> read_value(const json_node view,
                                              const decode_cursor& here);
 
-// ---- Strings that stand for another value ------------------------------------
-//
-// DecodeOptions lets a string stand for the value its text spells. A reader asks
-// for that value only where it has found the wrong kind and would report it, so
-// a value of the kind its type requires is read exactly as it is without the
-// options. The text is read by JsonView::parse(), so it is a number, a literal,
-// an array, or an object by the rules every other JSON text is held to, and the
-// reader goes on with the parsed value under the string's own cursor, as if it
-// had stood in the string's place. Neither function returns a string, so the
-// reader of what one returns does not ask again.
-//
-// The decode's report keeps the parsed value (decode_cursor::keep()), and the
-// reader of an array or an object goes on with a node of it in place of the
-// string. A reader that owned the value, or handed the branch to a function
-// that owned it and read again from there, would have a destructor to run or a
-// second caller, and GCC 16 then leaves out of line the readers that it
-// otherwise inlines into their one caller: a call for each value of every
-// decode, for a branch that few take. The two readers of numbers read what a
-// string spells by calling themselves, which costs nothing: each has a caller
-// for every member of its type and is out of line as it is.
+// Coerced values live in decode_cursor::keep() rather than locally in readers: an
+// owning destructor or second caller stops GCC 16 from inlining hot readers.
 
-// The boolean or number that the whole text of `view` spells, when `view` is a
-// string and the decode coerces scalars; otherwise no value. A JSON scalar holds
-// no whitespace, so text with any around it starts or ends with some.
+// Parses string as JSON boolean/number when coerce_scalars is set (no padding spaces).
 [[nodiscard]] inline json_node spelled_scalar(const json_node view,
                                               const decode_cursor& here) {
   constexpr auto is_space = [](const char byte) {
@@ -99,14 +63,7 @@ template <typename Type>
   }
 }
 
-// The array or object, as `kind` says, that the text of `view` spells, when
-// `view` is a string and the decode coerces structures; otherwise no value.
-// Every reader of an array or an object asks by the JSON kind it requires, so
-// the coercion follows the kind and not the C++ type. The text stands where its
-// string does, inside the arrays and objects open around `here`, and is refused
-// when it would nest past max_json_depth there: the limit bounds the decoder's
-// recursion, which goes on into the text. It is measured on the parsed value,
-// which is what the decoder walks.
+// Parses string as JSON array/object if coerce_structures and depth <= max_json_depth.
 [[nodiscard]] inline json_node spelled_structure(const json_node view,
                                                  const decode_cursor& here,
                                                  const JsonKind kind) {
@@ -125,10 +82,6 @@ template <typename Type>
   return json_node{here.keep(std::move(*spelled))};
 }
 
-// Why an integer that `Integer` cannot hold is an issue: the end of the type's
-// range that it lies past, in the words a range's issue uses. An integer's
-// schema leaves the type's own ends out, so the issue is where a model learns
-// them.
 template <typename Integer>
 consteval std::string_view integer_limit_reason(const bool lower) {
   const auto numeric = numeric_type_of(^^Integer);
@@ -165,10 +118,7 @@ template <typename Integer>
 template <typename Float>
 [[nodiscard]] decode_result<Float> read_float(const json_node view,
                                               const decode_cursor& here) {
-  // Every 64-bit integer is within the range of a float, let alone a double, so
-  // an integer converts straight to the member's type: one rounding, to the
-  // nearest value, and never to zero or to infinity. Going through a wider type
-  // first would round twice where that type cannot hold the integer exactly.
+  // All 64-bit ints fit in float; cast directly to avoid double rounding.
   static_assert(std::numeric_limits<Float>::max_exponent > 64);
   double value = 0.0;
   switch (view.kind()) {
@@ -186,13 +136,7 @@ template <typename Float>
     return here.fail(IssueKind::wrong_type, "must be a number");
   }
 
-  // The parser reads no number as a double that is not finite, so only a
-  // narrower Float has a range to check. It holds every double that rounds to
-  // one of its values: those of a magnitude below `past`, the midpoint of its
-  // largest value and the value one step beyond that, which a double holds
-  // exactly. The midpoint itself rounds away from the largest value, whose
-  // significand is odd. So the shortest text of the largest float,
-  // 3.4028235e38, decodes to it, though as a double it is a little more.
+  // Check narrower float bounds against the rounding midpoint `past`.
   if (!std::isfinite(value)) {
     return here.fail(IssueKind::out_of_range, "must be a finite in-range number");
   }
@@ -213,8 +157,6 @@ template <typename Float>
   return converted;
 }
 
-// The enumerator names are already in the generated schema's `enum` array, so
-// repeating them in the failure keeps a retrying model from having to guess.
 template <typename Enum>
 [[nodiscard]] decode_result<Enum> read_enum(const json_node view,
                                             const decode_cursor& here) {
@@ -229,21 +171,17 @@ template <typename Enum>
                        std::string{enumerator_names(^^Enum)});
 }
 
-// The code points of `text`, which the parser has checked is UTF-8: every byte
-// but a continuation byte, 10xxxxxx, starts one.
 [[nodiscard]] inline std::size_t code_points(const std::string_view text) noexcept {
   return static_cast<std::size_t>(std::ranges::count_if(text, [](const char byte) {
     return (static_cast<unsigned char>(byte) & 0xC0U) != 0x80U;
   }));
 }
 
-// How `integer` compares with `number`, a finite double, exactly. Converting the
-// integer to a double instead could round it onto the number.
+// Exact comparison without rounding `integer` to double.
 template <std::integral Integer>
 [[nodiscard]] constexpr std::partial_ordering
 compare_exactly(const Integer integer, const double number) noexcept {
-  // Both limits are doubles exactly: every Integer is below the first and at or
-  // above the second.
+  // Exact truncation bounds: signed in [-2^63, 2^63), unsigned in [0, 2^64).
   constexpr double past = std::signed_integral<Integer> ? 0x1p63 : 0x1p64;
   constexpr double lowest = std::signed_integral<Integer> ? -0x1p63 : 0.0;
   if (number >= past) {
@@ -252,8 +190,6 @@ compare_exactly(const Integer integer, const double number) noexcept {
   if (number < lowest) {
     return std::partial_ordering::greater;
   }
-  // Within the range, so the conversion truncates without overflow, and the
-  // fraction it drops is exact.
   const auto whole = static_cast<Integer>(number);
   if (integer != whole) {
     return integer <=> whole;
@@ -261,9 +197,6 @@ compare_exactly(const Integer integer, const double number) noexcept {
   return 0.0 <=> number - static_cast<double>(whole);
 }
 
-// How the number in `view` compares with `bound`, as the parser read the number,
-// which is what the schema bounds: an integer as itself, and anything else as the
-// double that its text rounds to.
 [[nodiscard]] inline std::partial_ordering compare_parsed(const json_node view,
                                                           const double bound) noexcept {
   if (const auto integer = view.signed_integer()) {
@@ -275,7 +208,6 @@ compare_exactly(const Integer integer, const double number) noexcept {
   return *view.number() <=> bound;
 }
 
-// Whether `order`, how a value compares with `end`, keeps the value within it.
 [[nodiscard]] constexpr bool within(const std::partial_ordering order,
                                     const checked_end& end) noexcept {
   if (end.lower) {
@@ -284,23 +216,11 @@ compare_exactly(const Integer integer, const double number) noexcept {
   return end.exclusive ? order < 0 : order <= 0;
 }
 
-// What a check is given in place of the JSON value its value decoded from, when
-// the value decoded from none: it is the program's own, which validate() checks.
-// The checks below are decoding's and validate()'s alike, and take either. Only
-// a floating-point number is checked differently for it, as meets_end explains,
-// and that is decided where a check is instantiated, so decoding runs the
-// instructions it ran when it was the only caller.
+// Tag passed in place of json_node when validate() checks program-built values.
 struct no_json {};
 
-// Checks `value` against one end of a range, `limit` as a Number. A
-// floating-point member is checked first as the parser read the number, so that
-// decoding rejects whatever the schema does, and then as converted, so that the
-// host's value is within the end too. Conversion rounds monotonically to values
-// of Number, of which the limit is one, so it can carry a number onto an
-// exclusive end but never past an end. A value that decoded from no JSON has no
-// number that a parser read: the value is the only number there is, so it is
-// checked as an integer is, once, against the end as it stands. A NaN is within
-// no end.
+// Floats from json_node check parsed value (schema parity) then converted value
+// (rounding); `[[maybe_unused]]` Source splits decode/validate specializations.
 template <typename Number, typename Source>
 [[nodiscard]] bool meets_end(const Number value, const Number limit,
                              const checked_end& end, [[maybe_unused]] const Source view,
@@ -338,10 +258,6 @@ template <std::meta::info Constraint, typename Number, typename Source>
   return true;
 }
 
-// Whether an integer of `magnitude` is a multiple of a factor of odd * 2^exponent,
-// exactly. The quotient is magnitude * 2^-exponent / odd, and odd shares no
-// factor with a power of two: with exponent at most zero, any multiple of odd
-// is one, and otherwise a multiple of 2^exponent whose quotient by it is.
 [[nodiscard]] constexpr bool is_multiple(std::uint64_t magnitude,
                                          const checked_multiple& multiple) noexcept {
   if (multiple.two_exponent > 0) {
@@ -357,13 +273,11 @@ template <std::meta::info Constraint, typename Number, typename Source>
   return magnitude % multiple.odd == 0U;
 }
 
-// Whether the number in `view`, as the parser read it, is a multiple of
-// `factor`. For a double, fmod is exact.
 [[nodiscard]] inline bool is_parsed_multiple(const json_node view,
                                              const checked_multiple& multiple,
                                              const double factor) noexcept {
   if (const auto integer = view.signed_integer()) {
-    // A signed integer here is negative: the parser reads others as unsigned.
+    // Signed values here are negative; parser stores non-negative as unsigned.
     return is_multiple(std::uint64_t{0} - static_cast<std::uint64_t>(*integer),
                        multiple);
   }
@@ -373,12 +287,8 @@ template <std::meta::info Constraint, typename Number, typename Source>
   return std::fmod(*view.number(), factor) == 0.0;
 }
 
-// The factor is a value of Number, and for a floating-point Number a binary
-// fraction, so fmod, which is exact, finds exactly the multiples that the
-// schema's multipleOf means. A floating-point member is checked as the parser
-// read the number and then as converted, as meets_end explains, and one that
-// decoded from no JSON once, as it is. Neither a NaN nor an infinity is a
-// multiple: fmod of either is a NaN.
+// Floats from json_node check parsed then converted; `[[maybe_unused]]` Source splits
+// decode/validate specializations (see meets_size).
 template <std::meta::info Constraint, typename Number, typename Source>
 [[nodiscard]] bool meets_multiple(const Number value,
                                   [[maybe_unused]] const Source view,
@@ -406,11 +316,9 @@ template <std::meta::info Constraint, typename Number, typename Source>
   return true;
 }
 
-// A size is checked the same whatever it was decoded from, and nothing here
-// reads Source. It is a parameter so that decoding's check and validate()'s are
-// two specializations: where one specialization keyed on an annotation is
-// reached from two instantiations, GCC 16 emits it twice under one symbol,
-// which the assembler refuses in a build that inlines neither.
+// `Source` splits decode() vs validate() into distinct specializations: GCC 16 emits
+// duplicate symbols if one annotation-keyed specialization is reached from two
+// non-inlined instantiations.
 template <std::meta::info Constraint, typename Source>
 [[nodiscard]] bool meets_size(const std::size_t size, const decode_cursor& here) {
   constexpr checked_size limits = checked_size_of(Constraint);
@@ -429,7 +337,6 @@ template <std::meta::info Constraint, typename Source>
   return true;
 }
 
-// `view` is the JSON value that `value` decoded from, or a no_json.
 template <std::meta::info Constraint, typename Value, typename Source>
 [[nodiscard]] bool meets(const Value& value, const Source view,
                          const decode_cursor& here) {
@@ -444,7 +351,6 @@ template <std::meta::info Constraint, typename Value, typename Source>
   }
 }
 
-// Calls one member-function validator on `value`, whether static or non-static.
 template <std::meta::info Validator, typename Value>
 [[nodiscard]] Status call_member_validator(const Value& value) {
   if constexpr (std::meta::is_static_member(Validator)) {
@@ -454,11 +360,8 @@ template <std::meta::info Validator, typename Value>
   }
 }
 
-// Runs the validators of `Entity`, a member or a class, on `value` in
-// declaration order, and reports the first rejection, after which none runs: a
-// validator may rely on the ones before it. For a class, `check<&fn>`
-// annotations run first, followed by `[[= scrydantic::validator]]` member
-// functions in declaration order.
+// Runs `check<&fn>` annotations then `[[= validator]]` member functions in declaration
+// order, stopping at the first failure.
 template <std::meta::info Entity, typename Value>
 [[nodiscard]] bool passes_checks(const Value& value, const decode_cursor& here) {
   template for (constexpr std::meta::info validator : validators_v<Entity>) {
@@ -478,14 +381,6 @@ template <std::meta::info Entity, typename Value>
   return true;
 }
 
-// Reports each constraint of `Member` that `value`, the member's value decoded
-// from `view`, misses, in declaration order, and runs its validators on a value
-// that misses none. Returns false if there was an issue. A range has one end a
-// value can miss, since the checks admit no empty range. It sees through an
-// optional and an indirect as constrained_type() does, so the validators take the
-// value they own; a decoded indirect always owns one. The program's own
-// indirect, which `view` is a no_json for, owns none once it has been moved
-// from, and then there is nothing to check: encode() is what refuses it.
 template <std::meta::info Member, typename Value, typename Source>
 [[nodiscard]] bool accepts_member(const Value& value, Source view,
                                   const decode_cursor& here) {
@@ -499,11 +394,7 @@ template <std::meta::info Member, typename Value, typename Source>
     }
     return accepts_member<Member>(*value, view, here);
   } else {
-    // A floating-point constraint is checked on the number as the parser read
-    // it, and for a number that a string spelled, `view` is the string, so its
-    // text is read once more. This is the one place that asks for what a string
-    // spells before anything has failed, so it tests the option itself: a decode
-    // that coerces no scalars goes straight on. No other constraint reads `view`.
+    // Re-parse coerced string scalar for floating-point constraints on json_node.
     if constexpr (std::floating_point<Value> && std::same_as<Source, json_node> &&
                   !checked_constraints_v<Member>.empty()) {
       if (here.options().coerce_scalars) {
@@ -523,10 +414,6 @@ template <std::meta::info Member, typename Value, typename Source>
   }
 }
 
-// Where `Member` stands among Type's fields in key order: its index in
-// field_layouts_v<Type>. The member may be one that a class flattened into Type
-// declares; it is still one field of Type, since an object that held such a
-// class twice would have each of its keys twice, which the checks reject.
 template <typename Type, std::meta::info Member>
 inline constexpr std::size_t field_position_v = [] {
   std::size_t position = 0;
@@ -536,8 +423,6 @@ inline constexpr std::size_t field_position_v = [] {
   return position;
 }();
 
-// The values of Type's fields in an object, in key order as field_layouts_v<Type> is;
-// a field the object lacks has a node with no value.
 template <typename Type>
 using field_values = std::array<json_node, field_layouts_v<Type>.size()>;
 
@@ -547,13 +432,7 @@ inline void report_unknown_key(const std::string_view key, const decode_cursor& 
   here.report(IssueKind::unknown_member, reason);
 }
 
-// Finds the value of each of Type's fields in `view`, an object, and reports
-// each member of it that Type does not declare, in key order; returns false if
-// there was one. The object's members and the type's fields are both in key
-// order, so one pass over the two pairs them, where a search for each field and
-// another for each member would compare keys many times over. Tagged is true
-// when the object is a tagged variant alternative, whose discriminator member
-// the variant has already read.
+// Linear merge of sorted object keys and sorted field_layouts_v<Type>.
 template <typename Type, bool Tagged>
 [[nodiscard]] bool pair_members(const json_node view, const decode_cursor& here,
                                 field_values<Type>& found) {
@@ -570,8 +449,6 @@ template <typename Type, bool Tagged>
   std::size_t position = 0;
   [[maybe_unused]] std::size_t slot = 0;
   template for (constexpr field_layout field : field_layouts_v<Type>) {
-    // A member whose key sorts before this field's is no field's: every field
-    // before this one has already met the keys up to its own.
     for (; position < size; ++position) {
       const std::string_view key = view.key_at(position);
       const auto order = key <=> field.key_view();
@@ -593,9 +470,6 @@ template <typename Type, bool Tagged>
   return known;
 }
 
-// Decodes `found` into a fresh Value, checks `Member`'s constraints and
-// validators against it, and moves it into `target` only once everything
-// passes. On failure `target` is untouched.
 template <std::meta::info Member, typename Value, typename Target>
 [[nodiscard]] bool read_member_value(Target& target, const json_node found,
                                      const decode_cursor& here) {
@@ -613,19 +487,6 @@ template <std::meta::info Member, typename Value, typename Target>
   return true;
 }
 
-// Reads one declared member of `object` from `found`, its value in the object
-// being read or no value when that object lacks the member, and returns false
-// if the member failed, missed a constraint, failed a check, or is required and
-// absent. A member that keeps its default is the program's own value, so it is
-// not checked. When default_on_error applies, a present value is decoded
-// against an isolated report and any failure leaves the member at its default
-// (or disengaged when skip_null applies) with no issue reported. Root is the
-// type of the JSON object, whose field the member is: the class of `object`, or
-// one that flattens it.
-//
-// A defaulted argument is read as a value of its parameter's type, and the
-// assignment engages the std::optional that stores it, also where that value is
-// itself a std::optional that `null` left disengaged.
 template <typename Root, std::meta::info Member, typename Owner>
 [[nodiscard]] bool read_member(Owner& object, const json_node found,
                                const decode_cursor& parent) {
@@ -655,15 +516,12 @@ template <typename Root, std::meta::info Member, typename Owner>
   return true;
 }
 
-// Whether `later` is declared after `member`, in the class that declares both.
 consteval bool is_declared_after(const std::meta::info later,
                                  const std::meta::info member) {
   const auto members = data_members_of(std::meta::parent_of(member));
   return std::ranges::find(members, later) > std::ranges::find(members, member);
 }
 
-// Why a defaulted argument that the input left out is an issue, where the input
-// gives the later one under `key`.
 consteval std::string_view required_when_given(const std::string_view key) {
   std::string reason{"is required when "};
   append_json_string(reason, key);
@@ -671,13 +529,7 @@ consteval std::string_view required_when_given(const std::string_view key) {
   return static_string(reason);
 }
 
-// Holds an argument object to the one rule that default arguments add. A call
-// leaves an argument to its default by ending before it, so a default applies
-// only when every argument after it is left out too. An input that leaves out
-// `Member`, a defaulted argument of Root, and gives a later one has no call
-// that honors both, and `Member` is reported as required there. Returns false
-// if it was. No keyword of the subset that the schemas keep to states the rule,
-// so the schema leaves it to this.
+// Enforces that no defaulted parameter is omitted before a supplied later one.
 template <typename Root, std::meta::info Member>
 [[nodiscard]] bool leaves_out_the_rest(const field_values<Root>& found,
                                        const decode_cursor& parent) {
@@ -699,17 +551,8 @@ template <typename Root, std::meta::info Member>
   return true;
 }
 
-// Reads the members of `object`, a member flattened into the Root object being
-// read, and returns false if it failed. Its members are fields of that JSON
-// object, so they are read from `found`, the values of Root's fields, at the
-// object's own path, and a flattened member among them likewise. The class of
-// `object` has validators of its own, which run on it as read_object runs
-// Root's: last, and only once every member of it is valid.
-//
-// The loop is read_object's, repeated rather than shared with it: GCC 16
-// compiles a loop that the two share into other, larger code for a class that
-// flattens nothing, and as it stands that class is read by the same
-// instructions as before there were flattened members.
+// Intentionally duplicates read_object()'s loop: sharing it degrades GCC 16 codegen for
+// non-flattening classes.
 template <typename Root, typename Flattened>
 [[nodiscard]] bool read_flattened(Flattened& object, const field_values<Root>& found,
                                   const decode_cursor& here) {
@@ -730,11 +573,6 @@ template <typename Root, typename Flattened>
   return valid && passes_checks<^^Flattened>(object, here);
 }
 
-// Reads `view` into `object` and returns false if it failed. The members the
-// type does not declare are reported first, and then its own are read in
-// declaration order, a flattened member's where it stands. The class's
-// validators run last, and see only an object whose every member is valid; in a
-// recursive model each level's run once the levels inside it have passed theirs.
 template <typename Type, bool Tagged>
 [[nodiscard]] bool read_object(Type& object, json_node view,
                                const decode_cursor& here) {
@@ -751,8 +589,7 @@ template <typename Type, bool Tagged>
     if (here.stopped()) {
       return false;
     }
-    // Only a synthesized argument object has such a member, and it flattens
-    // none, so read_flattened() has no need of this.
+    // Only synthesized argument objects have defaulted parameters (and never flatten).
     if constexpr (is_defaulted_argument(member)) {
       if (!leaves_out_the_rest<Type, member>(found, here)) {
         valid = false;
@@ -770,9 +607,6 @@ template <typename Type, bool Tagged>
   return valid && passes_checks<^^Type>(object, here);
 }
 
-// Reads a single-member transparent wrapper as its sole member, running that
-// member's constraints and validators and then the wrapper class's own
-// validators at the wrapper's path.
 template <typename Type>
 [[nodiscard]] decode_result<Type> read_transparent(const json_node view,
                                                    const decode_cursor& here) {
@@ -796,10 +630,8 @@ template <typename Type>
   return value;
 }
 
-// An aggregate is read in place, so this is the one place that builds its
-// result. The value is value-initialized, as is_storable checks: `Type value{}`
-// would copy-initialize a member without an initializer from `{}`, which
-// std::indirect's explicit default constructor does not allow.
+// Value-initialized (`Type()`), not `{}`: std::indirect's default constructor is
+// explicit.
 template <typename Type, bool Tagged>
 [[nodiscard]] decode_result<Type> read_in_place(const json_node view,
                                                 const decode_cursor& here) {
@@ -810,18 +642,6 @@ template <typename Type, bool Tagged>
   return value;
 }
 
-// ---- Variants ----------------------------------------------------------------
-//
-// A variant is read as the alternative that the value's JSON kind selects
-// (alternative_kind), and only as that one: no alternative is tried and given
-// up, so the issues of a value are those of the alternative it is. The variant
-// is built from that alternative rather than read in place, which would
-// default-construct its first alternative only to replace it, so it builds its
-// failures itself.
-
-// Reads `view` as the alternative of Variant that `Alternative` reflects. A
-// tagged alternative is the object with its tag, a std::monostate has nothing
-// to read, and any other is read as its type is anywhere.
 template <typename Variant, std::meta::info Alternative>
 [[nodiscard]] decode_result<Variant> read_alternative(const json_node view,
                                                       const decode_cursor& here) {
@@ -838,16 +658,10 @@ template <typename Variant, std::meta::info Alternative>
   }
 }
 
-// Reads `view`, an object, as the tagged alternative of Variant that its tag
-// names. An object without the tag is the alternative that carries
-// scrydantic::default_tag, where the variant has one. Otherwise a missing tag,
-// like an unknown one, leaves no alternative to check the object against, so it
-// is the variant's only issue.
 template <typename Variant>
 [[nodiscard]] decode_result<Variant> read_tagged(const json_node view,
                                                  const decode_cursor& here) {
-  // The checks admit one tag key for a variant's tagged alternatives, and the
-  // first alternative that is an object is one of them.
+  // Checks guarantee a single tag_key across tagged alternatives.
   static constexpr std::string_view key_of_tag =
       tag_key_of(kind_alternative_v<Variant, alternative_kind::object>);
   static constexpr std::string_view tags = tag_names(^^Variant);
@@ -878,9 +692,6 @@ template <typename Variant>
   return decode_failed<Variant>();
 }
 
-// Reads `view`, a value of `Kind`, as the alternative of Variant that has the
-// kind. A variant without one rejects the value, and tells the kinds it does
-// accept.
 template <typename Variant, alternative_kind Kind>
 [[nodiscard]] decode_result<Variant> read_kind(const json_node view,
                                                const decode_cursor& here) {
@@ -896,7 +707,6 @@ template <typename Variant, alternative_kind Kind>
   }
 }
 
-// Whether `view`, a JSON integer, is a value of Integer.
 template <typename Integer>
 [[nodiscard]] bool holds_integer(const json_node view) noexcept {
   if (const auto value = view.signed_integer()) {
@@ -905,10 +715,7 @@ template <typename Integer>
   return std::in_range<Integer>(*view.unsigned_integer());
 }
 
-// Reads `view`, a JSON integer, as the integer alternative of Variant. An
-// integer past that alternative's range is a number still, so a floating-point
-// alternative takes it, as it takes every integer of a variant with no integer
-// alternative. Without one, the integer is held to the range.
+// Out-of-range integer falls back to floating alternative if present.
 template <typename Variant>
 [[nodiscard]] decode_result<Variant> read_integer_kind(const json_node view,
                                                        const decode_cursor& here) {
@@ -924,9 +731,6 @@ template <typename Variant>
                                                                              here);
 }
 
-// The value of a kind that an alternative of Variant has, which the text of
-// `view`, a string, spells, when the decode coerces that kind; otherwise no
-// value. Text spells one value, so the first that reads it is the only one.
 template <typename Variant>
 [[nodiscard]] json_node spelled_alternative(const json_node view,
                                             const decode_cursor& here) {
@@ -949,11 +753,7 @@ template <typename Variant>
   return spelled;
 }
 
-// The one switch on the value's kind. A string is the string alternative
-// whatever its text spells, as a std::string member takes any string. Only a
-// variant without one can take a string for the value it spells, and then reads
-// that value as if it stood in the string's place. A string that spells no
-// value an alternative could be stays a string, which the variant rejects.
+// Variants with a string alternative never coerce strings.
 template <typename Variant>
 [[nodiscard]] decode_result<Variant> read_variant(json_node view,
                                                   const decode_cursor& here) {
@@ -1039,7 +839,7 @@ template <typename Array>
 [[nodiscard]] decode_result<Array> read_array(json_node view,
                                               const decode_cursor& here) {
   constexpr std::string_view reason = "must be an array of the declared fixed size";
-  // Value-initialized for the reason read_in_place's value is.
+  // Value-initialized for the same std::indirect reason as read_in_place.
   Array values = Array();
   if (view.kind() != JsonKind::array) {
     view = spelled_structure(view, here, JsonKind::array);
@@ -1065,12 +865,6 @@ template <typename Array>
   return values;
 }
 
-// Every member of the object is an entry, read in key order, which is the order
-// the document holds them in and so the order their issues are reported in. The
-// document has already kept only the last of its members of one key. Keys that
-// differ as strings can still be one key to a map with a comparator or an
-// equality of its own, such as one that ignores case; the later entry then
-// replaces the earlier one's value, as the later of two equal keys does.
 template <typename Map>
 [[nodiscard]] decode_result<Map> read_map(json_node view, const decode_cursor& here) {
   if (view.kind() != JsonKind::object) {
@@ -1089,8 +883,7 @@ template <typename Map>
     const std::string_view key = view.key_at(index);
     if (auto decoded = read_value<typename Map::mapped_type>(view.value_at(index),
                                                              here.entry(key))) {
-      // The keys arrive in the order of a std::map of std::less, where the hint
-      // makes each insertion constant time. To any other map it is only a hint.
+      // Keys arrive in std::less order, making end() an O(1) hint for std::map.
       values.insert_or_assign(values.end(), std::string{key}, std::move(*decoded));
     } else {
       valid = false;
@@ -1102,14 +895,12 @@ template <typename Map>
   return values;
 }
 
-// Booleans, strings, and raw JSON: the leaves that need no numeric range.
 template <typename Type>
 [[nodiscard]] decode_result<Type> read_plain_leaf(json_node view,
                                                   const decode_cursor& here) {
   if constexpr (std::same_as<Type, bool>) {
     if (view.kind() != JsonKind::boolean) {
       view = spelled_scalar(view, here);
-      // What a string spells is a number where it is not a boolean.
       if (!view || view.kind() != JsonKind::boolean) {
         return here.fail(IssueKind::wrong_type, "must be a boolean");
       }
@@ -1155,8 +946,6 @@ decode_result<Type> read_value(const json_node view, const decode_cursor& here) 
   }
 }
 
-// Decodes a value checked against a family, reporting every issue it finds with
-// a schema-derived model_message. `options` are the public decode()'s.
 template <typename Type>
 [[nodiscard]] Result<Type> decode(const JsonView& view,
                                   const DecodeOptions& options = {}) {

@@ -19,14 +19,10 @@
 #include <variant>
 #include <vector>
 
-// The reflected type model shared by the family checks, the codec, and the schema
-// generator. Everything here is a consteval function of std::meta::info, so a
-// question such as "which JSON key does this member use" has one answer no matter
-// which of those three asks it.
+// Shared consteval type model for family checks, codec, and schema generation.
 namespace scrydantic::detail {
 
-// The closed set of shapes the codec knows. Leaves come first, so a check can split
-// them from the composites with one comparison.
+// Leaf kinds precede composite kinds for single-comparison partitioning.
 enum class value_kind : std::uint8_t {
   unsupported,
   boolean,
@@ -46,14 +42,12 @@ enum class value_kind : std::uint8_t {
   aggregate,
 };
 
-// Strips aliases, references, and cv-qualifiers so reflections compare by identity.
 consteval std::meta::info plain_type(const std::meta::info type) {
   return std::meta::dealias(std::meta::remove_cvref(std::meta::dealias(type)));
 }
 
-// ^^Template<Args> names a specialization without instantiating it, and GCC's
-// class queries answer for the uninstantiated class until something needs it to
-// be complete. size_of does, so it runs first; for an incomplete type it throws.
+// Forces instantiation via size_of first: GCC answers class queries on
+// uninstantiated specializations.
 consteval bool is_complete_class(const std::meta::info type) {
   try {
     static_cast<void>(std::meta::size_of(type));
@@ -80,7 +74,6 @@ consteval bool is_character_type(const std::meta::info type) {
   return false;
 }
 
-// Whether `type` is a std::map or a std::unordered_map, whatever its key is.
 consteval bool is_map_template(const std::meta::info type) {
   return is_specialization_of(type, ^^std::map) ||
          is_specialization_of(type, ^^std::unordered_map);
@@ -101,9 +94,7 @@ consteval value_kind template_kind_of(const std::meta::info type) {
   if (is_specialization_of(type, ^^std::array)) {
     return value_kind::array;
   }
-  // A map is the JSON object whose keys are data, and a JSON key is a string.
-  // Its comparator, or its hash and equality, and its allocator change nothing
-  // about that object, so only the key and mapped types are looked at.
+  // Maps need std::string keys; comparators/allocators do not affect JSON layout.
   if (is_map_template(type)) {
     return std::meta::dealias(std::meta::template_arguments_of(type)[0]) ==
                    plain_type(^^std::string)
@@ -121,8 +112,6 @@ consteval value_kind template_kind_of(const std::meta::info type) {
   return value_kind::unsupported;
 }
 
-// Classifies a type by shape alone. Whether the shape is admitted, and for which
-// family, is the checker's decision, not this function's.
 consteval value_kind kind_of(const std::meta::info reflected) {
   const auto type = plain_type(reflected);
   if (type == (^^bool)) {
@@ -156,7 +145,6 @@ consteval std::vector<std::meta::info> data_members_of(const std::meta::info typ
                                               std::meta::access_context::unchecked());
 }
 
-// The first template argument of an optional, std::indirect, vector, or array.
 consteval std::meta::info element_of(const std::meta::info container) {
   return std::meta::template_arguments_of(plain_type(container))[0];
 }
@@ -166,27 +154,22 @@ consteval std::size_t array_size_of(const std::meta::info array) {
       std::meta::template_arguments_of(plain_type(array))[1]);
 }
 
-// The second template argument of a map: the type of the value under each key.
 consteval std::meta::info mapped_of(const std::meta::info map) {
   return std::meta::template_arguments_of(plain_type(map))[1];
 }
 
-// Whether iterating a map visits its keys in canonical order, which is lexical
-// byte order: a std::map ordered by std::less, of std::string or transparent,
-// which compares two strings as the JSON core compares two keys. Any other
-// comparator may order them otherwise, and a std::unordered_map has no order.
+// True only for std::map with std::less<std::string> or std::less<>.
 consteval bool iterates_in_key_order(const std::meta::info map) {
   const auto type = plain_type(map);
   if (!is_specialization_of(type, ^^std::map)) {
     return false;
   }
   const auto comparator = std::meta::dealias(std::meta::template_arguments_of(type)[2]);
-  // Parenthesized so clang-format, which does not know `^^`, lays them out.
+  // Parenthesized for clang-format (does not understand ^^).
   return comparator == (^^std::less<std::string>) || comparator == (^^std::less<>);
 }
 
-// The value a type stands for once every std::indirect around it is seen
-// through: the codec and the schemas treat an indirect as the value it owns.
+// Unwraps any std::indirect layers to the underlying value type.
 consteval std::meta::info owned_type(const std::meta::info type) {
   auto owned = plain_type(type);
   while (kind_of(owned) == value_kind::indirect) {
@@ -199,10 +182,7 @@ consteval std::vector<std::meta::info> alternatives_of(const std::meta::info var
   return std::meta::template_arguments_of(plain_type(variant));
 }
 
-// ---- Annotations -------------------------------------------------------------
-
-// `what` reflects either an annotation type (skip_null_t) or an annotation class
-// template (name), whose every specialization matches.
+// `what` reflects an annotation type or class template.
 consteval bool annotation_matches(const std::meta::info annotation,
                                   const std::meta::info what) {
   const auto type = plain_type(std::meta::type_of(annotation));
@@ -225,11 +205,7 @@ consteval bool has_annotation(const std::meta::info entity,
   return annotation_count(entity, what) != 0;
 }
 
-// A fixed-string annotation's text, recovered without naming its extent: the
-// annotation value becomes the template argument of a variable template that
-// points at the text of that very template-parameter object, so the view has
-// static storage duration. std::string_view itself is not structural, which is
-// why the variable holds a pointer and a size.
+// Structural pointer+size pair for static strings (std::string_view is non-structural).
 struct static_text {
   const char* data{};
   std::size_t size{};
@@ -240,7 +216,7 @@ inline constexpr static_text annotation_text_v{Annotation.text,
                                                sizeof(Annotation.text) - 1};
 
 consteval std::string_view annotation_text(const std::meta::info annotation) {
-  // Parenthesized so clang-format, which does not know `^^`, lays it out.
+  // Parenthesized for clang-format (does not understand ^^).
   const auto variable = (^^annotation_text_v);
   const auto text = std::meta::extract<static_text>(
       std::meta::substitute(variable, {std::meta::constant_of(annotation)}));
@@ -258,10 +234,6 @@ annotated_text(const std::meta::info entity,
   return std::nullopt;
 }
 
-// ---- Naming rules ------------------------------------------------------------
-
-// Only the ASCII letters have a case here: an identifier's other bytes are
-// digits or parts of a UTF-8 sequence, which no rule changes.
 consteval char ascii_upper(const char character) {
   return character >= 'a' && character <= 'z' ? static_cast<char>(character - 'a' + 'A')
                                               : character;
@@ -272,9 +244,6 @@ consteval char ascii_lower(const char character) {
                                               : character;
 }
 
-// One character of a word as `rule` spells it. camel_case and pascal_case decide
-// a word's first character and leave the rest as written; the other two decide
-// every character.
 consteval char in_case(const naming_rule rule, const char character,
                        const bool starts_word, const bool first_word) {
   switch (rule) {
@@ -293,7 +262,6 @@ consteval char in_case(const naming_rule rule, const char character,
   return character;
 }
 
-// What `rule` puts between two words, or nothing.
 consteval std::string_view word_separator(const naming_rule rule) {
   switch (rule) {
   case naming_rule::kebab_case:
@@ -305,14 +273,7 @@ consteval std::string_view word_separator(const naming_rule rule) {
   }
 }
 
-// `identifier` as `rule` spells it. The identifier's words are what its
-// underscores separate, and nothing else is a boundary: splitting at a capital
-// or a digit would have to guess where `HTTPServer` or `sha256` divides, and a
-// guess is no rule. Leading underscores are not separators, since there is no
-// word before them; they are copied, so `_meta` keeps its underscore. Trailing
-// underscores separate a word from nothing and vanish, which is what makes
-// `default_` the key `default`. The text is built a character at a time, as
-// owned_text explains.
+// Splits on '_' only (preserves leading '_', drops trailing '_' e.g. default_).
 consteval std::string renamed(const std::string_view identifier,
                               const naming_rule rule) {
   std::string text{};
@@ -339,7 +300,6 @@ consteval std::string renamed(const std::string_view identifier,
   return text;
 }
 
-// The rule a class or an enum states for the names of what it declares.
 consteval std::optional<naming_rule> naming_rule_of(const std::meta::info scope) {
   for (const auto annotation : std::meta::annotations_of(scope)) {
     if (annotation_matches(annotation, ^^rename_all)) {
@@ -349,11 +309,7 @@ consteval std::optional<naming_rule> naming_rule_of(const std::meta::info scope)
   return std::nullopt;
 }
 
-// The identifier of a data member or an enumerator, spelled by the rename_all
-// of the class or enum that declares it, if that states one. The rule is read
-// from the entity's own parent, so it reaches no further than the declaration
-// it is written on: not into a member's type, and not out of a flattened class
-// into the object that holds it.
+// rename_all applies only to its declaring class/enum, not flattened or nested types.
 consteval std::string_view declared_name_of(const std::meta::info entity) {
   const auto identifier = std::meta::identifier_of(entity);
   const auto rule = naming_rule_of(std::meta::parent_of(entity));
@@ -364,9 +320,6 @@ consteval std::string_view declared_name_of(const std::meta::info entity) {
   return {std::define_static_string(text), text.size()};
 }
 
-// The JSON key a data member is written under: its name annotation, or else its
-// identifier, as its class's rename_all spells it. The schemas, the codec,
-// keys_v, issue paths, and the duplicate-key check all read the key here.
 consteval std::string_view json_key_of(const std::meta::info member) {
   if (const auto key = annotated_text(member, ^^name)) {
     return *key;
@@ -374,10 +327,6 @@ consteval std::string_view json_key_of(const std::meta::info member) {
   return declared_name_of(member);
 }
 
-// The string an enumerator is in JSON: its name annotation, or else its
-// identifier, as its enum's rename_all spells it. The schema's `enum` list,
-// encoding, decoding, and the reason an unknown enumerator is rejected with all
-// read it here, so they cannot disagree.
 consteval std::string_view json_name_of(const std::meta::info enumerator) {
   if (const auto text = annotated_text(enumerator, ^^name)) {
     return *text;
@@ -389,17 +338,10 @@ consteval std::optional<std::string_view> tag_of(const std::meta::info type) {
   return annotated_text(plain_type(type), ^^tag);
 }
 
-// The key under which a tagged variant alternative carries its tag: the one its
-// scrydantic::tag_key names, or else "type". The schema's tag property and its
-// `required` entry, the encoded object, decoding, the paths of the missing_tag
-// and unknown_tag issues, a default written to a schema, and the check that no
-// member takes the key all read it here.
 consteval std::string_view tag_key_of(const std::meta::info type) {
   return annotated_text(plain_type(type), ^^tag_key).value_or("type");
 }
 
-// Whether a tagged alternative is the one that an object without the tag key
-// is, which its scrydantic::default_tag says.
 consteval bool is_default_tagged(const std::meta::info type) {
   return has_annotation(plain_type(type), ^^default_tag_t);
 }
@@ -408,40 +350,24 @@ consteval bool ignores_unknown(const std::meta::info type) {
   return has_annotation(plain_type(type), ^^ignore_unknown_t);
 }
 
-// Whether `entity` carries an annotation that says something of a class alone:
-// what its objects are as variant alternatives, or which members decoding
-// reads. The checks ask it of a member and of a function, which are neither.
 consteval bool has_class_annotation(const std::meta::info entity) {
   return has_annotation(entity, ^^tag) || has_annotation(entity, ^^tag_key) ||
          has_annotation(entity, ^^default_tag_t) ||
          has_annotation(entity, ^^ignore_unknown_t);
 }
 
-// The annotation that a member of a synthesized argument object carries when
-// its parameter has a default argument. Such a member is a std::optional of the
-// parameter's type that says one thing only, whether the argument was given: it
-// is disengaged when the input leaves the member out, and nothing else
-// disengages it. To JSON the member is a value of the parameter's own type that
-// may be left out. Its schema, its constraints, and its decoding are that
-// type's, so `null` is a value only where that type is itself a std::optional,
-// and then the member holds an engaged std::optional of a disengaged one.
-// Scrydantic alone writes this annotation (synthesized_arguments in tools.hpp).
+// Internal marker on synthesized optional members for defaulted function parameters.
 struct defaulted_argument_t {};
 
 consteval bool is_defaulted_argument(const std::meta::info member) {
   return has_annotation(member, ^^defaulted_argument_t);
 }
 
-// The type of the value that a data member holds in JSON: its own type, or for
-// a defaulted argument the type inside its std::optional. Whatever asks what a
-// member's value is, as opposed to how the member is stored, asks here.
 consteval std::meta::info value_type_of(const std::meta::info member) {
   const auto type = std::meta::type_of(member);
   return is_defaulted_argument(member) ? element_of(type) : type;
 }
 
-// A defaulted argument is left out while it is disengaged, as a member that
-// skip_null covers is.
 consteval bool omits_null(const std::meta::info owner, const std::meta::info member) {
   if (is_defaulted_argument(member)) {
     return true;
@@ -455,16 +381,12 @@ consteval bool omits_null(const std::meta::info owner, const std::meta::info mem
   return !has_annotation(member, ^^emit_null_t) && has_annotation(owner, ^^skip_null_t);
 }
 
-// Whether default_on_error is written on `member` or on its declaring class.
 consteval bool defaults_on_error(const std::meta::info owner,
                                  const std::meta::info member) {
   return has_annotation(member, ^^default_on_error_t) ||
          has_annotation(owner, ^^default_on_error_t);
 }
 
-// Whether a data member or tool parameter is optional on input on its own:
-// a non-static data member with a default member initializer or covered by
-// skip_null, or a std::optional parameter carrying skip_null.
 consteval bool is_optional_on_input(const std::meta::info member) {
   if (std::meta::is_nonstatic_data_member(member)) {
     return std::meta::has_default_member_initializer(member) ||
@@ -474,31 +396,12 @@ consteval bool is_optional_on_input(const std::meta::info member) {
          has_annotation(member, ^^skip_null_t);
 }
 
-// Whether a data member is flattened: its class's fields are fields of the
-// object that holds it, and it has no key of its own. The family checks admit
-// the annotation on a member of aggregate type alone, and it is asked here of
-// that type as well, so that the walks below stay inside aggregates even for a
-// class that the checks have not finished with.
+// Checks aggregate type so walks stay within aggregates even before validation.
 consteval bool is_flattened(const std::meta::info member) {
   return has_annotation(member, ^^flatten_t) &&
          kind_of(std::meta::type_of(member)) == value_kind::aggregate;
 }
 
-// ---- Variant alternatives ----------------------------------------------------
-
-// The JSON kind of a variant alternative: what a JSON value must be to be read
-// as it. A variant's alternatives are told apart by kind alone, so it holds at
-// most one of each, but for two cases. An integer and a floating-point
-// alternative share the numbers: a JSON integer within the integer
-// alternative's range is that alternative, and any other number the
-// floating-point one. And aggregates that each carry a scrydantic::tag share
-// the objects, told apart by the tag under their tag key. A variant of such
-// aggregates alone, the tagged union, is the case where every alternative is
-// an object.
-//
-// `none` is a type that is no alternative: one without a kind of its own, as a
-// Json, an optional, a std::indirect, and another variant are, or one that is
-// no supported value at all.
 enum class alternative_kind : std::uint8_t {
   none,
   null,
@@ -510,15 +413,12 @@ enum class alternative_kind : std::uint8_t {
   object,
 };
 
-// The sole data member of a transparent wrapper, or the null reflection when
-// the class does not declare exactly one.
 consteval std::meta::info transparent_member_of(const std::meta::info type) {
   const auto members = data_members_of(plain_type(type));
   return members.size() == 1U ? members.front() : std::meta::info{};
 }
 
-// Sees through any layers of scrydantic::transparent to the underlying type.
-// Stops on a malformed or cyclic wrapper so callers never loop infinitely.
+// Depth cap prevents infinite loops on malformed/cyclic transparent wrappers.
 consteval std::meta::info unwrap_transparent(const std::meta::info reflected) {
   auto type = plain_type(reflected);
   for (std::size_t depth = 0; depth < 64 && kind_of(type) == value_kind::transparent;
@@ -532,8 +432,7 @@ consteval std::meta::info unwrap_transparent(const std::meta::info reflected) {
   return type;
 }
 
-// std::monostate is a variant's way to hold nothing, so as an alternative it is
-// null. Elsewhere it is the empty aggregate that kind_of() finds it to be.
+// std::monostate is null only as a variant alternative (empty aggregate elsewhere).
 consteval alternative_kind alternative_kind_of(const std::meta::info alternative) {
   if (plain_type(alternative) == (^^std::monostate)) {
     return alternative_kind::null;
@@ -561,17 +460,11 @@ consteval alternative_kind alternative_kind_of(const std::meta::info alternative
   }
 }
 
-// Whether an alternative's object carries a tag and is selected by it: an
-// aggregate with a scrydantic::tag. An aggregate without one, like a map, is an
-// object that its kind alone selects.
 consteval bool is_tagged_alternative(const std::meta::info alternative) {
   return kind_of(alternative) == value_kind::aggregate &&
          tag_of(alternative).has_value();
 }
 
-// The tagged alternative of `variant` that an object without the tag key is
-// read as, or the null reflection when the variant has none. The checks admit
-// at most one.
 consteval std::meta::info default_alternative_of(const std::meta::info variant) {
   for (const auto alternative : alternatives_of(variant)) {
     if (is_tagged_alternative(alternative) && is_default_tagged(alternative)) {
@@ -581,9 +474,6 @@ consteval std::meta::info default_alternative_of(const std::meta::info variant) 
   return {};
 }
 
-// The first alternative of `variant` that has `kind`, or the null reflection
-// when none has. In a variant the checks admit it is the only one, but for the
-// tagged aggregates, which are all objects.
 consteval std::meta::info alternative_of_kind(const std::meta::info variant,
                                               const alternative_kind kind) {
   for (const auto alternative : alternatives_of(variant)) {
@@ -602,14 +492,9 @@ template <typename Variant, alternative_kind Kind>
 inline constexpr bool has_kind_v =
     kind_alternative_v<Variant, Kind> != std::meta::info{};
 
-// ---- Field layout ------------------------------------------------------------
-
-// One field of an object: a data member whose value the object's JSON carries
-// under a key, and where the member is.
 struct declared_field {
   std::meta::info member{};
-  // The flattened members between the object and the class that declares
-  // `member`, outermost first; none for a member of the object's own class.
+  // Enclosing flattened members, outermost first.
   std::vector<std::meta::info> path{};
 };
 
@@ -627,11 +512,7 @@ consteval void append_declared_fields(std::vector<declared_field>& fields,
   }
 }
 
-// The fields of an object of `type`, in declaration order: its class's data
-// members, with each flattened member replaced, where it stands, by the fields
-// of its own class. This is what "the fields of an object" means to the checks,
-// the schemas, the codec, and keys_v alike. A class cannot hold itself by value,
-// so the walk ends.
+// Declaration-order fields with flattened members expanded in place.
 consteval std::vector<declared_field> declared_fields_of(const std::meta::info type) {
   std::vector<declared_field> fields{};
   std::vector<std::meta::info> path{};
@@ -639,27 +520,16 @@ consteval std::vector<declared_field> declared_fields_of(const std::meta::info t
   return fields;
 }
 
-// Everything the codec and the schema generator need to know about one field,
-// resolved once. It is a structural type so an object's fields can be one
-// static array that `template for` walks; string members point at static strings
-// because std::string_view is not structural, and the path at a static array.
+// Structural field descriptor for static storage (std::string_view is non-structural).
 struct field_layout {
   std::meta::info member{};
-  // The flattened members that lead from the object to `member`, as
-  // declared_field::path lists them: `depth` of them, in a static array.
   const std::meta::info* path{};
   std::size_t depth{};
   const char* key{};
   std::size_t key_size{};
-  // The field's position in declared_fields_of(type), before sorting by key.
   std::size_t declared_index{};
-  // Encoding omits the member while it is a disengaged optional, and decoding
-  // reads its absence as disengaged.
   bool omit_null{};
-  // Decoding rejects an input without the member.
   bool required{};
-  // Decoding keeps the member's default (or disengaged for omit_null) when
-  // reading its value fails, without reporting an issue.
   bool default_on_error{};
 
   [[nodiscard]] consteval std::string_view key_view() const noexcept {
@@ -667,11 +537,7 @@ struct field_layout {
   }
 };
 
-// Class annotations follow the class that declares the member, so a skip_null
-// or default_on_error on a flattened class governs its fields and one on the
-// enclosing class does not. A default member initializer gives a value to the
-// member it is written on, and so to every field under a flattened member: none
-// of them is required.
+// Class annotations follow each member's declaring class, not enclosing classes.
 consteval field_layout field_of(const declared_field& field,
                                 const std::size_t declared_index) {
   const auto key = json_key_of(field.member);
@@ -696,8 +562,7 @@ consteval field_layout field_of(const declared_field& field,
   };
 }
 
-// An object's fields in lexical order of their final JSON keys, which is the
-// canonical order objects are written in.
+// Sorted by final JSON key (canonical object order).
 consteval std::vector<field_layout> fields_of(const std::meta::info type) {
   std::vector<field_layout> fields{};
   const auto declared = declared_fields_of(type);
@@ -712,8 +577,6 @@ consteval std::vector<field_layout> fields_of(const std::meta::info type) {
 template <typename Type>
 inline constexpr auto field_layouts_v = std::define_static_array(fields_of(^^Type));
 
-// The object that declares a field of `object`: `object` itself, or the member
-// flattened into it, at any depth, that the `Depth` members at `Path` lead to.
 template <const std::meta::info* Path, std::size_t Depth, std::size_t At = 0>
 [[nodiscard]] constexpr const auto& declaring_object(const auto& object) noexcept {
   if constexpr (At == Depth) {
@@ -723,12 +586,8 @@ template <const std::meta::info* Path, std::size_t Depth, std::size_t At = 0>
   }
 }
 
-// Decoding visits members in declaration order, which is the order it reports
-// their issues in, and reads a flattened member's own members where it stands.
-// This is an array of member reflections rather than a second array of
-// field_layout: GCC 16 rejects a define_static_array of consteval-only class
-// elements whose value equals one it already made, which the two orders of a
-// one-member class would be.
+// Stores member reflections rather than a second field_layout array: GCC 16 rejects
+// define_static_array of consteval-only class elements with duplicate values.
 template <typename Type>
 inline constexpr auto declared_members_v =
     std::define_static_array(data_members_of(plain_type(^^Type)));
@@ -741,7 +600,6 @@ template <typename Enum>
 inline constexpr auto declared_enumerators_v =
     std::define_static_array(std::meta::enumerators_of(^^Enum));
 
-// The enumerator of Enum whose JSON name is `name`, or empty when none is.
 template <typename Enum>
 [[nodiscard]] constexpr std::optional<Enum>
 find_enumerator(const std::string_view name) noexcept {
@@ -754,9 +612,7 @@ find_enumerator(const std::string_view name) noexcept {
   return std::nullopt;
 }
 
-// The JSON name of an enumerator of Enum, or empty for an undeclared value,
-// since no name is empty. write_enum() keeps a loop of its own only to append
-// the name quoted at compile time; both read json_name_of().
+// write_enum() keeps its own loop to splice compile-time quoted strings.
 template <typename Enum>
 [[nodiscard]] constexpr std::string_view
 find_enumerator_name(const Enum value) noexcept {
@@ -769,12 +625,8 @@ find_enumerator_name(const Enum value) noexcept {
   return {};
 }
 
-// ---- Static text -------------------------------------------------------------
-
-// Copies static text one character at a time. Under AddressSanitizer GCC 16
-// cannot constant-fold the null checks std::string's pointer-taking constructor
-// and append make on reflected static strings (identifiers, display strings,
-// define_static_string arrays), so consteval code never hands them one.
+// Copies char-by-char: under ASan, GCC 16 cannot constant-fold std::string pointer
+// null checks on reflected static strings.
 consteval std::string owned_text(const std::string_view text) {
   std::string copy{};
   for (const char character : text) {
@@ -791,15 +643,12 @@ consteval std::string_view static_string(const std::string& text) {
   return {std::define_static_string(text), text.size()};
 }
 
-// `text` as a JSON string literal, escaped once at compile time so encoding it
-// appends one static string.
 consteval std::string_view quoted(const std::string_view text) {
   std::string literal{};
   append_json_string(literal, text);
   return static_string(literal);
 }
 
-// `"key":`, the text that introduces an object member.
 consteval std::string_view member_prefix(const std::string_view key) {
   std::string text{};
   append_json_string(text, key);
@@ -807,7 +656,6 @@ consteval std::string_view member_prefix(const std::string_view key) {
   return static_string(text);
 }
 
-// `"<tag key>":"<tag>"`, the member a tagged alternative's object gains.
 consteval std::string_view tag_member(const std::meta::info alternative) {
   std::string text{};
   append_json_string(text, tag_key_of(alternative));
@@ -827,7 +675,6 @@ consteval std::string_view joined_names(const std::vector<std::string_view>& nam
   return static_string(text);
 }
 
-// The declared enumerators' JSON names, as the decode diagnostic lists them.
 consteval std::string_view enumerator_names(const std::meta::info type) {
   std::vector<std::string_view> names{};
   for (const auto enumerator : std::meta::enumerators_of(plain_type(type))) {
@@ -836,7 +683,6 @@ consteval std::string_view enumerator_names(const std::meta::info type) {
   return joined_names(names);
 }
 
-// The declared tags of a variant's tagged alternatives, in declaration order.
 consteval std::string_view tag_names(const std::meta::info variant) {
   std::vector<std::string_view> names{};
   for (const auto alternative : alternatives_of(variant)) {
@@ -847,7 +693,6 @@ consteval std::string_view tag_names(const std::meta::info variant) {
   return joined_names(names);
 }
 
-// A kind's name, and the words a reason asks for a value of that kind with.
 struct kind_words {
   std::string_view name{};
   std::string_view phrase{};
@@ -874,9 +719,6 @@ consteval kind_words words_of(const alternative_kind kind) {
   }
 }
 
-// The reason a variant rejects a value of a kind that none of its alternatives
-// has: the kinds they have, each once, in alternative order, as `must be an
-// integer or a string`. For a tagged union it is `must be an object`.
 consteval std::string_view accepted_kinds_reason(const std::meta::info variant) {
   std::vector<alternative_kind> kinds{};
   for (const auto alternative : alternatives_of(variant)) {
@@ -895,11 +737,7 @@ consteval std::string_view accepted_kinds_reason(const std::meta::info variant) 
   return static_string(text);
 }
 
-// ---- Recursion ---------------------------------------------------------------
-
-// An aggregate as a schema writes it: as a plain value, or as a tagged variant
-// alternative, whose object also carries the tag. The two forms have different
-// schemas, so whether a form can contain itself is asked of each separately.
+// Tagged and untagged forms of an aggregate have distinct schemas.
 struct schema_node {
   std::meta::info type{};
   bool tagged{};
@@ -907,8 +745,6 @@ struct schema_node {
   bool operator==(const schema_node&) const = default;
 };
 
-// Appends the aggregates that a value of `type` holds with no aggregate in
-// between: the value itself, or what its containers and alternatives hold.
 consteval void append_held_nodes(std::vector<schema_node>& nodes,
                                  const std::meta::info type) {
   const auto plain = plain_type(type);
@@ -921,9 +757,6 @@ consteval void append_held_nodes(std::vector<schema_node>& nodes,
   case value_kind::map:
     return append_held_nodes(nodes, mapped_of(plain));
   case value_kind::variant:
-    // A tagged alternative is its own form of its aggregate. Any other holds
-    // what its type does anywhere, but for std::monostate, which is null here
-    // and no aggregate.
     for (const auto alternative : alternatives_of(plain)) {
       if (is_tagged_alternative(alternative)) {
         nodes.push_back({.type = plain_type(alternative), .tagged = true});
@@ -945,8 +778,6 @@ consteval void append_held_nodes(std::vector<schema_node>& nodes,
   }
 }
 
-// A flattened member's class is no link: a schema writes its fields among the
-// node's own, so the links are what those fields hold.
 consteval std::vector<schema_node> links_of(const schema_node node) {
   std::vector<schema_node> links{};
   for (const auto& field : declared_fields_of(node.type)) {
@@ -955,7 +786,6 @@ consteval std::vector<schema_node> links_of(const schema_node node) {
   return links;
 }
 
-// The nodes in `pending` and every node reachable from them through links.
 consteval std::vector<schema_node> reachable_from(std::vector<schema_node> pending) {
   std::vector<schema_node> reached{};
   while (!pending.empty()) {
@@ -973,7 +803,6 @@ consteval bool is_recursive(const schema_node node) {
   return std::ranges::contains(reachable_from(links_of(node)), node);
 }
 
-// The node that a schema of `type` is itself, when `type` is an aggregate.
 consteval std::optional<schema_node> root_node(const std::meta::info type) {
   const auto owned = owned_type(type);
   if (kind_of(owned) != value_kind::aggregate) {
@@ -982,46 +811,9 @@ consteval std::optional<schema_node> root_node(const std::meta::info type) {
   return schema_node{.type = owned, .tagged = false};
 }
 
-// ---- Definition names --------------------------------------------------------
-//
-// A definition's key under $defs, which every "$ref" to it ends with, is spelled
-// from reflection, so it neither depends on how the compiler prints a type nor
-// shows a model the standard library's internal names:
-//
-//   definition = class [ "-untagged" ]
-//   class      = { scope "." } identifier { "-" argument }
-//   scope      = namespace-identifier | "anonymous" | class
-//   argument   = type | constant
-//   type       = "bool" | "char" | "wchar_t" | "char8_t" | "char16_t" | "char32_t"
-//              | ( "int" | "uint" ) width | "float" | "double" | "string"
-//              | ( "optional" | "vector" | "indirect" ) "-" type
-//              | ( "map" | "unordered_map" ) "-" type "-" type
-//              | "array" "-" type "-" constant | "variant" "-" type { "-" type }
-//              | class
-//   constant   = [ "minus" ] decimal | "true" | "false" | enumerator-identifier
-//
-// A scope is a namespace, an anonymous namespace, or a class; a class argument
-// is an aggregate or an enum; `width` is an integer's width in bits, so a name is
-// the same on every platform; a vector or an indirect uses std::allocator; and
-// a map, spelled with its key and mapped types, uses its template's defaults.
-// Thus recursive::Node<std::string> is "recursive.Node-string", Spin<-1> in an
-// anonymous namespace is "anonymous.Spin-minus1", and the plain form of a class
-// that carries a tag, whose schema lacks the tag, is "<class>-untagged".
-//
-// Every identifier must be ASCII letters, digits, and '_', so a name holds only
-// [A-Za-z0-9_.-]: a URI fragment and a JSON Pointer carry those unescaped, and
-// OpenAPI accepts them as a component name. Percent-encoding other characters
-// would leave the $defs key outside that set, so a name refuses them. A class
-// local to a function is refused too: its only stable identity is its
-// function's whole signature, and a lambda has none. Neither refusal touches a
-// type that is not recursive, whose schema is written in place.
-//
-// A name does not mark where an argument list ends, long and long long have
-// one width, a namespace can be named `anonymous`, and a class at global scope
-// can be named `string`, so distinct types can still spell one name; the
-// SupportedValue check rejects a schema that would define both.
+// Canonical ASCII $defs key spelling (`[A-Za-z0-9_.-]+`), independent of compiler
+// type formatting; collisions and non-ASCII/local types are rejected by checker.
 
-// A definition name, or why there is none.
 using name_result = std::expected<std::string, std::string>;
 
 consteval name_result class_name(std::meta::info type);
@@ -1033,7 +825,6 @@ consteval bool is_name_character(const char character) {
          (character >= '0' && character <= '9') || character == '_';
 }
 
-// `first`, `separator`, and `second`, or the first of their failures.
 consteval name_result joined(name_result first, const std::string_view separator,
                              const name_result& second) {
   if (!first) {
@@ -1067,10 +858,9 @@ consteval name_result identifier_name(const std::meta::info entity) {
   return name;
 }
 
-// The scopes around `entity`, outermost first, each followed by '.'.
 consteval name_result scope_prefix(const std::meta::info entity) {
   const auto scope = std::meta::parent_of(entity);
-  // Parenthesized so clang-format, which does not know `^^`, lays it out.
+  // Parenthesized for clang-format (does not understand ^^).
   if (scope == (^^::)) {
     return std::string{};
   }
@@ -1100,7 +890,6 @@ consteval name_result class_name(const std::meta::info type) {
   return name;
 }
 
-// `word` followed by the first `count` of `arguments`.
 consteval name_result spelled_template(std::string word,
                                        const std::vector<std::meta::info>& arguments,
                                        const std::size_t count) {
@@ -1111,7 +900,6 @@ consteval name_result spelled_template(std::string word,
   return name;
 }
 
-// The name of a standard container a definition name spells, if `type` is one.
 consteval std::optional<name_result> container_name(const std::meta::info type) {
   if (!std::meta::has_template_arguments(type)) {
     return std::nullopt;
@@ -1136,8 +924,7 @@ consteval std::optional<name_result> container_name(const std::meta::info type) 
   if (default_allocator && is_specialization_of(type, ^^std::indirect)) {
     return spelled_template("indirect", arguments, 1);
   }
-  // A map whose every argument past the mapped type is its template's default.
-  // Parenthesized so clang-format, which does not know `^^`, lays them out.
+  // Parenthesized for clang-format (does not understand ^^).
   for (const auto& [container, word] :
        {std::pair{(^^std::map), "map"},
         std::pair{(^^std::unordered_map), "unordered_map"}}) {
@@ -1150,7 +937,6 @@ consteval std::optional<name_result> container_name(const std::meta::info type) 
   return std::nullopt;
 }
 
-// The name of a type that needs no scope, or empty.
 consteval std::string leaf_name(const std::meta::info type) {
   for (const auto& [leaf, name] :
        {std::pair{(^^bool), "bool"}, std::pair{(^^char), "char"},
@@ -1196,8 +982,6 @@ consteval name_result type_name(const std::meta::info reflected) {
       "enum");
 }
 
-// An integral constant, widened so that consteval code can read it without
-// naming its type, as annotation_text_v reads an annotation.
 template <auto Value>
 inline constexpr std::int64_t signed_constant_v = static_cast<std::int64_t>(Value);
 
@@ -1205,13 +989,12 @@ template <auto Value>
 inline constexpr std::uint64_t unsigned_constant_v = static_cast<std::uint64_t>(Value);
 
 consteval std::string signed_decimal(const std::int64_t value) {
-  // The magnitude of the lowest int64 fits a uint64 but not an int64.
+  // Avoids signed overflow on INT64_MIN.
   return value < 0 ? "minus" + decimal(static_cast<std::uint64_t>(-(value + 1)) + 1U)
                    : decimal(static_cast<std::uint64_t>(value));
 }
 
-// By its identifier, not by json_name_of: a definition name spells the C++
-// type, and a scrydantic::name may hold characters a definition name refuses.
+// Uses identifier_of (not json_name_of) to spell the C++ type.
 consteval name_result enumerator_name(const std::meta::info constant) {
   for (const auto enumerator :
        std::meta::enumerators_of(std::meta::type_of(constant))) {
@@ -1232,7 +1015,7 @@ consteval name_result constant_name(const std::meta::info constant) {
   }
   if (std::meta::is_integral_type(type) &&
       std::meta::size_of(type) <= sizeof(std::uint64_t)) {
-    // Parenthesized so clang-format, which does not know `^^`, lays them out.
+    // Parenthesized for clang-format (does not understand ^^).
     return std::meta::is_signed_type(type)
                ? signed_decimal(std::meta::extract<std::int64_t>(
                      std::meta::substitute((^^signed_constant_v), {constant})))
@@ -1263,8 +1046,6 @@ consteval name_result definition_name(const schema_node node) {
   return name;
 }
 
-// The nodes reachable from `start` that can contain themselves, other than
-// `root`: a schema is its root, and refers to it as "#".
 consteval std::vector<schema_node>
 recursive_nodes(std::vector<schema_node> start, const std::optional<schema_node> root) {
   std::vector<schema_node> recursive{};
@@ -1276,10 +1057,6 @@ recursive_nodes(std::vector<schema_node> start, const std::optional<schema_node>
   return recursive;
 }
 
-// The nodes that a schema of `type` writes once, under $defs, and refers to
-// everywhere else, in the order of their names: each reachable form of an
-// aggregate that can contain itself, other than a recursive root. Only a type
-// the SupportedValue check admits gets here, so every name exists and differs.
 consteval std::vector<schema_node> definitions_of(const std::meta::info type) {
   std::vector<schema_node> start{};
   append_held_nodes(start, type);
