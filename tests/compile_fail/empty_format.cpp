@@ -1,3 +1,4 @@
+// EXPECT: scrydantic::format must not be empty
 #include <scrydantic/scrydantic.hpp>
 #include <string>
 

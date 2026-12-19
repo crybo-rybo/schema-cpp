@@ -1,3 +1,4 @@
+// EXPECT: scrydantic::apply<^^catalog::weigh>(): catalog::weigh has the unnamed
 #include <scrydantic/tools.hpp>
 
 namespace catalog {

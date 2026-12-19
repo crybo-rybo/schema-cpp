@@ -1,3 +1,4 @@
+// EXPECT: std::variant<Circle> is not a plain aggregate, so it has no JSON object keys
 #include <scrydantic/codec.hpp>
 #include <variant>
 

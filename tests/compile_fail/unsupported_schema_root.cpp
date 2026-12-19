@@ -1,3 +1,4 @@
+// EXPECT: does not satisfy scrydantic::SupportedValue: std::basic_string_view<char>
 #include <scrydantic/codec.hpp>
 #include <string_view>
 

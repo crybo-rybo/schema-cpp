@@ -201,6 +201,26 @@ template <> struct scrydantic::supplier<Admin, Desk> {
   }
 };
 
+namespace {
+
+struct BadSession {
+  int value{};
+};
+
+struct BadDatabase {
+  int rows{};
+};
+
+} // namespace
+
+// Deliberately non-const parameter on supply() to test supplier_signature.
+template <> struct scrydantic::supplier<BadDatabase, BadSession> {
+  static BadDatabase& supply(BadSession& session) {
+    static BadDatabase db{session.value};
+    return db;
+  }
+};
+
 namespace desk_tools {
 
 [[= scrydantic::tool{"Export the report"}]] inline Report
@@ -433,6 +453,20 @@ constexpr std::string_view no_members =
 
 template <typename Arguments> [[nodiscard]] Arguments&& given();
 
+[[nodiscard]] consteval bool mentions(const std::string_view text,
+                                      const std::string_view fragment) {
+  for (std::size_t start = 0; start + fragment.size() <= text.size(); ++start) {
+    bool matched = true;
+    for (std::size_t index = 0; index < fragment.size() && matched; ++index) {
+      matched = text[start + index] == fragment[index];
+    }
+    if (matched) {
+      return true;
+    }
+  }
+  return false;
+}
+
 } // namespace
 
 // ---- The argument object leaves supplied parameters out ----------------------------
@@ -530,6 +564,32 @@ inline std::int32_t deref(std::string name, const std::int32_t* cursor) {
 
 } // namespace unsupplied
 
+namespace invalid_supplied {
+
+[[= scrydantic::tool{"Greet"}]] inline std::string
+    misplaced_context(std::string greeting, const Session& session) {
+  return greeting + session.user;
+}
+[[= scrydantic::tool{"Report"}]] inline int annotated_supplied(
+    std::string name,
+    [[= scrydantic::description{"Where to read"}]] const Database& db) {
+  return db.rows() + static_cast<int>(name.size());
+}
+[[= scrydantic::tool{"Wind"}]] inline int supplied_ref(Clock& clock, int turns) {
+  clock.now += turns;
+  return clock.now;
+}
+[[= scrydantic::tool{"Report"}]] inline int bad_supplier_sig(std::string name,
+                                                             BadDatabase& db) {
+  return db.rows + static_cast<int>(name.size());
+}
+[[= scrydantic::tool{"Alarms"}]] inline int
+    supplied_after_default(std::string name, int limit = 10, Clock clock = {}) {
+  return clock.now + limit + static_cast<int>(name.size());
+}
+
+} // namespace invalid_supplied
+
 static_assert(
     scrydantic::arguments_diagnostic<^^report_tools::export_report, Session>().empty());
 static_assert(
@@ -559,6 +619,24 @@ static_assert(
     !scrydantic::arguments_diagnostic<^^report_tools::export_report>().empty());
 static_assert(
     !scrydantic::arguments_diagnostic<^^report_tools::export_report, Guest>().empty());
+static_assert(
+    mentions(scrydantic::tools_diagnostic<^^report_tools::export_report, Guest>(),
+             "is not defined, so the context does not supply it"));
+static_assert(mentions(
+    scrydantic::tools_diagnostic<^^invalid_supplied::misplaced_context, Session>(),
+    "the context is only ever the leading parameter, as const"));
+static_assert(mentions(
+    scrydantic::tools_diagnostic<^^invalid_supplied::annotated_supplied, Session>(),
+    "the host supplies this parameter, through scrydantic::supplier"));
+static_assert(
+    mentions(scrydantic::tools_diagnostic<^^invalid_supplied::supplied_ref, Session>(),
+             "which cannot be initialized from the"));
+static_assert(mentions(
+    scrydantic::tools_diagnostic<^^invalid_supplied::bad_supplier_sig, BadSession>(),
+    "has no static supply() that takes a const"));
+static_assert(mentions(
+    scrydantic::tools_diagnostic<^^invalid_supplied::supplied_after_default, Session>(),
+    "after parameter"));
 
 // ---- Calls -------------------------------------------------------------------------
 

@@ -129,6 +129,39 @@ charge([[ = scrydantic::name{"amount"},
 
 } // namespace ledger
 
+namespace invalid_parameters {
+
+[[= scrydantic::tool{"Tag"}]] inline std::string
+    emit_null_param(std::string query,
+                    [[= scrydantic::emit_null]] std::optional<std::string> tag) {
+  return query + tag.value_or("");
+}
+[[= scrydantic::tool{"Search"}]] inline std::string
+    misapplied_constraint(std::string query,
+                          [[= scrydantic::length{.max = 9}]] int limit) {
+  return query + std::to_string(limit);
+}
+[[= scrydantic::tool{"Volume"}]] inline int duplicate_constraint(
+    [[ = scrydantic::range{.min = 0}, = scrydantic::range{.max = 11} ]] int level) {
+  return level;
+}
+int crossed_range([[= scrydantic::range{.min = 10, .max = 1}]] int level);
+[[= scrydantic::tool{"Span"}]] inline int
+    duplicate_key(int from, [[= scrydantic::name{"from"}]] int until) {
+  return until - from;
+}
+[[= scrydantic::tool{"Tag"}]] inline std::string defaulted_skip_null(
+    std::string query,
+    [[= scrydantic::skip_null]] std::optional<std::string> tag = std::nullopt) {
+  return query + tag.value_or("");
+}
+[[= scrydantic::tool{"Search"}]] inline std::string
+    flattened_param(std::string query, [[= scrydantic::flatten]] Book page) {
+  return query + page.title;
+}
+
+} // namespace invalid_parameters
+
 namespace {
 
 class Desk {
@@ -171,7 +204,45 @@ consteval std::optional<Annotation> member_annotation(const std::string_view nam
   return std::nullopt;
 }
 
+[[nodiscard]] consteval bool mentions(const std::string_view text,
+                                      const std::string_view fragment) {
+  for (std::size_t start = 0; start + fragment.size() <= text.size(); ++start) {
+    bool matched = true;
+    for (std::size_t index = 0; index < fragment.size() && matched; ++index) {
+      matched = text[start + index] == fragment[index];
+    }
+    if (matched) {
+      return true;
+    }
+  }
+  return false;
+}
+
 } // namespace
+
+static_assert(
+    mentions(scrydantic::tools_diagnostic<^^invalid_parameters::emit_null_param>(),
+             "carries scrydantic::emit_null, which undoes a class's skip_null for "
+             "one member; a parameter list has no skip_null to undo"));
+static_assert(mentions(
+    scrydantic::tools_diagnostic<^^invalid_parameters::misapplied_constraint>(),
+    "carries scrydantic::length, which applies to std::string members, not to int"));
+static_assert(
+    mentions(scrydantic::tools_diagnostic<^^invalid_parameters::duplicate_constraint>(),
+             "has more than one scrydantic::range annotation"));
+static_assert(
+    mentions(scrydantic::arguments_diagnostic<^^invalid_parameters::crossed_range>(),
+             "carries a scrydantic::range whose min, 10, exceeds its max, 1"));
+static_assert(
+    mentions(scrydantic::tools_diagnostic<^^invalid_parameters::duplicate_key>(),
+             "both map to the JSON key"));
+static_assert(
+    mentions(scrydantic::tools_diagnostic<^^invalid_parameters::defaulted_skip_null>(),
+             "carries scrydantic::skip_null and has a default argument"));
+static_assert(
+    mentions(scrydantic::tools_diagnostic<^^invalid_parameters::flattened_param>(),
+             "carries scrydantic::flatten, which applies to data members; a parameter "
+             "is one argument under one key"));
 
 TEST_CASE("a parameter's description and range are in the schema and checked") {
   const auto tools = scrydantic::bind<^^catalog::search>();

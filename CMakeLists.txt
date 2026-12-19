@@ -55,6 +55,11 @@ option(
   OFF
 )
 option(
+  SCRYDANTIC_BUILD_COMPILE_FAIL_TESTS
+  "Run compile-fail syntax checks (needs SCRYDANTIC_BUILD_TESTS)"
+  OFF
+)
+option(
   SCRYDANTIC_WARNINGS_AS_ERRORS
   "Treat compiler warnings as errors"
   ${PROJECT_IS_TOP_LEVEL}

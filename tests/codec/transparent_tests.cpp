@@ -4,6 +4,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -89,6 +90,47 @@ struct HoldsMaybeText {
 struct[[= scrydantic::transparent]][[= scrydantic::transparent]] DoubleTransparent {
   int value{};
 };
+
+struct[[= scrydantic::transparent]] EmptyTransparent {};
+
+struct[[= scrydantic::transparent]] TwoMemberTransparent {
+  int first{};
+  int second{};
+};
+
+struct[[ = scrydantic::transparent, = scrydantic::tag{"port"} ]] TaggedTransparent {
+  int value{};
+};
+
+struct[[= scrydantic::transparent]] NamedMemberTransparent {
+  [[= scrydantic::name{"p"}]] int value{};
+};
+
+struct TransparentMemberHolder {
+  [[= scrydantic::transparent]] int port{};
+};
+
+struct[[= scrydantic::transparent]] RecursiveTransparent {
+  std::vector<RecursiveTransparent> items;
+};
+
+struct[[= scrydantic::transparent]] TransparentIntWrapper {
+  std::uint16_t value{};
+};
+
+[[nodiscard]] consteval bool mentions(const std::string_view text,
+                                      const std::string_view fragment) {
+  for (std::size_t start = 0; start + fragment.size() <= text.size(); ++start) {
+    bool matched = true;
+    for (std::size_t index = 0; index < fragment.size() && matched; ++index) {
+      matched = text[start + index] == fragment[index];
+    }
+    if (matched) {
+      return true;
+    }
+  }
+  return false;
+}
 
 } // namespace
 
@@ -301,18 +343,45 @@ TEST_CASE("transparent wrappers work as lone tool parameters and validated resul
   CHECK(invalid_out.error().message == "result $ must be at least 1");
 }
 
-TEST_CASE("invalid transparent wrapper combinations are diagnosed") {
-  CHECK(scrydantic::supported_value_diagnostic<DoubleTransparent>().contains(
-      "has more than one scrydantic::transparent annotation"));
-  // A wrapper is not an optional, so the optional goes around it, and the
-  // diagnostic says so wherever the wrapper is reached.
-  constexpr std::string_view optional_member =
-      "is a std::optional, which the sole member of a scrydantic::transparent "
-      "wrapper cannot be; hold the value itself, and write "
-      "std::optional<{anonymous}::MaybeText> where it may be null";
-  CHECK(scrydantic::supported_value_diagnostic<MaybeText>().contains(optional_member));
-  CHECK(scrydantic::supported_value_diagnostic<HoldsMaybeText>().contains(
-      optional_member));
-}
-
 } // namespace
+
+static_assert(mentions(scrydantic::supported_value_diagnostic<DoubleTransparent>(),
+                       "has more than one scrydantic::transparent annotation"));
+// A wrapper is not an optional, so the optional goes around it, and the
+// diagnostic says so wherever the wrapper is reached.
+constexpr std::string_view optional_transparent_member =
+    "is a std::optional, which the sole member of a scrydantic::transparent "
+    "wrapper cannot be; hold the value itself, and write "
+    "std::optional<{anonymous}::MaybeText> where it may be null";
+static_assert(mentions(scrydantic::supported_value_diagnostic<MaybeText>(),
+                       optional_transparent_member));
+static_assert(mentions(scrydantic::supported_value_diagnostic<HoldsMaybeText>(),
+                       optional_transparent_member));
+static_assert(
+    mentions(scrydantic::supported_value_diagnostic<EmptyTransparent>(),
+             "carries scrydantic::transparent, so it must declare exactly one "
+             "data member"));
+static_assert(
+    mentions(scrydantic::supported_value_diagnostic<TwoMemberTransparent>(),
+             "carries scrydantic::transparent, so it must declare exactly one "
+             "data member"));
+static_assert(
+    mentions(scrydantic::supported_value_diagnostic<TaggedTransparent>(),
+             "carries scrydantic::transparent together with an object annotation"));
+static_assert(mentions(scrydantic::supported_value_diagnostic<NamedMemberTransparent>(),
+                       "is the sole member of a scrydantic::transparent wrapper and "
+                       "cannot carry scrydantic::name, flatten, skip_null, or "
+                       "emit_null"));
+static_assert(
+    mentions(scrydantic::supported_value_diagnostic<TransparentMemberHolder>(),
+             "carries scrydantic::transparent, which applies to class types"));
+static_assert(mentions(scrydantic::tool_arguments_diagnostic<Port>(),
+                       "is a transparent wrapper, not a JSON object"));
+static_assert(mentions(scrydantic::detail::keys_diagnostic<Port>(),
+                       "is a transparent wrapper, so it has no JSON object keys"));
+static_assert(mentions(scrydantic::supported_value_diagnostic<RecursiveTransparent>(),
+                       "is a recursive transparent wrapper; only plain aggregates can "
+                       "be recursive"));
+static_assert(mentions(
+    scrydantic::supported_value_diagnostic<std::variant<TransparentIntWrapper, int>>(),
+    "that share the JSON kind integer"));

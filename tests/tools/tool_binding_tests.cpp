@@ -196,6 +196,64 @@ namespace described_tools {
 
 } // namespace described_tools
 
+namespace invalid_tools {
+
+inline scrydantic::Status positive(const std::int32_t& value) {
+  return value > 0 ? scrydantic::Status{}
+                   : std::unexpected(scrydantic::tool_error("must be positive"));
+}
+
+namespace misplaced {
+[[= scrydantic::tool{"Switch on"}]] inline bool switch_on() { return true; }
+[[= scrydantic::tool{"Brightness"}]] inline int brightness = 3;
+} // namespace misplaced
+
+[[ = scrydantic::tool{"Turn"},
+   = scrydantic::flatten ]] inline std::int32_t flattened(std::int32_t page) {
+  return page + 1;
+}
+[[ = scrydantic::tool{"Volume"},
+   = scrydantic::default_tag ]] inline std::int32_t tag_keyed(std::int32_t level) {
+  return level;
+}
+[[
+  = scrydantic::tool{"Volume"}, = scrydantic::rename_all{scrydantic::camel_case}
+]] inline std::int32_t renamed(std::int32_t volume_level) {
+  return volume_level;
+}
+[[ = scrydantic::tool{"Volume"}, = scrydantic::range{.max = 11} ]] inline std::int32_t
+    constrained(std::int32_t level) {
+  return level;
+}
+[[ = scrydantic::tool{"Order"}, = scrydantic::check<&positive> ]] inline std::int32_t
+    checked(std::int32_t quantity) {
+  return quantity;
+}
+[[ = scrydantic::tool{"Order"}, = scrydantic::validator ]] inline void validated() {}
+[[ = scrydantic::tool{"Volume"},
+   = scrydantic::title{"Volume"} ]] inline std::int32_t titled(std::int32_t level) {
+  return level;
+}
+[[
+  = scrydantic::tool{"Volume"},
+  = scrydantic::keyword{"deprecated", "true"}
+]] inline std::int32_t keyworded(std::int32_t level) {
+  return level;
+}
+[[ = scrydantic::tool{"Volume"},
+   = scrydantic::format{"uri"} ]] inline void formatted() {}
+[[ = scrydantic::tool{"Volume"},
+   = scrydantic::deprecated ]] inline void deprecated_tool() {}
+[[ = scrydantic::tool{"Open"},
+   = scrydantic::transparent ]] inline void transparent_tool() {}
+[[= scrydantic::tool{"Greet"}]] inline std::string
+    annotated_context([[= scrydantic::description{"Caller"}]] const Session& session,
+                      std::string greeting) {
+  return greeting + session.user;
+}
+
+} // namespace invalid_tools
+
 namespace {
 
 class Counter {
@@ -338,6 +396,45 @@ static_assert(scrydantic::tools_diagnostic<^^described_tools>() ==
               "parameter `from` carrying scrydantic::description, which applies to an "
               "argument; this parameter is the whole argument object, so annotate the "
               "members of {anonymous}::Position");
+
+// Misplaced or disallowed annotations on tools and their context parameter.
+static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::misplaced>(),
+                       "carries scrydantic::tool, which applies to functions"));
+static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::flattened>(),
+                       "carries scrydantic::flatten, which applies to data members"));
+static_assert(
+    mentions(scrydantic::tools_diagnostic<^^invalid_tools::tag_keyed>(),
+             "carries a codec annotation (description, tag, tag_key, default_tag, "
+             "skip_null, emit_null, or ignore_unknown)"));
+static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::renamed>(),
+                       "carries scrydantic::rename_all, which applies to classes and "
+                       "enums"));
+static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::constrained>(),
+                       "carries scrydantic::range, which applies to data members"));
+static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::checked>(),
+                       "carries scrydantic::check, which applies to data members and "
+                       "classes"));
+static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::validated>(),
+                       "carries scrydantic::validator, which applies to validator "
+                       "member functions"));
+static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::titled>(),
+                       "carries scrydantic::title, which applies to data members and "
+                       "classes"));
+static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::keyworded>(),
+                       "carries scrydantic::keyword, which applies to data members "
+                       "and classes"));
+static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::formatted>(),
+                       "carries scrydantic::format, which applies to data members and "
+                       "classes"));
+static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::deprecated_tool>(),
+                       "carries scrydantic::deprecated, which applies to data members "
+                       "and classes"));
+static_assert(
+    mentions(scrydantic::tools_diagnostic<^^invalid_tools::transparent_tool>(),
+             "carries scrydantic::transparent, which applies to class types"));
+static_assert(mentions(
+    scrydantic::tools_diagnostic<^^invalid_tools::annotated_context, Session>(),
+    "the call context is the host's to supply"));
 
 TEST_CASE("a namespace binds its tools in declaration order") {
   auto tools = scrydantic::bind<^^grid_tools>();

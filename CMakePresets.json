@@ -29,7 +29,8 @@
       "inherits": "base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "SCRYDANTIC_BUILD_BENCHMARKS": true
+        "SCRYDANTIC_BUILD_BENCHMARKS": true,
+        "SCRYDANTIC_BUILD_COMPILE_FAIL_TESTS": true
       }
     },
     {

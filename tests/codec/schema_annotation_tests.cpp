@@ -3,6 +3,7 @@
 // recursive definitions, and tool parameters.
 
 #include <catch2/catch_test_macros.hpp>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -77,6 +78,25 @@ struct DoubleFormat {
 struct DoubleDeprecated {
   [[ = scrydantic::deprecated, = scrydantic::deprecated ]] std::string old_field;
 };
+
+struct DoubleDescribedMember {
+  [[= scrydantic::description{"First description"}]]
+      [[= scrydantic::description{"Duplicate description"}]] int value{};
+};
+
+[[nodiscard]] consteval bool mentions(const std::string_view text,
+                                      const std::string_view fragment) {
+  for (std::size_t start = 0; start + fragment.size() <= text.size(); ++start) {
+    bool matched = true;
+    for (std::size_t index = 0; index < fragment.size() && matched; ++index) {
+      matched = text[start + index] == fragment[index];
+    }
+    if (matched) {
+      return true;
+    }
+  }
+  return false;
+}
 
 } // namespace
 
@@ -169,15 +189,17 @@ TEST_CASE("format and deprecated work on tool parameters") {
   CHECK(reply->text == R"("2026-11-28T15:00:00Z")");
 }
 
-TEST_CASE("duplicate class/enum descriptions, format, and deprecated are diagnosed") {
-  CHECK(scrydantic::supported_value_diagnostic<DoubleDescribedClass>().contains(
-      "has more than one scrydantic::description annotation"));
-  CHECK(scrydantic::supported_value_diagnostic<DoubleDescribedEnum>().contains(
-      "has more than one scrydantic::description annotation"));
-  CHECK(scrydantic::supported_value_diagnostic<DoubleFormat>().contains(
-      "has more than one keyword annotation with the key \"format\""));
-  CHECK(scrydantic::supported_value_diagnostic<DoubleDeprecated>().contains(
-      "has more than one keyword annotation with the key \"deprecated\""));
-}
-
 } // namespace
+
+static_assert(mentions(scrydantic::supported_value_diagnostic<DoubleDescribedMember>(),
+                       "a reflected member may have at most one "
+                       "scrydantic::description annotation"));
+static_assert(mentions(scrydantic::supported_value_diagnostic<DoubleDescribedClass>(),
+                       "has more than one scrydantic::description annotation"));
+static_assert(mentions(scrydantic::supported_value_diagnostic<DoubleDescribedEnum>(),
+                       "has more than one scrydantic::description annotation"));
+static_assert(mentions(scrydantic::supported_value_diagnostic<DoubleFormat>(),
+                       "has more than one keyword annotation with the key \"format\""));
+static_assert(
+    mentions(scrydantic::supported_value_diagnostic<DoubleDeprecated>(),
+             "has more than one keyword annotation with the key \"deprecated\""));

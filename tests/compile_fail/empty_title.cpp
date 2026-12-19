@@ -1,3 +1,4 @@
+// EXPECT: scrydantic::title must not be empty
 #include <scrydantic/codec.hpp>
 #include <string>
 

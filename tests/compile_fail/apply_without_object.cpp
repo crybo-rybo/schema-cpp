@@ -1,3 +1,4 @@
+// EXPECT: scrydantic::apply<^^Lamp::dim>(): Lamp::dim is a non-static member function
 #include <scrydantic/tools.hpp>
 
 struct Lamp {

@@ -1,3 +1,4 @@
+// EXPECT: Derived does not satisfy scrydantic::Encodable: Derived has a base class
 #include <scrydantic/codec.hpp>
 
 // validate() reads a value as encode() does, so it takes the Encodable family

@@ -1,9 +1,19 @@
 # cmake -DCXX_COMPILER=... -DSOURCE_FILE=... -DPROJECT_INCLUDE_DIR=...
-#       -DEXPECTED_SUBSTRING=... -P ExpectCompileFailure.cmake
+#       -P ExpectCompileFailure.cmake
 #
-# Passes when SOURCE_FILE fails to compile with a diagnostic containing
-# EXPECTED_SUBSTRING. -fsyntax-only still instantiates templates and
-# constant-evaluates, so the reflection diagnostics fire without an object file.
+# Passes when SOURCE_FILE fails to compile with a diagnostic containing the
+# substring from its `// EXPECT: <substring>` directive. -fsyntax-only still
+# instantiates templates and constant-evaluates, so the reflection diagnostics
+# fire without an object file.
+file(READ "${SOURCE_FILE}" source_content)
+string(REGEX MATCH "(^|\n)// EXPECT: ([^\r\n]+)" expect_match "${source_content}")
+if(NOT expect_match OR CMAKE_MATCH_2 STREQUAL "")
+  message(
+    FATAL_ERROR
+      "Missing or empty '// EXPECT: <substring>' directive in ${SOURCE_FILE}")
+endif()
+set(EXPECTED_SUBSTRING "${CMAKE_MATCH_2}")
+
 execute_process(
   COMMAND
     "${CXX_COMPILER}" -std=c++26 -freflection "-I${PROJECT_INCLUDE_DIR}"

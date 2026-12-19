@@ -1,3 +1,4 @@
+// EXPECT: scrydantic::tag_key must not be empty
 #include <scrydantic/codec.hpp>
 #include <string>
 

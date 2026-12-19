@@ -776,6 +776,10 @@ struct HoldsCrossed {
   std::vector<Crossed> values;
 };
 
+struct Envelope {
+  [[= length{.max = 64}]] scrydantic::Json payload;
+};
+
 } // namespace
 
 static_assert(mentions(scrydantic::supported_value_diagnostic<MisappliedLength>(),
@@ -875,6 +879,9 @@ static_assert(
     mentions(scrydantic::supported_value_diagnostic<HoldsCrossed>(),
              "HoldsCrossed::values[].value: carries a scrydantic::range whose "
              "min, 5, exceeds its max, 4"));
+static_assert(mentions(scrydantic::supported_value_diagnostic<Envelope>(),
+                       "Envelope::payload: carries scrydantic::length, which applies "
+                       "to std::string members, not to scrydantic::Json"));
 // Every family checks constraints, encoding included, though it does not apply them.
 static_assert(mentions(scrydantic::encodable_diagnostic<Crossed>(),
                        "does not satisfy scrydantic::Encodable: "));

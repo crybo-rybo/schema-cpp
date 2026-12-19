@@ -1,3 +1,4 @@
+// EXPECT: is a map, whose keys are data; tool arguments are a plain aggregate
 #include <map>
 #include <scrydantic/codec.hpp>
 #include <string>

@@ -1,3 +1,4 @@
+// EXPECT: scrydantic::apply<^^reports::purge>(): reports::purge has parameter `admin`
 #include <expected>
 #include <scrydantic/tools.hpp>
 #include <string>

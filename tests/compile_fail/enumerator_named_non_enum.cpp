@@ -1,3 +1,4 @@
+// EXPECT: Palette is not an enum, so it has no enumerator names
 #include <scrydantic/codec.hpp>
 
 // enumerator_named() looks up an enum's enumerators by JSON name. A non-enum

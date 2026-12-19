@@ -1,3 +1,4 @@
+// EXPECT: routes::add<^^catalog::weigh>(): catalog::weigh has parameter `crate`: int*
 #include <meta>
 #include <scrydantic/diagnostics.hpp>
 #include <scrydantic/tools.hpp>

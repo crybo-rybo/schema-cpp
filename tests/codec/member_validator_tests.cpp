@@ -3,10 +3,12 @@
 // flattened members, variants, and bound tool results.
 
 #include <catch2/catch_test_macros.hpp>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <scrydantic/scrydantic.hpp>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -153,6 +155,55 @@ struct BadExplicitValidator {
   [[= scrydantic::validator]] Status ok(this BadExplicitValidator&) { return {}; }
 };
 
+struct NonConstValidator {
+  std::int32_t x{};
+  [[= scrydantic::validator]] Status ok() { return {}; }
+};
+
+struct WrongReturnValidator {
+  std::int32_t x{};
+  [[= scrydantic::validator]] bool ok() const { return x >= 0; }
+};
+
+struct TakesArgsValidator {
+  std::int32_t x{};
+  [[= scrydantic::validator]] Status ok(int) const { return {}; }
+};
+
+struct RvalueRefValidator {
+  std::int32_t x{};
+  [[= scrydantic::validator]] Status ok() const&& { return {}; }
+};
+
+struct PrivateValidator {
+  std::int32_t x{};
+
+private:
+  [[= scrydantic::validator]] Status ok() const { return {}; }
+};
+
+struct ValidatorOnMember {
+  [[= scrydantic::validator]] std::int32_t x{};
+};
+
+struct[[= scrydantic::validator]] ValidatorOnClass {
+  std::int32_t x{};
+};
+
+[[nodiscard]] consteval bool mentions(const std::string_view text,
+                                      const std::string_view fragment) {
+  for (std::size_t start = 0; start + fragment.size() <= text.size(); ++start) {
+    bool matched = true;
+    for (std::size_t index = 0; index < fragment.size() && matched; ++index) {
+      matched = text[start + index] == fragment[index];
+    }
+    if (matched) {
+      return true;
+    }
+  }
+  return false;
+}
+
 TEST_CASE("fail() converts directly to Status, Result<T>, and supplier results") {
   const auto tools = scrydantic::bind<^^fail_tools::read_item>();
   const auto bad = tools[0].invoke(R"({"id":0})");
@@ -256,14 +307,31 @@ TEST_CASE(
   CHECK(bad_result.error().message == "result $ interval inverted: 9 > 2");
 }
 
-TEST_CASE("invalid member validator declarations report clear diagnostics") {
-  CHECK(scrydantic::decodable_diagnostic<DuplicateValidator>().contains(
-      "has more than one scrydantic::validator annotation"));
-  CHECK(scrydantic::decodable_diagnostic<DeletedValidator>().contains("is deleted"));
-  CHECK(scrydantic::decodable_diagnostic<BadStaticValidator>().contains(
-      "and return scrydantic::Status"));
-  CHECK(scrydantic::decodable_diagnostic<BadExplicitValidator>().contains(
-      "must take only `this const"));
-}
-
 } // namespace
+
+static_assert(mentions(scrydantic::decodable_diagnostic<DuplicateValidator>(),
+                       "has more than one scrydantic::validator annotation"));
+static_assert(mentions(scrydantic::decodable_diagnostic<DeletedValidator>(),
+                       "is deleted"));
+static_assert(mentions(scrydantic::decodable_diagnostic<BadStaticValidator>(),
+                       "and return scrydantic::Status"));
+static_assert(mentions(scrydantic::decodable_diagnostic<BadExplicitValidator>(),
+                       "must take only `this const"));
+static_assert(mentions(scrydantic::decodable_diagnostic<NonConstValidator>(),
+                       "which must be const-qualified"));
+static_assert(mentions(scrydantic::decodable_diagnostic<WrongReturnValidator>(),
+                       "which must return scrydantic::Status"));
+static_assert(mentions(scrydantic::decodable_diagnostic<TakesArgsValidator>(),
+                       "which must take no parameters"));
+static_assert(mentions(scrydantic::decodable_diagnostic<RvalueRefValidator>(),
+                       "which must not be &&-qualified"));
+static_assert(mentions(scrydantic::decodable_diagnostic<PrivateValidator>(),
+                       "which is not public"));
+static_assert(mentions(scrydantic::decodable_diagnostic<ValidatorOnMember>(),
+                       "carries scrydantic::validator, which applies to member "
+                       "functions of a class; use scrydantic::check<&fn> on a data "
+                       "member"));
+static_assert(mentions(scrydantic::decodable_diagnostic<ValidatorOnClass>(),
+                       "carries scrydantic::validator, which applies to member "
+                       "functions of a class; use scrydantic::check<&fn> on the "
+                       "class itself"));

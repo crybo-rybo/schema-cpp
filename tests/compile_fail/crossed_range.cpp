@@ -1,3 +1,4 @@
+// EXPECT: does not satisfy scrydantic::Decodable: Volume::level:
 #include <cstdint>
 #include <scrydantic/codec.hpp>
 

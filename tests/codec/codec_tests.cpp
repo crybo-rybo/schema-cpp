@@ -227,6 +227,23 @@ struct HoldsBad {
   std::vector<std::variant<BadAlternative>> items;
 };
 
+struct Base {
+  int id{};
+};
+
+struct Derived : Base {
+  [[= scrydantic::range{.min = 0}]] int count{};
+};
+
+enum UnscopedEnum {
+  unscoped_first,
+  unscoped_second,
+};
+
+struct Palette {
+  int value{};
+};
+
 template <typename Type>
 [[nodiscard]] scrydantic::Result<Type> decode_text(const std::string_view text) {
   return scrydantic::decode<Type>(scrydantic::Json{.text = std::string{text}});
@@ -382,6 +399,19 @@ static_assert(mentions(scrydantic::decodable_diagnostic<const Payload>(),
 static_assert(scrydantic::tool_arguments_diagnostic<Drawing>().empty());
 static_assert(scrydantic::encodable_diagnostic<Bytes>() ==
               scrydantic::detail::encodable_diagnostic<Bytes>());
+static_assert(mentions(scrydantic::encodable_diagnostic<Derived>(),
+                       "Derived has a base class"));
+static_assert(mentions(scrydantic::encodable_diagnostic<UnscopedEnum>(),
+                       "is an unscoped enum; reflected enums are enum class"));
+static_assert(mentions(scrydantic::detail::enumerators_diagnostic<UnscopedEnum>(),
+                       "is an unscoped enum; reflected enums are enum class"));
+static_assert(mentions(scrydantic::detail::enumerators_diagnostic<Palette>(),
+                       "is not an enum, so it has no enumerator names"));
+static_assert(
+    mentions(scrydantic::detail::tags_diagnostic<std::variant<int, Circle>>(),
+             "which carries no tag, so it does not have a tag for every alternative"));
+static_assert(mentions(scrydantic::detail::tags_diagnostic<Circle>(),
+                       "is not a std::variant, so it has no tags"));
 
 // ---- Wire names --------------------------------------------------------------
 

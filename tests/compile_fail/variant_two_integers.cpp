@@ -1,3 +1,4 @@
+// EXPECT: does not satisfy scrydantic::Encodable: Counter::value:
 #include <cstdint>
 #include <scrydantic/codec.hpp>
 #include <variant>

@@ -1,3 +1,4 @@
+// EXPECT: is invocable only when it is not const; a handler is called as const
 #include <cstdint>
 #include <scrydantic/tools.hpp>
 

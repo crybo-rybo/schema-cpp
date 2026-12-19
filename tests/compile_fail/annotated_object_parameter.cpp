@@ -1,3 +1,4 @@
+// EXPECT: Lamp does not satisfy scrydantic::Toolbox: Lamp::dim has parameter `self`
 #include <memory>
 #include <scrydantic/tools.hpp>
 

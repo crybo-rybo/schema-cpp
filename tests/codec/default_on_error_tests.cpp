@@ -5,6 +5,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -219,7 +220,76 @@ struct WithMemberAnnotation {
   [[= default_on_error]] scrydantic::Json raw = {.text = "{}"};
 };
 
+struct RequiredMemberFallback {
+  [[= default_on_error]] int port;
+};
+
+struct RequiredOptionalFallback {
+  [[= default_on_error]] std::optional<int> port;
+};
+
+struct[[= skip_null]] EmitNullOptionalFallback {
+  [[ = emit_null, = default_on_error ]] std::optional<int> port;
+};
+
+struct DuplicateMemberFallback {
+  [[ = default_on_error, = default_on_error ]] int port = 8080;
+};
+
+struct[[ = default_on_error, = default_on_error ]] DuplicateClassFallback {
+  int port = 8080;
+};
+
+enum class[[= default_on_error]] FallbackEnum : std::uint8_t { red, blue };
+
+struct FlattenFallbackHost {
+  [[ = flatten, = default_on_error ]] PlainPage page{};
+};
+
+struct[[ = transparent, = default_on_error ]] TransparentClassFallback {
+  int value = 8080;
+};
+
+struct[[= transparent]] TransparentMemberFallback {
+  [[= default_on_error]] int value = 8080;
+};
+
+[[nodiscard]] consteval bool mentions(const std::string_view text,
+                                      const std::string_view fragment) {
+  for (std::size_t start = 0; start + fragment.size() <= text.size(); ++start) {
+    bool matched = true;
+    for (std::size_t index = 0; index < fragment.size() && matched; ++index) {
+      matched = text[start + index] == fragment[index];
+    }
+    if (matched) {
+      return true;
+    }
+  }
+  return false;
+}
+
 } // namespace
+
+namespace invalid_default_on_error_tools {
+
+[[ = scrydantic::tool{"Search"}, =
+   default_on_error ]] inline int fallback_tool(int limit) {
+  return limit;
+}
+
+[[= scrydantic::tool{"Search"}]] inline int
+    fallback_defaulted_param([[= default_on_error]] int limit = 10) {
+  return limit;
+}
+
+[[= scrydantic::tool{"Search"}]] inline int fallback_required_param([[=
+    default_on_error]] int limit) {
+  return limit;
+}
+
+} // namespace invalid_default_on_error_tools
+
+namespace {} // namespace
 
 namespace default_on_error_tools {
 
@@ -603,3 +673,42 @@ TEST_CASE("default_on_error does not change encoding or generated schemas") {
 }
 
 } // namespace
+
+static_assert(mentions(scrydantic::decodable_diagnostic<RequiredMemberFallback>(),
+                       "is required on input, so scrydantic::default_on_error does "
+                       "not apply to it"));
+static_assert(mentions(scrydantic::decodable_diagnostic<RequiredOptionalFallback>(),
+                       "is required on input, so scrydantic::default_on_error does "
+                       "not apply to it"));
+static_assert(mentions(scrydantic::decodable_diagnostic<EmitNullOptionalFallback>(),
+                       "is required on input, so scrydantic::default_on_error does "
+                       "not apply to it"));
+static_assert(mentions(scrydantic::decodable_diagnostic<DuplicateMemberFallback>(),
+                       "has more than one scrydantic::default_on_error annotation"));
+static_assert(mentions(scrydantic::decodable_diagnostic<DuplicateClassFallback>(),
+                       "has more than one scrydantic::default_on_error annotation"));
+static_assert(mentions(scrydantic::supported_value_diagnostic<FallbackEnum>(),
+                       "carries scrydantic::default_on_error_t, which does not apply "
+                       "to enums"));
+static_assert(mentions(scrydantic::supported_value_diagnostic<FlattenFallbackHost>(),
+                       "carries scrydantic::flatten together with "
+                       "scrydantic::default_on_error"));
+static_assert(
+    mentions(scrydantic::supported_value_diagnostic<TransparentClassFallback>(),
+             "carries scrydantic::transparent together with an object annotation"));
+static_assert(
+    mentions(scrydantic::supported_value_diagnostic<TransparentMemberFallback>(),
+             "cannot carry scrydantic::default_on_error"));
+static_assert(mentions(
+    scrydantic::tools_diagnostic<^^invalid_default_on_error_tools::fallback_tool>(),
+    "carries scrydantic::default_on_error, which applies to data members and "
+    "classes"));
+static_assert(
+    mentions(scrydantic::tools_diagnostic<
+                 ^^invalid_default_on_error_tools::fallback_defaulted_param>(),
+             "carries scrydantic::default_on_error and has a default argument"));
+static_assert(mentions(
+    scrydantic::tools_diagnostic<
+        ^^invalid_default_on_error_tools::fallback_required_param>(),
+    "is required on input, so scrydantic::default_on_error does not apply to it; "
+    "make it a std::optional with scrydantic::skip_null"));
