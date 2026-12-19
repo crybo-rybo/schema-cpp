@@ -1,6 +1,14 @@
 #pragma once
 
+#include <functional>
+#include <scrydantic/error.hpp>
+#include <span>
+
 namespace scrydantic {
+
+/// Called synchronously for each default_on_error fallback. The span lasts for the
+/// call.
+using RecoveryHandler = std::function_ref<void(std::span<const Issue>)>;
 
 /// Coercion options for decode() beyond strict JSON rules (all off by default).
 struct DecodeOptions {

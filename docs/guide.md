@@ -863,11 +863,23 @@ and checks its constraints and validators. If decoding fails for any reason —
 wrong JSON kind, out-of-range number, unknown enumerator, failed constraint or
 validator, or any issue inside a nested aggregate, container, map, variant, or
 transparent wrapper — the member keeps its default (or stays disengaged for a
-`skip_null` `std::optional`) with no partial mutation, and no issue is reported.
+`skip_null` `std::optional`) with no partial mutation. The failure stays out of the returned error.
 An absent member keeps its default and `null` disengages a `std::optional`, as
 they do without the annotation. On any other member `null` is a value that
 fails to decode, so the member keeps its default. A class validator on the
 enclosing struct still runs on the resulting object.
+
+To log recoveries separately, pass a callback to `decode`. Each fallback
+reports up to `max_issues` with full paths, even if another field later fails.
+The span is valid only during the callback. Missing fields do not trigger it.
+
+```cpp
+auto prefs = scrydantic::decode<Preferences>(text, {}, [](auto issues) {
+  for (const auto& issue : issues)
+    std::println("{} {}", scrydantic::json_path(issue.path), issue.reason);
+});
+```
+
 Like `ignore_unknown` and `DecodeOptions`, `default_on_error` does not change
 `encode`, `encode_verbatim`, `schema_v`, `input_schema_v`, or `fields_v`.
 

@@ -31,11 +31,6 @@ json_validity check_json(const std::string_view input,
   return json::check(input, depth);
 }
 
-std::string describe_invalid_json(const std::string_view input) {
-  const auto rejection = json::diagnose(input);
-  return rejection ? json::describe(input, *rejection) : std::string{};
-}
-
 json_validity append_canonical_json(std::string& output, const std::string_view text,
                                     const std::size_t depth) {
   const auto document = json::parse(text);

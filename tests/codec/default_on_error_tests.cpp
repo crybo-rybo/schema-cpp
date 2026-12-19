@@ -454,7 +454,13 @@ TEST_CASE("required members beside default_on_error still fail cleanly without l
   }
   big_bad.append("]}");
 
-  const auto result = scrydantic::decode<MixedStrict>(big_bad);
+  std::vector<scrydantic::Issue> recovered{};
+  const auto result = scrydantic::decode<MixedStrict>(
+      big_bad, {}, [&](auto issues) { recovered.append_range(issues); });
+  REQUIRE(recovered.size() == 1 + scrydantic::max_issues);
+  CHECK(scrydantic::json_path(recovered.front().path) == "$.even");
+  CHECK(recovered.front().reason == "must be even");
+  CHECK(scrydantic::json_path(recovered.back().path) == "$.many[63]");
   REQUIRE_FALSE(result.has_value());
   REQUIRE(result.error().issues.size() == 1U);
   CHECK(result.error().issues[0].kind == scrydantic::IssueKind::wrong_type);

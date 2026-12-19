@@ -496,9 +496,13 @@ template <typename Root, std::meta::info Member, typename Owner>
   const decode_cursor here = parent.member(key);
   if (found) {
     if constexpr (field.default_on_error) {
-      decode_report trial{.options = parent.options()};
+      decode_report trial{.options = parent.options(),
+                          .on_recovery = parent.on_recovery()};
       if (!read_member_value<Member, Value>(object.[:Member:], found,
                                                              here.with_report(trial))) {
+        if (trial.on_recovery) {
+          (*trial.on_recovery)(trial.issues);
+        }
         if constexpr (field.omit_null) {
           object.[:Member:].reset();
         }
@@ -948,8 +952,9 @@ decode_result<Type> read_value(const json_node view, const decode_cursor& here) 
 
 template <typename Type>
 [[nodiscard]] Result<Type> decode(const JsonView& view,
-                                  const DecodeOptions& options = {}) {
-  decode_report report{.options = options};
+                                  const DecodeOptions& options = {},
+                                  std::optional<RecoveryHandler> on_recovery = {}) {
+  decode_report report{.options = options, .on_recovery = on_recovery};
   return read_value<Type>(json_node{view}, decode_cursor{report})
       .transform_error(
           [&report](decode_failure) { return decode_error(std::move(report)); });

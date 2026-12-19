@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <scrydantic/detail/json_utf.hpp> // IWYU pragma: export
 #include <scrydantic/json.hpp>
@@ -21,9 +22,6 @@ enum class json_validity : std::uint8_t {
 [[nodiscard]] json_validity check_json(std::string_view input,
                                        std::size_t depth = 0) noexcept;
 
-// Returns `<reason> at line <line>, column <column>` (code points), or empty if valid.
-[[nodiscard]] std::string describe_invalid_json(std::string_view input);
-
 // Appends canonical JSON under `depth` open containers; returns `too_deep` if
 // deduplicated nesting exceeds max_json_depth (leaves `output` unchanged on error).
 [[nodiscard]] json_validity append_canonical_json(std::string& output,
@@ -38,6 +36,9 @@ enum class json_validity : std::uint8_t {
 class json_node {
 public:
   json_node() noexcept = default;
+
+  [[nodiscard]] static std::expected<JsonView, std::string>
+  parse(std::string_view text);
 
   // Default-constructed view yields null.
   explicit json_node(const JsonView& view) noexcept;

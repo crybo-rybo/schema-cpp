@@ -17,6 +17,7 @@
 #include <scrydantic/error.hpp>
 #include <scrydantic/field_descriptor.hpp>
 #include <scrydantic/json.hpp>
+#include <string>
 #include <string_view>
 #include <type_traits>
 
@@ -77,41 +78,52 @@ template <typename Type> [[nodiscard]] Result<Json> encode_verbatim(const Type& 
   }
 }
 
+namespace detail {
+
+// Diagnose invalid targets before std::expected tries to store a reference.
+template <typename Type> struct decode_target {
+  static constexpr auto problem = decodable_diagnostic<Type>();
+  static_assert(problem.empty(), problem);
+  using type = std::conditional_t<problem.empty(), Type, void>;
+};
+
+template <typename Type> using decoded_t = Result<typename decode_target<Type>::type>;
+
+} // namespace detail
+
 /// Decodes a parsed JSON value into a reflected value, checking constraints and
 /// validators.
 template <typename Type>
-[[nodiscard]] Result<Type> decode(const JsonView& view,
-                                  const DecodeOptions& options = {}) {
-  constexpr std::string_view problem = detail::decodable_diagnostic<Type>();
-  static_assert(problem.empty(), problem);
-  if constexpr (!problem.empty()) {
-    // Use std::unexpect (see detail::decode_failed()) so rejected recursive types hit
-    // only static_assert.
-    return Result<Type>{std::unexpect};
+[[nodiscard]] detail::decoded_t<Type>
+decode(const JsonView& view, const DecodeOptions& options = {},
+       std::optional<RecoveryHandler> on_recovery = {}) {
+  if constexpr (!detail::decode_target<Type>::problem.empty()) {
+    return std::unexpected(Error{});
   } else {
-    return detail::decode<Type>(view, options);
+    return detail::decode<Type>(view, options, on_recovery);
   }
 }
 
 /// Parses JSON text and decodes it into a reflected value.
 template <typename Type>
-[[nodiscard]] Result<Type> decode(const std::string_view text,
-                                  const DecodeOptions& options = {}) {
-  // Monadic transform_error/and_then builds failures via std::unexpect (see
-  // detail::decode_failed()) so rejected recursive types hit only static_assert.
-  return JsonView::parse(text)
-      .transform_error([text](const Error&) {
-        return detail::invalid_json_error("JSON text is not valid JSON",
-                                          detail::describe_invalid_json(text));
+[[nodiscard]] detail::decoded_t<Type>
+decode(const std::string_view text, const DecodeOptions& options = {},
+       std::optional<RecoveryHandler> on_recovery = {}) {
+  return detail::json_node::parse(text)
+      .transform_error([](const std::string& reason) {
+        return detail::invalid_json_error("JSON text is not valid JSON", reason);
       })
-      .and_then(
-          [&options](const JsonView& view) { return decode<Type>(view, options); });
+      .and_then([&options, on_recovery](const JsonView& view) {
+        return decode<Type>(view, options, on_recovery);
+      });
 }
 
 /// Parses `json.text` and decodes it into a reflected value.
 template <typename Type>
-[[nodiscard]] Result<Type> decode(const Json& json, const DecodeOptions& options = {}) {
-  return decode<Type>(std::string_view{json.text}, options);
+[[nodiscard]] detail::decoded_t<Type>
+decode(const Json& json, const DecodeOptions& options = {},
+       std::optional<RecoveryHandler> on_recovery = {}) {
+  return decode<Type>(std::string_view{json.text}, options, on_recovery);
 }
 
 /// Checks constraints and validators on a program-built value (unlike decode(), checks

@@ -1049,10 +1049,10 @@ public:
 private:
   [[nodiscard]] Result<Json> call_text_on_view(Leading... leading,
                                                const std::string_view arguments) const {
-    const auto view = JsonView::parse(arguments);
+    const auto view = json_node::parse(arguments);
     if (!view) {
-      return std::unexpected(invalid_json_error("tool arguments are not valid JSON",
-                                                describe_invalid_json(arguments)));
+      return std::unexpected(
+          invalid_json_error("tool arguments are not valid JSON", view.error()));
     }
     return view_(leading..., *view);
   }
