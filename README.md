@@ -50,7 +50,8 @@ bound[0].invoke(R"({"a":2,"b":3})")->text;  // "5"
 ```
 
 **[Read the guide](docs/guide.md)** for the supported types, the annotations,
-constraints and validators, error handling, and tool binding.
+constraints and validators, error handling, [partial updates](docs/guide.md#partial-updates),
+[field visitation](docs/guide.md#field-visitation-and-metadata), and tool binding.
 [`examples/tool_host.cpp`](examples/tool_host.cpp) is a small host for a few
 annotated functions: it lists each tool's schemas, calls tools by name, and
 handles each way a call can fail, a tool that throws included.

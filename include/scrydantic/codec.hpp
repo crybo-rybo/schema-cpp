@@ -9,10 +9,12 @@
 #include <optional>
 #include <scrydantic/annotations.hpp>
 #include <scrydantic/decode_options.hpp>
+#include <scrydantic/detail/constraints.hpp>
 #include <scrydantic/detail/decode.hpp>
 #include <scrydantic/detail/encode.hpp>
 #include <scrydantic/detail/json_text.hpp>
 #include <scrydantic/detail/meta.hpp>
+#include <scrydantic/detail/patch.hpp>
 #include <scrydantic/detail/schema.hpp>
 #include <scrydantic/detail/validate.hpp>
 #include <scrydantic/error.hpp>
@@ -21,6 +23,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 /// Reflected P2996 JSON codec, validator, and JSON Schema generator.
 namespace scrydantic {
@@ -137,6 +140,25 @@ template <typename Type> [[nodiscard]] Status validate(const Type& value) {
   } else {
     return detail::validate<std::remove_cvref_t<Type>>(value);
   }
+}
+
+/// An aggregate with one independently omittable replacement per JSON field.
+template <typename Type> using patch_t = detail::patch_type<Type>;
+
+/// Checks the entire updated model before committing any changes to the original.
+template <typename Type>
+[[nodiscard]] constexpr Status apply_patch(Type& value, const patch_t<Type>& changes) {
+  if constexpr (detail::has_checks_v<Type>) {
+    Type candidate = value;
+    detail::replace_members(candidate, changes);
+    if (auto status = detail::validate(candidate); !status) {
+      return status;
+    }
+    value = std::move(candidate);
+  } else {
+    detail::replace_members(value, changes);
+  }
+  return {};
 }
 
 /// JSON keys of a reflected object type in lexical (encode) order, excluding variant

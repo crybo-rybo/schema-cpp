@@ -791,25 +791,19 @@ template <typename Variant>
   std::unreachable();
 }
 
-template <typename Optional>
-[[nodiscard]] decode_result<Optional> read_optional(const json_node view,
-                                                    const decode_cursor& here) {
-  if (view.kind() == JsonKind::null) {
-    return Optional{std::nullopt};
+template <typename Wrapper>
+[[nodiscard]] decode_result<Wrapper> read_wrapped(const json_node view,
+                                                  const decode_cursor& here) {
+  if constexpr (kind_of(^^Wrapper) == value_kind::optional) {
+    if (view.kind() == JsonKind::null) {
+      return Wrapper{std::nullopt};
+    }
   }
-  return read_value<typename Optional::value_type>(view, here)
-      .transform([](typename Optional::value_type&& value) {
-        return Optional{std::move(value)};
-      });
-}
-
-template <typename Indirect>
-[[nodiscard]] decode_result<Indirect> read_indirect(const json_node view,
-                                                    const decode_cursor& here) {
-  using Owned = typename Indirect::value_type;
-  return read_value<Owned>(view, here).transform([](Owned&& value) {
-    return Indirect{std::in_place, std::move(value)};
-  });
+  auto decoded = read_value<typename Wrapper::value_type>(view, here);
+  if (!decoded) {
+    return decode_failed<Wrapper>();
+  }
+  return decode_result<Wrapper>{std::in_place, std::in_place, std::move(*decoded)};
 }
 
 template <typename Sequence>
@@ -921,10 +915,8 @@ decode_result<Type> read_value(const json_node view, const decode_cursor& here) 
     return read_float<Type>(view, here);
   } else if constexpr (kind == value_kind::enumeration) {
     return read_enum<Type>(view, here);
-  } else if constexpr (kind == value_kind::optional) {
-    return read_optional<Type>(view, here);
-  } else if constexpr (kind == value_kind::indirect) {
-    return read_indirect<Type>(view, here);
+  } else if constexpr (kind == value_kind::optional || kind == value_kind::indirect) {
+    return read_wrapped<Type>(view, here);
   } else if constexpr (kind == value_kind::sequence) {
     return read_sequence<Type>(view, here);
   } else if constexpr (kind == value_kind::map) {

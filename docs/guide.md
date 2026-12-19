@@ -10,8 +10,10 @@ in prose, but not in code.
 - [Encoding](#encoding)
 - [Decoding and errors](#decoding-and-errors)
 - [Constraints and validators](#constraints-and-validators)
+- [Partial updates](#partial-updates)
 - [Tools](#tools)
 - [Working with raw JSON](#working-with-raw-json)
+- [Field visitation and metadata](#field-visitation-and-metadata)
 - [Compile-time errors](#compile-time-errors)
 - [For library authors](#for-library-authors)
 
@@ -994,6 +996,48 @@ such as an enum value that is not a declared enumerator or a string that is not
 UTF-8, and it takes any type that `encode` takes. A type with no constraints
 and no validators is always valid, and the call compiles to nothing.
 
+## Partial updates
+
+`patch_t<T>` generates a plain aggregate for updating a model. Every JSON key
+can be omitted independently, even when the model requires it. A supplied
+value replaces the old one. An explicit `null` clears an optional and fails
+for a field that cannot hold null.
+
+```cpp
+struct User {
+  std::string name;
+  [[= scrydantic::range{.min = 0}]] int age;
+  std::optional<std::string> nickname;
+};
+using UpdateUser = scrydantic::patch_t<User>;
+
+User user{"Ada", 31, "A"};
+auto status = scrydantic::decode<UpdateUser>(R"({"age":32,"nickname":null})")
+    .and_then([&](const auto& change) {
+      return scrydantic::apply_patch(user, change);
+    });
+// On success, user is {"Ada", 32, std::nullopt}.
+```
+
+Each JSON field has an outer `std::optional` for presence. With a hand-built
+`UpdateUser change{}`, `change.nickname.reset()` omits the key,
+`change.nickname.emplace()` sends `null`, and `change.nickname = "Ace"`
+sets a nickname. Encoding preserves all three choices, even with `skip_null`.
+
+The patch keeps field names, schema annotations, constraints and member
+checks. Its schema has no required keys or field defaults. The patch itself
+rejects unknown keys and invalid values even when the model uses
+`ignore_unknown` or `default_on_error`. A nested object is a complete
+replacement decoded by its own rules. A `flatten` member holds its own
+patch, so its fields can change independently under their usual keys.
+
+`apply_patch` returns a `Status`. For models with checks, it runs `validate`
+on an updated copy, including unchanged fields and class validators.
+A validation failure leaves the original untouched. Supplied members are
+checked during both decoding and application. Models without checks update
+only the supplied fields in place and can be patched at compile time.
+The same patch type also works as the argument to `make_tool<UpdateUser>`.
+
 ## Tools
 
 Annotate functions with `tool`, then bind them. `bind<^^ns>()` binds every tool
@@ -1487,6 +1531,9 @@ result, see [For library authors](#for-library-authors).
 - `is_valid_json(text)` checks text without building a document.
 - `escape_json_string(text)` and `format_json_number(value)` spell a string or
   a number exactly as the encoder does, for JSON built by hand.
+
+## Field visitation and metadata
+
 - `keys_v<T>` lists the JSON keys of an aggregate, in encoded order, and
   `tags_v<V>` lists the tags of a variant whose alternatives all carry one.
 - `fields_v<T>` lists the aggregate's fields in the order of `keys_v<T>`. Each

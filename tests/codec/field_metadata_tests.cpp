@@ -407,6 +407,14 @@ static_assert(fields_are<Event>({
          R"({"default":[],"items":{"type":"string"},"maxItems":3,"type":"array","uniqueItems":true})"},
 }));
 
+using EventUpdate = scrydantic::patch_t<Event>;
+static_assert(scrydantic::keys_v<EventUpdate> == scrydantic::keys_v<Event>);
+static_assert(scrydantic::fields_v<EventUpdate>[1].schema ==
+              R"({"format":"date","title":"Starts","type":"string"})");
+static_assert(
+    scrydantic::fields_v<EventUpdate>[2].schema ==
+    R"({"items":{"type":"string"},"maxItems":3,"type":"array","uniqueItems":true})");
+
 // The argument object of a function: a parameter's description, and a
 // parameter with a default argument, which is not required and whose schema is
 // that of the parameter's own type.

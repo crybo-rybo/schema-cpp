@@ -1,0 +1,67 @@
+#pragma once
+
+#include <meta>
+#include <optional>
+#include <scrydantic/annotations.hpp>
+#include <scrydantic/detail/meta.hpp>
+#include <scrydantic/detail/model.hpp>
+#include <vector>
+
+namespace scrydantic::detail {
+
+template <typename Model> struct synthesized_patch;
+template <typename Model> using patch_type = typename synthesized_patch<Model>::type;
+
+consteval std::meta::info patch_member(const std::meta::info member) {
+  std::meta::data_member_options options{};
+  options.name = owned_text(std::meta::identifier_of(member));
+  options.annotations.push_back(std::meta::reflect_constant(patch_member_t{member}));
+  for (const auto annotation : std::meta::annotations_of(member)) {
+    if (!annotation_matches(annotation, ^^default_on_error_t) &&
+        !annotation_matches(annotation, ^^defaulted_argument_t) &&
+        !annotation_matches(annotation, ^^patch_member_t)) {
+      options.annotations.push_back(std::meta::constant_of(annotation));
+    }
+  }
+  const auto wrapper = is_flattened(member) ? (^^patch_type) : (^^std::optional);
+  return std::meta::data_member_spec(
+      std::meta::substitute(wrapper, {value_type_of(member)}), options);
+}
+
+template <typename Model> struct synthesized_patch {
+  static constexpr auto problem = [] consteval {
+    if constexpr (is_qualified(^^Model) || kind_of(^^Model) != value_kind::aggregate) {
+      return static_string(
+          "scrydantic::patch_t requires an unqualified plain aggregate, got " +
+          display(^^Model));
+    }
+    return supported_diagnostic<Model>();
+  }();
+  static_assert(problem.empty(), problem);
+  struct type;
+
+  consteval {
+    std::vector<std::meta::info> members{};
+    if constexpr (problem.empty()) {
+      for (const auto member : data_members_of(^^Model)) {
+        members.push_back(patch_member(member));
+      }
+    }
+    std::meta::define_aggregate(^^type, members);
+  }
+};
+
+template <typename Model, typename Patch>
+constexpr void replace_members(Model& candidate, const Patch& changes) {
+  template for (constexpr std::meta::info member : declared_members_v<Patch>) {
+    constexpr auto original = patch_source(member);
+    const auto& change = changes.[:member:];
+    if constexpr (is_flattened(member)) {
+      replace_members(candidate.[:original:], change);
+    } else if (change) {
+      candidate.[:original:] = *change;
+    }
+  }
+}
+
+} // namespace scrydantic::detail
