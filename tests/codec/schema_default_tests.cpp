@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <inplace_vector>
 #include <limits>
 #include <memory>
 #include <meta>
@@ -165,6 +166,7 @@ struct Defaults {
   std::vector<std::int32_t> none{};
   std::vector<std::string> words{"a", "b\"c"};
   std::vector<Unit> units{Unit::celsius, Unit::fahrenheit};
+  std::inplace_vector<int, 3> numbers{1, 2};
   std::array<bool, 2> pair{true, false};
   std::array<double, 0> nothing{};
   Point origin{};
@@ -203,6 +205,7 @@ static_assert(default_of<Defaults>("unit") == R"("fahrenheit")");
 static_assert(default_of<Defaults>("none") == "[]");
 static_assert(default_of<Defaults>("words") == R"(["a","b\"c"])");
 static_assert(default_of<Defaults>("units") == R"(["celsius","fahrenheit"])");
+static_assert(default_of<Defaults>("numbers") == "[1,2]");
 static_assert(default_of<Defaults>("pair") == "[true,false]");
 static_assert(default_of<Defaults>("nothing") == "[]");
 static_assert(default_of<Defaults>("origin") == R"({"x":1,"y":-2})");

@@ -176,10 +176,14 @@ consteval void append_sequence_schema(std::vector<char>& output,
   keywords.push_back(written_keyword("items", [&](std::vector<char>& items) {
     append_schema(items, element_of(type), {}, {}, references, true);
   }));
-  if (kind_of(type) == value_kind::array) {
-    const auto size = decimal(array_size_of(type));
-    keywords.push_back({.key = "maxItems", .value = size});
-    keywords.push_back({.key = "minItems", .value = size});
+  const auto kind = sequence_kind_of(type);
+  if (kind == sequence_kind::exact) {
+    keywords.push_back({.key = "minItems", .value = decimal(sequence_extent(type))});
+  }
+  if (kind != sequence_kind::dynamic &&
+      !std::ranges::contains(keywords, std::string_view{"maxItems"},
+                             &schema_keyword::key)) {
+    keywords.push_back({.key = "maxItems", .value = decimal(sequence_extent(type))});
   }
   append_typed_schema(output, "array", std::move(keywords));
 }
@@ -462,8 +466,7 @@ consteval void append_schema(std::vector<char>& output, const std::meta::info re
   case value_kind::indirect:
     return append_schema(output, element_of(type), member, value, references,
                          in_sequence_items);
-  case value_kind::vector:
-  case value_kind::array:
+  case value_kind::sequence:
     return append_sequence_schema(output, type, std::move(keywords), references);
   case value_kind::map:
     return append_map_schema(output, type, std::move(keywords), references);

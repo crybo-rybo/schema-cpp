@@ -29,6 +29,7 @@ constructors of its own. Its members can be any of these types:
 | a scoped `enum class` | the enumerator's name, as a string: its identifier, or the `name` annotation it carries |
 | `std::optional<T>` | `T` or `null` |
 | `std::vector<T>` (not `vector<bool>`) | an array |
+| `std::inplace_vector<T, N>` | an array of zero to `N` elements, including for `bool` |
 | `std::array<T, N>` | an array of exactly `N` elements |
 | `std::map<std::string, T>`, `std::unordered_map<std::string, T>` | an object with any keys, each value a `T` |
 | `std::indirect<T>` | whatever `T` is |
@@ -253,7 +254,7 @@ in generated schemas. When at least one enumerator of an enum has a `title`,
 the schema replaces `"enum"` with `"oneOf"` of `{"const":"...","title":"..."}`
 entries (or `{"const":"..."}` for an untitled enumerator) for a single value,
 and uses `"anyOf"` in place of `"oneOf"` directly under a sequence's `"items"`
-(`std::vector`, `std::array`), keeping `"type":"string"` in both:
+(`std::vector`, `std::inplace_vector`, `std::array`), keeping `"type":"string"` in both:
 
 ```cpp
 enum class Option : std::uint8_t {
@@ -309,7 +310,7 @@ each kind, and a value is the alternative of its own kind:
 | integer | an integer type |
 | number | `float` or `double` |
 | string | `std::string` or a scoped enum |
-| array | `std::vector<T>` or `std::array<T, N>` |
+| array | `std::vector<T>`, `std::inplace_vector<T, N>` or `std::array<T, N>` |
 | object | an aggregate or a map |
 
 ```cpp
@@ -901,8 +902,13 @@ Constraints bound a member in its schema and in decoding at the same time:
 | `range{.min, .max, .exclusive_min, .exclusive_max}` | numbers | `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` |
 | `multiple_of{n}` | numbers | `multipleOf` |
 | `length{.min, .max}` | `std::string` | `minLength`, `maxLength` (counted in code points) |
-| `items{.min, .max}` | `std::vector` | `minItems`, `maxItems` |
+| `items{.min, .max}` | `std::vector`, `std::inplace_vector` | `minItems`, `maxItems` |
 | `pattern{"..."}` | `std::string` | `pattern` |
+
+`std::inplace_vector<std::string, 10> keywords` gives the schema
+`"maxItems":10` on its own. An `items` annotation can tighten that limit.
+A minimum above capacity is a compile error. Decoding an array over capacity
+reports `wrong_size` at the array before decoding its elements.
 
 On a `std::optional` member, a constraint applies to the value when there is
 one. `pattern` is written to the schema only. Decoding does not check it,

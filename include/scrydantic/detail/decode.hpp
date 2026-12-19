@@ -812,53 +812,45 @@ template <typename Indirect>
   });
 }
 
-template <typename Vector>
-[[nodiscard]] decode_result<Vector> read_vector(json_node view,
-                                                const decode_cursor& here) {
-  if (view.kind() != JsonKind::array) {
-    view = spelled_structure(view, here, JsonKind::array);
-    if (!view) {
-      return here.fail(IssueKind::wrong_type, "must be an array");
-    }
-  }
-  Vector values{};
-  const std::size_t size = view.size();
-  values.reserve(size);
-  bool valid = true;
-  for (std::size_t index = 0; index < size && !here.stopped(); ++index) {
-    if (auto decoded = read_value<typename Vector::value_type>(view.at(index),
-                                                               here.element(index))) {
-      values.push_back(std::move(*decoded));
-    } else {
-      valid = false;
-    }
-  }
-  if (!valid) {
-    return std::unexpected(decode_failure::reported);
-  }
-  return values;
-}
-
-template <typename Array>
-[[nodiscard]] decode_result<Array> read_array(json_node view,
-                                              const decode_cursor& here) {
-  constexpr std::string_view reason = "must be an array of the declared fixed size";
-  // Value-initialized for the same std::indirect reason as read_in_place.
-  Array values = Array();
+template <typename Sequence>
+[[nodiscard]] decode_result<Sequence> read_sequence(json_node view,
+                                                    const decode_cursor& here) {
+  constexpr auto kind = sequence_kind_of(^^Sequence);
+  constexpr std::string_view reason =
+      kind == sequence_kind::exact ? "must be an array of the declared fixed size"
+                                   : "must be an array";
+  Sequence values = Sequence();
   if (view.kind() != JsonKind::array) {
     view = spelled_structure(view, here, JsonKind::array);
     if (!view) {
       return here.fail(IssueKind::wrong_type, reason);
     }
   }
-  if (view.size() != values.size()) {
-    return here.fail(IssueKind::wrong_size, reason);
+  const std::size_t size = view.size();
+  if constexpr (kind == sequence_kind::exact) {
+    if (size != values.size()) {
+      return here.fail(IssueKind::wrong_size, reason);
+    }
+  } else if constexpr (kind == sequence_kind::bounded) {
+    if (size > Sequence::capacity()) {
+      constexpr auto limit =
+          static_string("must have at most " + counted(Sequence::capacity(), "item"));
+      return here.fail(IssueKind::wrong_size, limit);
+    }
+  } else {
+    values.reserve(size);
   }
   bool valid = true;
-  for (std::size_t index = 0; index < values.size() && !here.stopped(); ++index) {
-    if (auto decoded = read_value<typename Array::value_type>(view.at(index),
-                                                              here.element(index))) {
-      values[index] = std::move(*decoded);
+  for (std::size_t index = 0; index < size && !here.stopped(); ++index) {
+    if (auto decoded = read_value<typename Sequence::value_type>(view.at(index),
+                                                                 here.element(index))) {
+      if constexpr (kind == sequence_kind::exact) {
+        values[index] = std::move(*decoded);
+      } else if constexpr (kind == sequence_kind::bounded) {
+        values.unchecked_push_back(std::move(*decoded));
+      } else {
+        values.push_back(std::move(*decoded));
+      }
     } else {
       valid = false;
     }
@@ -933,10 +925,8 @@ decode_result<Type> read_value(const json_node view, const decode_cursor& here) 
     return read_optional<Type>(view, here);
   } else if constexpr (kind == value_kind::indirect) {
     return read_indirect<Type>(view, here);
-  } else if constexpr (kind == value_kind::vector) {
-    return read_vector<Type>(view, here);
-  } else if constexpr (kind == value_kind::array) {
-    return read_array<Type>(view, here);
+  } else if constexpr (kind == value_kind::sequence) {
+    return read_sequence<Type>(view, here);
   } else if constexpr (kind == value_kind::map) {
     return read_map<Type>(view, here);
   } else if constexpr (kind == value_kind::variant) {

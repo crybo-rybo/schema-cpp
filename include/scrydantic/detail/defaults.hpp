@@ -210,7 +210,7 @@ consteval bool append_default(std::string& output, const Type& value,
     return append_default(output, *value, depth);
   } else if constexpr (kind == value_kind::indirect) {
     return !value.valueless_after_move() && append_default(output, *value, depth);
-  } else if constexpr (kind == value_kind::vector || kind == value_kind::array) {
+  } else if constexpr (kind == value_kind::sequence) {
     return append_default_sequence(output, value, depth);
   } else if constexpr (kind == value_kind::variant) {
     return append_default_variant(output, value, depth);

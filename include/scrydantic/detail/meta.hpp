@@ -444,11 +444,11 @@ private:
                            "std::optional<std::indirect<T>> is the nullable form")
                  : check(element, path);
     }
-    if (kind == value_kind::vector && plain_type(element) == (^^bool)) {
+    if (is_specialization_of(type, ^^std::vector) && plain_type(element) == (^^bool)) {
       return problem(path, type,
-                     "is std::vector<bool>, whose elements are not addressable; use "
-                     "std::vector<std::uint16_t>, or std::array<bool, N> for a "
-                     "fixed size");
+                     "has no addressable elements. Use std::inplace_vector<bool, N> "
+                     "for up to N flags, std::array<bool, N> for exactly N, or "
+                     "std::vector<std::uint16_t> for a dynamic list of numbers");
     }
     return check(element, element_path(path, type));
   }
@@ -981,10 +981,11 @@ private:
       return check_construction(type, path);
     case value_kind::indirect:
       return check_filled(element_of(type), path);
-    case value_kind::array:
-      return array_size_of(type) == 0
-                 ? std::string{}
-                 : check_filled(element_of(type), element_path(path, type));
+    case value_kind::sequence:
+      if (sequence_kind_of(type) == sequence_kind::exact && sequence_extent(type)) {
+        return check_filled(element_of(type), element_path(path, type));
+      }
+      return {};
     case value_kind::variant: {
       if (!decodes()) {
         return {};

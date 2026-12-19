@@ -381,10 +381,6 @@ consteval std::string applicability_problem(const std::meta::info annotation,
                                             const std::meta::info type) {
   const auto kind = kind_of(type);
   const auto name = owned_text(constraint_name(annotation));
-  if (annotation_matches(annotation, ^^items) && kind == value_kind::array) {
-    return "carries scrydantic::items, which does not apply to " + display(declared) +
-           ", whose size is fixed";
-  }
   bool applies = kind == value_kind::string;
   std::string_view members = "std::string";
   if (annotation_matches(annotation, ^^range) ||
@@ -392,8 +388,12 @@ consteval std::string applicability_problem(const std::meta::info annotation,
     applies = kind == value_kind::integer || kind == value_kind::floating;
     members = "integer and floating-point";
   } else if (annotation_matches(annotation, ^^items)) {
-    applies = kind == value_kind::vector;
-    members = "std::vector";
+    if (sequence_kind_of(type) == sequence_kind::exact) {
+      return "carries scrydantic::items, which does not apply to " + display(declared) +
+             ", whose size is fixed";
+    }
+    applies = kind == value_kind::sequence;
+    members = "std::vector and std::inplace_vector";
   }
   if (applies) {
     return {};
@@ -419,6 +419,10 @@ consteval std::string annotation_problem(const std::meta::info annotation,
     return {};
   }
   const auto [min, max] = size_limits(annotation);
+  if (sequence_kind_of(type) == sequence_kind::bounded && min > sequence_extent(type)) {
+    return "carries a scrydantic::items whose min, " + decimal(min) +
+           ", exceeds the capacity, " + decimal(sequence_extent(type));
+  }
   return size_problem(constraint_name(annotation), min, max);
 }
 
@@ -480,7 +484,10 @@ consteval void append_keywords_of(std::vector<schema_keyword>& keywords,
     append_json_string(text, annotation_text(annotation));
     keywords.push_back({.key = "pattern", .value = std::move(text)});
   } else {
-    const auto [min, max] = size_limits(annotation);
+    auto [min, max] = size_limits(annotation);
+    if (sequence_kind_of(type) == sequence_kind::bounded) {
+      max = std::min(max, sequence_extent(type));
+    }
     append_size_keywords(keywords,
                          annotation_matches(annotation, ^^length) ? "Length" : "Items",
                          min, max);
@@ -800,8 +807,7 @@ consteval bool value_has_checks(const std::meta::info reflected,
   switch (kind_of(type)) {
   case value_kind::optional:
   case value_kind::indirect:
-  case value_kind::vector:
-  case value_kind::array:
+  case value_kind::sequence:
     return value_has_checks(element_of(type), visited);
   case value_kind::map:
     return value_has_checks(mapped_of(type), visited);

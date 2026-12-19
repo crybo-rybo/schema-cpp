@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <inplace_vector>
 #include <limits>
 #include <memory>
 #include <memory_resource>
@@ -363,12 +364,13 @@ static_assert(mentions(scrydantic::supported_value_diagnostic<Bytes>(),
                        "std::int8_t and std::uint8_t are; use std::int16_t or "
                        "std::uint16_t for a number"));
 static_assert(mentions(scrydantic::supported_value_diagnostic<Flags>(),
-                       "Flags::flags: std::vector<bool> is std::vector<bool>, whose "
-                       "elements are not addressable; use std::vector<std::uint16_t>, "
-                       "or std::array<bool, N> for a fixed size"));
+                       "Flags::flags: std::vector<bool> has no addressable elements"));
+static_assert(mentions(scrydantic::supported_value_diagnostic<Flags>(),
+                       "std::inplace_vector<bool, N>"));
 // Each replacement the diagnostics suggest is itself supported.
 static_assert(scrydantic::SupportedValue<Words>);
 static_assert(scrydantic::SupportedValue<FlagsFixed>);
+static_assert(scrydantic::SupportedValue<std::inplace_vector<bool, 4>>);
 static_assert(scrydantic::supported_value_diagnostic<Drawing>().empty());
 // Each family's diagnostic agrees with its concept, and an entry point's
 // diagnostic is the one the concept's diagnostic gives.
@@ -2118,7 +2120,7 @@ template <std::int64_t Low, std::uint64_t High> struct Range {
 struct Spelled {
   Grid<std::array<std::optional<std::uint8_t>, 2>, -2, Axis::columns, true, 'x'> grid;
   Marked<std::variant<Literal, Sum>, std::indirect<double>, std::vector<char>,
-         std::string, long>
+         std::inplace_vector<bool, 4>, std::string, long>
       marked;
   Outer<float>::Inner inner;
   Range<std::numeric_limits<std::int64_t>::min(),
@@ -2384,9 +2386,10 @@ static_assert(
 static_assert(mentions(scrydantic::schema_v<recursive::Spelled>,
                        R"("$ref":"#/$defs/recursive.Grid-array-optional-uint8-2-)"
                        R"(minus2-columns-true-120")"));
-static_assert(mentions(scrydantic::schema_v<recursive::Spelled>,
-                       R"("$ref":"#/$defs/recursive.Marked-variant-recursive.Literal-)"
-                       R"(recursive.Sum-indirect-double-vector-char-string-int64")"));
+static_assert(mentions(
+    scrydantic::schema_v<recursive::Spelled>,
+    R"("$ref":"#/$defs/recursive.Marked-variant-recursive.Literal-)"
+    R"(recursive.Sum-indirect-double-vector-char-inplace_vector-bool-4-string-int64")"));
 static_assert(mentions(scrydantic::schema_v<recursive::Spelled>,
                        R"("$ref":"#/$defs/recursive.Outer-float.Inner")"));
 static_assert(mentions(scrydantic::schema_v<recursive::Spelled>,
