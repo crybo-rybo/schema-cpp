@@ -182,6 +182,7 @@ target_link_libraries(
     scrydantic_project_options
     Threads::Threads
 )
+target_include_directories(scrydantic_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 catch_discover_tests(
   scrydantic_tests
   TEST_PREFIX "scrydantic."

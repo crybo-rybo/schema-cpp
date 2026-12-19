@@ -2,6 +2,8 @@
 // const, static, and explicit-object validators across decode(), validate(),
 // flattened members, variants, and bound tool results.
 
+#include "mentions.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -189,20 +191,6 @@ struct ValidatorOnMember {
 struct[[= scrydantic::validator]] ValidatorOnClass {
   std::int32_t x{};
 };
-
-[[nodiscard]] consteval bool mentions(const std::string_view text,
-                                      const std::string_view fragment) {
-  for (std::size_t start = 0; start + fragment.size() <= text.size(); ++start) {
-    bool matched = true;
-    for (std::size_t index = 0; index < fragment.size() && matched; ++index) {
-      matched = text[start + index] == fragment[index];
-    }
-    if (matched) {
-      return true;
-    }
-  }
-  return false;
-}
 
 TEST_CASE("fail() converts directly to Status, Result<T>, and supplier results") {
   const auto tools = scrydantic::bind<^^fail_tools::read_item>();

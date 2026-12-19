@@ -4,6 +4,8 @@
 // is in no schema, and a supplier that returns a failed Result refuses the call
 // before the function runs.
 
+#include "mentions.hpp"
+
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <concepts>
@@ -452,20 +454,6 @@ constexpr std::string_view no_members =
     R"({"additionalProperties":false,"properties":{},"required":[],"type":"object"})";
 
 template <typename Arguments> [[nodiscard]] Arguments&& given();
-
-[[nodiscard]] consteval bool mentions(const std::string_view text,
-                                      const std::string_view fragment) {
-  for (std::size_t start = 0; start + fragment.size() <= text.size(); ++start) {
-    bool matched = true;
-    for (std::size_t index = 0; index < fragment.size() && matched; ++index) {
-      matched = text[start + index] == fragment[index];
-    }
-    if (matched) {
-      return true;
-    }
-  }
-  return false;
-}
 
 } // namespace
 

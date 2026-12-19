@@ -3,6 +3,8 @@
 // rejected with, and every annotation on an enumerator or on an enum that the
 // compiler rejects, with its diagnostic.
 
+#include "mentions.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -274,22 +276,6 @@ enum class[[= scrydantic::range{.min = 0}]] BoundedEnum : std::uint8_t {
 struct HoldsWrapped {
   std::optional<Wrapped> wrapped;
 };
-
-// Index-based rather than string_view::find: under AddressSanitizer GCC 16 cannot
-// constant-fold find's null check on an interior pointer of a static string.
-[[nodiscard]] consteval bool mentions(const std::string_view text,
-                                      const std::string_view fragment) {
-  for (std::size_t start = 0; start + fragment.size() <= text.size(); ++start) {
-    bool matched = true;
-    for (std::size_t index = 0; index < fragment.size() && matched; ++index) {
-      matched = text[start + index] == fragment[index];
-    }
-    if (matched) {
-      return true;
-    }
-  }
-  return false;
-}
 
 // One check serves the three value families, so each rejects such an enum.
 static_assert(!scrydantic::SupportedValue<Twice>);

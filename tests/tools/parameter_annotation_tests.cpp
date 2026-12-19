@@ -3,6 +3,8 @@
 // gives it carries them, so the schema, decoding, and its diagnostics treat a
 // parameter as they treat a member.
 
+#include "mentions.hpp"
+
 #include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
@@ -202,20 +204,6 @@ consteval std::optional<Annotation> member_annotation(const std::string_view nam
     }
   }
   return std::nullopt;
-}
-
-[[nodiscard]] consteval bool mentions(const std::string_view text,
-                                      const std::string_view fragment) {
-  for (std::size_t start = 0; start + fragment.size() <= text.size(); ++start) {
-    bool matched = true;
-    for (std::size_t index = 0; index < fragment.size() && matched; ++index) {
-      matched = text[start + index] == fragment[index];
-    }
-    if (matched) {
-      return true;
-    }
-  }
-  return false;
 }
 
 } // namespace

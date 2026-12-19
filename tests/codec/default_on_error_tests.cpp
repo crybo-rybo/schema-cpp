@@ -3,6 +3,8 @@
 // interaction with skip_null, transparent, flatten, DecodeOptions, validators,
 // tools, and byte-identical encoding and schemas.
 
+#include "mentions.hpp"
+
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
@@ -253,20 +255,6 @@ struct[[ = transparent, = default_on_error ]] TransparentClassFallback {
 struct[[= transparent]] TransparentMemberFallback {
   [[= default_on_error]] int value = 8080;
 };
-
-[[nodiscard]] consteval bool mentions(const std::string_view text,
-                                      const std::string_view fragment) {
-  for (std::size_t start = 0; start + fragment.size() <= text.size(); ++start) {
-    bool matched = true;
-    for (std::size_t index = 0; index < fragment.size() && matched; ++index) {
-      matched = text[start + index] == fragment[index];
-    }
-    if (matched) {
-      return true;
-    }
-  }
-  return false;
-}
 
 } // namespace
 
