@@ -869,14 +869,18 @@ they do without the annotation. On any other member `null` is a value that
 fails to decode, so the member keeps its default. A class validator on the
 enclosing struct still runs on the resulting object.
 
-To log recoveries separately, pass a callback to `decode`. Each fallback
-reports up to `max_issues` with full paths, even if another field later fails.
-The span is valid only during the callback. Missing fields do not trigger it.
+To log recoveries separately, pass a callback to `decode`. It receives one
+`Error` per fallback, even if another field later fails. Missing fields do
+not trigger it. The reference is valid only during the callback.
+
+Use `error.message` for host logs. It includes any host-only validator details.
+Both `error.model_message` and the reasons in `error.issues` are model-safe.
+Each fallback reports up to `max_issues` with full paths. Both messages say
+when further issues were omitted.
 
 ```cpp
-auto prefs = scrydantic::decode<Preferences>(text, {}, [](auto issues) {
-  for (const auto& issue : issues)
-    std::println("{} {}", scrydantic::json_path(issue.path), issue.reason);
+auto prefs = scrydantic::decode<Preferences>(text, {}, [](const scrydantic::Error& error) {
+  std::println("{}", error.message);
 });
 ```
 

@@ -500,8 +500,8 @@ template <typename Root, std::meta::info Member, typename Owner>
                           .on_recovery = parent.on_recovery()};
       if (!read_member_value<Member, Value>(object.[:Member:], found,
                                                              here.with_report(trial))) {
-        if (trial.on_recovery) {
-          (*trial.on_recovery)(trial.issues);
+        if (const auto on_recovery = trial.on_recovery) {
+          (*on_recovery)(decode_error(std::move(trial)));
         }
         if constexpr (field.omit_null) {
           object.[:Member:].reset();

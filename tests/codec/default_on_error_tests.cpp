@@ -445,28 +445,44 @@ TEST_CASE("default_on_error preserves absent and null semantics") {
 }
 
 TEST_CASE("required members beside default_on_error still fail cleanly without leaks") {
-  std::string big_bad = R"({"required_name":123,"even":3,"many":[)";
-  for (int index = 0; index < 80; ++index) {
-    if (index != 0) {
-      big_bad.push_back(',');
+  for (const auto count : {scrydantic::max_issues, scrydantic::max_issues + 1}) {
+    INFO(count << " invalid elements");
+    std::string big_bad = R"({"required_name":123,"even":3,"many":[)";
+    for (std::size_t index = 0; index < count; ++index) {
+      if (index != 0) {
+        big_bad.push_back(',');
+      }
+      big_bad.append(R"("bad")");
     }
-    big_bad.append(R"("bad")");
-  }
-  big_bad.append("]}");
+    big_bad.append("]}");
 
-  std::vector<scrydantic::Issue> recovered{};
-  const auto result = scrydantic::decode<MixedStrict>(
-      big_bad, {}, [&](auto issues) { recovered.append_range(issues); });
-  REQUIRE(recovered.size() == 1 + scrydantic::max_issues);
-  CHECK(scrydantic::json_path(recovered.front().path) == "$.even");
-  CHECK(recovered.front().reason == "must be even");
-  CHECK(scrydantic::json_path(recovered.back().path) == "$.many[63]");
-  REQUIRE_FALSE(result.has_value());
-  REQUIRE(result.error().issues.size() == 1U);
-  CHECK(result.error().issues[0].kind == scrydantic::IssueKind::wrong_type);
-  CHECK(scrydantic::json_path(result.error().issues[0].path) == "$.required_name");
-  CHECK(result.error().message == "$.required_name must be a string");
-  CHECK(result.error().model_message == "$.required_name must be a string");
+    std::vector<scrydantic::Error> recovered{};
+    const auto result = scrydantic::decode<MixedStrict>(
+        big_bad, {},
+        [&](const scrydantic::Error& error) { recovered.push_back(error); });
+    REQUIRE(recovered.size() == 2U);
+    const auto& even = recovered.front();
+    REQUIRE(even.issues.size() == 1U);
+    CHECK(scrydantic::json_path(even.issues.front().path) == "$.even");
+    CHECK(even.issues.front().reason == "must be even");
+    CHECK(even.message == "$.even host detail: odd number rejected");
+    CHECK(even.model_message == "$.even must be even");
+
+    const auto& many = recovered.back();
+    REQUIRE(many.issues.size() == scrydantic::max_issues);
+    CHECK(scrydantic::json_path(many.issues.back().path) == "$.many[63]");
+    CHECK(many.message.ends_with(
+              "\nfurther issues past the first 64 were not reported") ==
+          (count > scrydantic::max_issues));
+    CHECK(many.model_message == many.message);
+
+    REQUIRE_FALSE(result.has_value());
+    REQUIRE(result.error().issues.size() == 1U);
+    CHECK(result.error().issues[0].kind == scrydantic::IssueKind::wrong_type);
+    CHECK(scrydantic::json_path(result.error().issues[0].path) == "$.required_name");
+    CHECK(result.error().message == "$.required_name must be a string");
+    CHECK(result.error().model_message == "$.required_name must be a string");
+  }
 
   const auto missing = scrydantic::decode<MixedStrict>(R"({"even":"bad"})");
   REQUIRE_FALSE(missing.has_value());
