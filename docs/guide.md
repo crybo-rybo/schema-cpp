@@ -1518,15 +1518,21 @@ for (const scrydantic::FieldDescriptor& field : scrydantic::fields_v<Booking>) {
 // note {"default":"","maxLength":200,"type":"string"}
 ```
 
-To visit the fields in C++ declaration order instead of lexical key order, index
-through `declaration_order_v<T>` at run time or with `template for`:
+With an object in hand, `for_each_field` visits each descriptor and a const
+reference to the actual member in C++ declaration order. A flattened member
+expands in place. Even an empty optional with `skip_null` gets a visit.
 
 ```cpp
-for (const std::size_t index : scrydantic::declaration_order_v<Booking>) {
-  const auto& field = scrydantic::fields_v<Booking>[index];
-  std::cout << field.key << '\n';
-}
+const Booking booking{.city = "Oslo", .guests = 2};
+scrydantic::for_each_field(booking, [](const auto& field, const auto& value) {
+  std::println("{} = {}", field.key, value);
+});
+```
 
+To work with the declarations alone, index through `declaration_order_v<T>`
+at run time or with `template for`:
+
+```cpp
 template for (constexpr std::size_t index :
               scrydantic::declaration_order_v<Booking>) {
   constexpr std::meta::info member = scrydantic::field_members_v<Booking>[index];

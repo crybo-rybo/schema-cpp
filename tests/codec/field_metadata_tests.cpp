@@ -535,16 +535,14 @@ template <typename Type> std::vector<std::string> header() {
   return cells;
 }
 
-// A spliced member reads the value behind a field of the class that declares it.
-template <typename Type>
-std::vector<std::string> identifiers_of_empty(const Type& row) {
-  std::vector<std::string> empty{};
-  template for (constexpr std::meta::info member : scrydantic::field_members_v<Type>) {
-    using Member = typename[:std::meta::type_of(member):];
-    if (row.[:member:] == Member{}) {
-      empty.emplace_back(std::meta::identifier_of(member));
+constexpr auto empty_keys(const auto& row) {
+  std::vector<std::string_view> empty{};
+  scrydantic::for_each_field(row, [&](const FieldDescriptor& field, auto& value) {
+    static_assert(std::is_const_v<std::remove_reference_t<decltype(value)>>);
+    if (value == std::remove_cvref_t<decltype(value)>{}) {
+      empty.push_back(field.key);
     }
-  }
+  });
   return empty;
 }
 
@@ -817,11 +815,23 @@ TEST_CASE("field_members_v gives each field's member to a library's own code") {
   CHECK(header<Listing>() ==
         std::vector<std::string>{"cursor@-1 text", "limit@-1 number", "query@-1 text"});
   CHECK(header<PingArguments>().empty());
+}
 
-  CHECK(identifiers_of_empty(Row{.title = "", .identifier = 7, .weight = 1.5}) ==
-        std::vector<std::string>{"title"});
-  CHECK(identifiers_of_empty(Row{.title = "a", .identifier = 0, .weight = {}}) ==
-        std::vector<std::string>{"identifier", "weight"});
+TEST_CASE("for_each_field visits the original members in declaration order") {
+  static_assert(empty_keys(Empty{}).empty());
+  static_assert(empty_keys(RenamedPair{}) ==
+                std::vector<std::string_view>{"zeta", "aardvark"});
+  CHECK(empty_keys(Row{.title = "a", .identifier = 0, .weight = {}}) ==
+        std::vector<std::string_view>{"id", "weight"});
+  CHECK(empty_keys(Patch{}) ==
+        std::vector<std::string_view>{"title", "priority", "id"});
+  OuterFlat row{};
+  std::vector<const int*> addresses{};
+  scrydantic::for_each_field(
+      row, [&](const FieldDescriptor&, auto& value) { addresses.push_back(&value); });
+  CHECK(addresses ==
+        std::vector<const int*>{&row.last, &row.middle.omega, &row.middle.inner.zeta,
+                                &row.middle.inner.alpha, &row.middle.beta, &row.first});
 }
 
 TEST_CASE("declaration_order_v visits fields and members in declaration order") {
