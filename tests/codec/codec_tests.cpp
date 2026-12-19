@@ -978,6 +978,9 @@ struct[[= scrydantic::tag{"t\xff"}]] ByteTag {
   std::int32_t value{};
 };
 
+static_assert(!scrydantic::SupportedValue<ByteKey> &&
+              !scrydantic::SupportedValue<ByteTag>);
+
 struct[[= scrydantic::tag{"plain"}]] PlainTag {
   std::string text{};
 };

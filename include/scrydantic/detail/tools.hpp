@@ -439,7 +439,7 @@ consteval std::string tool_annotation_problem(const std::meta::info function) {
     return "has no identifier to name the tool after; give it a "
            "scrydantic::name annotation";
   }
-  return {};
+  return annotation_text_problem(function);
 }
 
 consteval std::string explicit_object_problem(const std::meta::info function,
@@ -843,14 +843,10 @@ consteval std::string misplaced_tool_problem(const std::meta::info scope) {
 
 consteval std::string
 duplicate_names_problem(const std::vector<std::meta::info>& tools) {
-  for (std::size_t left = 0; left < tools.size(); ++left) {
-    for (std::size_t right = left + 1; right < tools.size(); ++right) {
-      const auto shared = tool_name_of(tools[left]);
-      if (shared == tool_name_of(tools[right])) {
-        return display(tools[left]) + " and " + display(tools[right]) +
-               " are both tools named \"" + owned_text(shared) + "\"";
-      }
-    }
+  if (const auto conflict = first_duplicate(tools, tool_name_of)) {
+    return display(tools[conflict.left]) + " and " + display(tools[conflict.right]) +
+           " are both tools named \"" + owned_text(tool_name_of(tools[conflict.left])) +
+           "\"";
   }
   return {};
 }

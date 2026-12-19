@@ -10,6 +10,7 @@
 #include <meta>
 #include <scrydantic/annotations.hpp>
 #include <scrydantic/detail/constraints.hpp>
+#include <scrydantic/detail/json_utf.hpp>
 #include <scrydantic/detail/keywords.hpp>
 #include <scrydantic/detail/model.hpp>
 #include <scrydantic/error.hpp>
@@ -86,6 +87,60 @@ consteval std::string own_annotation_name(const std::meta::info annotation) {
                                                  ? std::meta::template_of(type)
                                                  : type));
 }
+
+consteval std::string annotation_text_problem(const std::meta::info entity) {
+  for (const auto annotation : std::meta::annotations_of(entity)) {
+    if (is_custom_keyword(annotation)) {
+      if (!is_utf8(keyword_key(annotation)) ||
+          (annotation_matches(annotation, ^^keyword_string) &&
+           !is_utf8(keyword_text(annotation, ^^keyword_value_v)))) {
+        return own_annotation_name(annotation) + " contains invalid UTF-8";
+      }
+    } else {
+      for (const auto text : {(^^name), (^^description), (^^title), (^^format),
+                              (^^pattern), (^^tag), (^^tag_key), (^^tool)}) {
+        if (annotation_matches(annotation, text) &&
+            !is_utf8(annotation_text(annotation))) {
+          return own_annotation_name(annotation) + " contains invalid UTF-8";
+        }
+      }
+    }
+  }
+  return {};
+}
+
+struct duplicate {
+  std::size_t left{};
+  std::size_t right{};
+  explicit constexpr operator bool() const { return left != right; }
+};
+
+// Keep the first conflicting pair in declaration order, even for multiple collisions.
+template <typename Range, typename Key>
+consteval duplicate first_duplicate(const Range& entries, Key key) {
+  using Value = decltype(key(entries.front()));
+  std::vector<std::pair<Value, std::size_t>> sorted{};
+  sorted.reserve(entries.size());
+  for (const auto& entry : entries) {
+    sorted.emplace_back(key(entry), sorted.size());
+  }
+  std::ranges::sort(sorted);
+  duplicate found{};
+  for (std::size_t i = 1; i < sorted.size(); ++i) {
+    if (sorted[i - 1].first == sorted[i].first &&
+        (!found || sorted[i - 1].second < found.left)) {
+      found = {sorted[i - 1].second, sorted[i].second};
+    }
+  }
+  return found;
+}
+
+template <typename Enum>
+inline constexpr duplicate duplicate_values_v =
+    first_duplicate(std::meta::enumerators_of(^^Enum), [](std::meta::info entry) {
+      return std::to_underlying(
+          std::meta::extract<Enum>(std::meta::constant_of(entry)));
+    });
 
 // Returns empty string if valid, or diagnostic text for static_assert.
 class value_checker {
@@ -253,8 +308,8 @@ private:
     return problem(path, shown, "is not a supported reflected value");
   }
 
-  static consteval std::string check_enum(const std::meta::info type,
-                                          const std::string& path) {
+  consteval std::string check_enum(const std::meta::info type,
+                                   const std::string& path) const {
     if (!std::meta::is_scoped_enum_type(type)) {
       return problem(path, type, "is an unscoped enum; reflected enums are enum class");
     }
@@ -268,7 +323,7 @@ private:
       return problem(path, type,
                      "has more than one scrydantic::description annotation");
     }
-    if (auto text = extra_keywords_problem(type); !text.empty()) {
+    if (auto text = schema_annotations_problem(type); !text.empty()) {
       return problem(path, type, text);
     }
     const auto enumerators = std::meta::enumerators_of(type);
@@ -276,14 +331,37 @@ private:
       return problem(path, type, "has no enumerators");
     }
     for (const auto enumerator : enumerators) {
+      if (auto text = schema_text_problem(enumerator); !text.empty()) {
+        return problem(path, enumerator, text);
+      }
       if (auto text = check_enumerator_annotations(enumerator, path); !text.empty()) {
         return text;
       }
     }
-    if (auto text = check_enumerator_values(type, path); !text.empty()) {
-      return text;
+    const auto values = std::meta::extract<duplicate>(
+        std::meta::substitute((^^duplicate_values_v), {type}));
+    const auto conflict = values ? values : first_duplicate(enumerators, json_name_of);
+    if (!conflict) {
+      return {};
     }
-    return check_enumerator_names(type, path);
+    const auto left = enumerators[conflict.left];
+    const auto right = enumerators[conflict.right];
+    return problem(path, type,
+                   "has enumerators " + owned_text(std::meta::identifier_of(left)) +
+                       " and " + owned_text(std::meta::identifier_of(right)) +
+                       (values ? " with one value, so that value has no single name"
+                               : " that both map to the JSON string \"" +
+                                     owned_text(json_name_of(left)) + "\""));
+  }
+
+  consteval std::string schema_text_problem(const std::meta::info entity) const {
+    return family_ == value_family::supported ? annotation_text_problem(entity)
+                                              : std::string{};
+  }
+
+  consteval std::string schema_annotations_problem(const std::meta::info entity) const {
+    auto text = schema_text_problem(entity);
+    return text.empty() ? extra_keywords_problem(entity) : text;
   }
 
   static consteval std::string check_enum_annotations(const std::meta::info type,
@@ -325,48 +403,6 @@ private:
                        "carries " + own +
                            ", which does not apply to enumerators; an enumerator "
                            "takes only scrydantic::name and scrydantic::title");
-      }
-    }
-    return {};
-  }
-
-  static consteval std::string check_enumerator_values(const std::meta::info type,
-                                                       const std::string& path) {
-    const auto enumerators = std::meta::enumerators_of(type);
-    for (std::size_t left = 0; left < enumerators.size(); ++left) {
-      for (std::size_t right = left + 1; right < enumerators.size(); ++right) {
-        if (std::meta::constant_of(enumerators[left]) ==
-            std::meta::constant_of(enumerators[right])) {
-          return problem(path, type,
-                         "has enumerators " +
-                             owned_text(std::meta::identifier_of(enumerators[left])) +
-                             " and " +
-                             owned_text(std::meta::identifier_of(enumerators[right])) +
-                             " with one value, so that value has no single name");
-        }
-      }
-    }
-    return {};
-  }
-
-  static consteval std::string check_enumerator_names(const std::meta::info type,
-                                                      const std::string& path) {
-    const auto enumerators = std::meta::enumerators_of(type);
-    std::vector<std::string_view> names{};
-    for (const auto enumerator : enumerators) {
-      names.push_back(json_name_of(enumerator));
-    }
-    for (std::size_t left = 0; left < enumerators.size(); ++left) {
-      for (std::size_t right = left + 1; right < enumerators.size(); ++right) {
-        if (names[left] == names[right]) {
-          return problem(path, type,
-                         "has enumerators " +
-                             owned_text(std::meta::identifier_of(enumerators[left])) +
-                             " and " +
-                             owned_text(std::meta::identifier_of(enumerators[right])) +
-                             " that both map to the JSON string \"" +
-                             owned_text(names[left]) + "\"");
-        }
       }
     }
     return {};
@@ -431,8 +467,8 @@ private:
     return {};
   }
 
-  static consteval std::string check_transparent_annotations(const std::meta::info type,
-                                                             const std::string& path) {
+  consteval std::string check_transparent_annotations(const std::meta::info type,
+                                                      const std::string& path) {
     if (annotation_count(type, ^^transparent_t) > 1) {
       return problem(path, type,
                      "has more than one scrydantic::transparent annotation");
@@ -445,21 +481,7 @@ private:
                      "annotation (tag, tag_key, default_tag, ignore_unknown, "
                      "rename_all, skip_null, or default_on_error)");
     }
-    if (annotation_count(type, ^^description) > 1) {
-      return problem(path, type,
-                     "has more than one scrydantic::description annotation");
-    }
-    if (auto text = check_class_misplaced_annotations(type, path); !text.empty()) {
-      return text;
-    }
-    auto reason = extra_keywords_problem(type);
-    if (reason.empty()) {
-      reason = validators_problem(type, type);
-    }
-    if (reason.empty()) {
-      reason = member_validators_problem(type);
-    }
-    return reason.empty() ? reason : problem(path, type, reason);
+    return check_common_annotations(type, path);
   }
 
   static consteval std::string check_transparent_member(const std::meta::info type,
@@ -608,26 +630,31 @@ private:
     return {};
   }
 
-  static consteval std::string check_class_annotations(const std::meta::info type,
-                                                       const std::string& path) {
+  consteval std::string check_class_annotations(const std::meta::info type,
+                                                const std::string& path) {
     if (auto text = check_class_tag_annotations(type, path); !text.empty()) {
       return text;
     }
     if (annotation_count(type, ^^rename_all) > 1) {
       return problem(path, type, "has more than one scrydantic::rename_all annotation");
     }
-    if (annotation_count(type, ^^description) > 1) {
-      return problem(path, type,
-                     "has more than one scrydantic::description annotation");
-    }
     if (annotation_count(type, ^^default_on_error_t) > 1) {
       return problem(path, type,
                      "has more than one scrydantic::default_on_error annotation");
     }
+    return check_common_annotations(type, path);
+  }
+
+  consteval std::string check_common_annotations(const std::meta::info type,
+                                                 const std::string& path) const {
+    if (annotation_count(type, ^^description) > 1) {
+      return problem(path, type,
+                     "has more than one scrydantic::description annotation");
+    }
     if (auto text = check_class_misplaced_annotations(type, path); !text.empty()) {
       return text;
     }
-    auto reason = extra_keywords_problem(type);
+    auto reason = schema_annotations_problem(type);
     if (reason.empty()) {
       reason = validators_problem(type, type);
     }
@@ -741,8 +768,8 @@ private:
            "it; make it a std::optional with scrydantic::skip_null";
   }
 
-  static consteval std::string check_member_annotations(const std::meta::info member,
-                                                        const std::string& here) {
+  consteval std::string check_member_annotations(const std::meta::info member,
+                                                 const std::string& here) {
     if (has_annotation(member, ^^flatten_t)) {
       if (auto text = check_flattened(member, here); !text.empty()) {
         return text;
@@ -773,27 +800,22 @@ private:
     if (auto text = check_member_misplaced_annotations(member, here); !text.empty()) {
       return text;
     }
-    const auto reason = extra_keywords_problem(member);
+    const auto reason = schema_annotations_problem(member);
     return reason.empty() ? reason : at_path(here, reason);
   }
 
   static consteval std::string check_keys(const std::meta::info type,
                                           const std::string& path) {
     const auto fields = keyed_fields(type);
-    std::vector<std::string_view> keys{};
-    for (const auto& field : fields) {
-      keys.push_back(json_key_of(field.member));
-    }
-    for (std::size_t left = 0; left < fields.size(); ++left) {
-      for (std::size_t right = left + 1; right < fields.size(); ++right) {
-        if (keys[left] == keys[right]) {
-          return problem(path, type,
-                         "has members " + field_name(fields[left]) + " and " +
-                             field_name(fields[right]) +
-                             " that both map to the JSON key \"" +
-                             owned_text(keys[left]) + "\"");
-        }
-      }
+    if (const auto conflict = first_duplicate(fields, [](const declared_field& field) {
+          return json_key_of(field.member);
+        })) {
+      const auto& left = fields[conflict.left];
+      return problem(path, type,
+                     "has members " + field_name(left) + " and " +
+                         field_name(fields[conflict.right]) +
+                         " that both map to the JSON key \"" +
+                         owned_text(json_key_of(left.member)) + "\"");
     }
     return {};
   }

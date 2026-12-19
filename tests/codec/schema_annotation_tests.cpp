@@ -81,6 +81,13 @@ struct DoubleDeprecated {
   [[ = scrydantic::deprecated, = scrydantic::deprecated ]] std::string old_field;
 };
 
+struct InvalidDescription {
+  [[= scrydantic::description{"\xff"}]] int value;
+};
+
+static_assert(mentions(scrydantic::supported_value_diagnostic<InvalidDescription>(),
+                       "value: scrydantic::description contains invalid UTF-8"));
+
 struct DoubleDescribedMember {
   [[= scrydantic::description{"First description"}]]
       [[= scrydantic::description{"Duplicate description"}]] int value{};

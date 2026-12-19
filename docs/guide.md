@@ -113,6 +113,7 @@ A type whose default value would be infinite, such as one that holds a plain
 Annotations are C++26 attributes of the form `[[= value]]`. A member or a
 function takes them before its declaration. A class takes them between `struct`
 and its name: `struct [[= scrydantic::skip_null]] Profile { ... };`.
+Annotation text used in schemas and tool descriptions must be valid UTF-8.
 
 | Annotation | Goes on | What it does |
 |---|---|---|
@@ -1069,8 +1070,9 @@ std::string format(std::int64_t seconds, std::string zone = "UTC",
 // {"seconds":0,"with_date":true}     $.zone is required when "with_date" is given
 ```
 
-The schema does not state this rule, and it has no `default` for such a
-parameter, because reflection cannot read a default argument's value. If a tool
+The schema expresses this rule with `"dependentRequired":{"with_date":["zone"]}`.
+Each defaulted parameter after the first requires its predecessor. The schema
+omits `default` because reflection cannot read a default argument's value. If a tool
 has several independent optional arguments, or should publish its defaults,
 take an aggregate and give its members initializers.
 
