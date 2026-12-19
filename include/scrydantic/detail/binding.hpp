@@ -42,7 +42,7 @@ template <typename Value> [[nodiscard]] Status check_result(const Value& value) 
 
 // Validates and encodes handler return value; elided when !has_checks_v.
 template <typename Return>
-  requires(handler_result_problem<std::remove_cvref_t<Return>>({}).empty() &&
+  requires(result_type_problem(^^std::remove_cvref_t<Return>).empty() &&
            !is_acknowledgment(^^Return))
 [[nodiscard]] Result<Json> encode_handler_result(Return&& result) {
   using ResultType = std::remove_cvref_t<Return>;
@@ -373,12 +373,11 @@ make_function_handler(std::shared_ptr<Object> object,
 }
 
 // Empty view for void/Status (no output schema).
-template <std::meta::info Function> consteval std::string_view output_schema_of() {
-  constexpr auto result = std::meta::return_type_of(Function);
-  if constexpr (is_acknowledgment(result)) {
+template <std::meta::info ResultType> consteval std::string_view output_schema_of() {
+  if constexpr (is_acknowledgment(ResultType)) {
     return {};
   } else {
-    return schema_v<typename[:plain_type(result_value_type(result)):]>;
+    return schema_v<typename[:plain_type(result_value_type(ResultType)):]>;
   }
 }
 
@@ -387,14 +386,14 @@ template <typename Tool> [[nodiscard]] constexpr ToolDescriptor tool_descriptor(
       .name = Tool::name,
       .description = Tool::description,
       .input_schema = input_schema_v<function_arguments_t<typename Tool::binding>>,
-      .output_schema = output_schema_of<Tool::binding::function>(),
+      .output_schema =
+          output_schema_of<std::meta::return_type_of(Tool::binding::function)>(),
   };
 }
 
-template <typename Tool, typename Context, typename Object>
-[[nodiscard]] BoundTool<Context> make_bound_tool(std::shared_ptr<Object> object,
-                                                 const DecodeOptions& options = {}) {
-  static constexpr ToolDescriptor descriptor = tool_descriptor<Tool>();
+template <typename Context>
+[[nodiscard]] BoundTool<Context> bind_descriptor(const ToolDescriptor& descriptor,
+                                                 ToolFunction<Context> handler) {
   return BoundTool<Context>{
       .name = std::string{descriptor.name},
       .description = std::string{descriptor.description},
@@ -403,7 +402,7 @@ template <typename Tool, typename Context, typename Object>
           descriptor.output_schema.empty()
               ? std::nullopt
               : std::optional{Json{.text = std::string{descriptor.output_schema}}},
-      .invoke = make_function_handler<Tool, Context>(std::move(object), options),
+      .invoke = std::move(handler),
   };
 }
 
@@ -413,7 +412,10 @@ bound_tools(tool_set<Tools...>, const std::shared_ptr<Object>& object,
             const DecodeOptions& options = {}) {
   std::vector<BoundTool<Context>> tools{};
   tools.reserve(sizeof...(Tools));
-  (tools.push_back(make_bound_tool<Tools, Context>(object, options)), ...);
+  (tools.push_back(bind_descriptor<Context>(
+       tool_descriptor<Tools>(),
+       make_function_handler<Tools, Context>(object, options))),
+   ...);
   return tools;
 }
 

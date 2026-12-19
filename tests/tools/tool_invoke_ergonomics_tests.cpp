@@ -206,7 +206,7 @@ TEST_CASE("bind forwards DecodeOptions to synthesized and aggregate tools") {
   CHECK(ctx_ok->text == R"("adax3")");
 }
 
-TEST_CASE("toolbox bind and bind_handler accept DecodeOptions") {
+TEST_CASE("toolbox bind and make_tool accept DecodeOptions") {
   auto ledger = std::make_shared<Ledger>();
   const auto tools = scrydantic::bind(ledger, DecodeOptions{.coerce_scalars = true});
   REQUIRE(tools.size() == 1);
@@ -215,16 +215,22 @@ TEST_CASE("toolbox bind and bind_handler accept DecodeOptions") {
   REQUIRE(recorded);
   CHECK(recorded->text == "25");
 
-  const auto handler = scrydantic::bind_handler<Filter>(
-      [](Filter filter) { return filter.city + ":" + std::to_string(filter.limit); },
+  const auto tool = scrydantic::make_tool<Filter, Session>(
+      "search", "Search stations",
+      [](const Session& session, Filter filter) -> Result<std::string> {
+        return session.user + filter.city + ":" + std::to_string(filter.limit);
+      },
       DecodeOptions{.coerce_scalars = true});
-  const auto handled = handler(R"({"city":"Bergen","limit":"7"})");
+  REQUIRE(tool.output_schema);
+  CHECK(tool.output_schema->text == scrydantic::schema_v<std::string>);
+  const auto handled =
+      tool.invoke(Session{.user = "ada:"}, R"({"city":"Bergen","limit":"7"})");
   REQUIRE(handled);
-  CHECK(handled->text == R"("Bergen:7")");
+  CHECK(handled->text == R"("ada:Bergen:7")");
 
   const auto view = JsonView::parse(R"({"city":"Bergen","limit":"8"})");
   REQUIRE(view);
-  const auto from_view = handler(*view);
+  const auto from_view = tool.invoke(Session{}, *view);
   REQUIRE(from_view);
   CHECK(from_view->text == R"("Bergen:8")");
 }

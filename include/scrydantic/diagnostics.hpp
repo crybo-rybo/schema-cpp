@@ -42,12 +42,7 @@ template <typename Type>
 /// Diagnostic reason why Args/Handler does not satisfy ToolHandlerFor, or empty.
 template <typename Handler, typename Args, typename Context = void>
 [[nodiscard]] consteval std::string_view tool_handler_diagnostic() {
-  constexpr std::string_view arguments = detail::tool_arguments_diagnostic<Args>();
-  if constexpr (!arguments.empty()) {
-    return arguments;
-  } else {
-    return detail::tool_handler_diagnostic<Handler, Args, Context>();
-  }
+  return detail::tool_handler_diagnostic<Handler, Args, Context>();
 }
 
 /// Diagnostic reason why Type does not satisfy Toolbox<Type, Context>, or empty.

@@ -1228,12 +1228,6 @@ consteval std::string result_type_problem(const std::meta::info result) {
          reason;
 }
 
-template <typename Result>
-consteval std::string handler_result_problem(const std::string& handler) {
-  const auto reason = result_type_problem(^^Result);
-  return reason.empty() ? std::string{} : handler + " returns " + reason;
-}
-
 template <typename Context>
 concept with_context = !std::is_void_v<Context>;
 
@@ -1263,6 +1257,15 @@ consteval std::string not_invocable_problem(const std::string& handler) {
   }
 }
 
+template <typename Callable, typename Args, typename Context>
+consteval std::meta::info handler_return_type() {
+  if constexpr (takes_context_first<Callable, Context, Args>) {
+    return ^^std::invoke_result_t<const Callable&, const Context&, Args>;
+  } else {
+    return ^^std::invoke_result_t<const Callable&, Args>;
+  }
+}
+
 template <typename Handler, typename Args, typename Context>
 consteval std::string tool_handler_problem() {
   using Callable = std::decay_t<Handler>;
@@ -1270,12 +1273,11 @@ consteval std::string tool_handler_problem() {
   if constexpr (!std::constructible_from<Callable, Handler> ||
                 !std::move_constructible<Callable>) {
     return handler + " cannot be stored: a handler must be move-constructible";
-  } else if constexpr (takes_context_first<Callable, Context, Args>) {
-    // Check only the selected contextual overload so mismatched arities aren't masked.
-    return handler_result_problem<
-        std::invoke_result_t<const Callable&, const Context&, Args>>(handler);
-  } else if constexpr (std::invocable<const Callable&, Args>) {
-    return handler_result_problem<std::invoke_result_t<const Callable&, Args>>(handler);
+  } else if constexpr (takes_context_first<Callable, Context, Args> ||
+                       std::invocable<const Callable&, Args>) {
+    const auto reason =
+        result_type_problem(handler_return_type<Callable, Args, Context>());
+    return reason.empty() ? std::string{} : handler + " returns " + reason;
   } else {
     return not_invocable_problem<Callable, Context, Args>(handler);
   }
@@ -1283,9 +1285,14 @@ consteval std::string tool_handler_problem() {
 
 template <typename Handler, typename Args, typename Context>
 consteval std::string_view tool_handler_diagnostic() {
-  return unsatisfied(display(std::meta::dealias(^^std::decay_t<Handler>)),
-                     "ToolHandlerFor<" + display(^^Args) + ">",
-                     tool_handler_problem<Handler, Args, Context>());
+  constexpr auto arguments = tool_arguments_diagnostic<Args>();
+  if constexpr (!arguments.empty()) {
+    return arguments;
+  } else {
+    return unsatisfied(display(std::meta::dealias(^^std::decay_t<Handler>)),
+                       "ToolHandlerFor<" + display(^^Args) + ">",
+                       tool_handler_problem<Handler, Args, Context>());
+  }
 }
 
 } // namespace scrydantic::detail

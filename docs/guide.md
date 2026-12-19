@@ -1341,9 +1341,9 @@ that every binding of that pair sees it. C++ does not allow a specialization
 that some uses see and others do not, and a compiler does not have to report
 it.
 
-**Dispatching by name.** `ToolSet<Context>::make(tools)` gathers bound tools,
-such as the results of several `bind` calls, so a host can call them by the name
-the model used. It fails if two tools share a name, or if one has no handler.
+**Dispatching by name.** `ToolSet<Context>::make(first, ...)` accepts one or more
+vectors of bound tools, in order, so a host can call each tool by name.
+It fails if two tools share a name or if one has no handler.
 A name the set does not hold gets a refusal that lists the names it does, which
 `unknown_tool_error(name, known)` builds for a host that keeps its own table:
 
@@ -1408,21 +1408,13 @@ open_ticket(R"({"title":"Fix the lamp"})")->text; // 1
 open_ticket(R"({"title":"Oil the door"})")->text; // 2
 ```
 
-`bind_handler` returns the handler alone, so it carries no schema. To list such
-a tool, build the `BoundTool` yourself. `output_schema` may stay empty, or take
-the schema of what the callable returns:
+`make_tool` returns a `BoundTool` with both schemas inferred. As with a
+reflected function, `void` and `Status` omit the output schema and `Result<T>`
+uses the schema of `T`. Pass context and decode options as for `bind_handler`.
 
 ```cpp
-using scrydantic::Json;
-
-scrydantic::BoundTool<> tool{
-    .name = "open_ticket",
-    .description = "Open a ticket",
-    .input_schema = Json{.text = std::string{scrydantic::input_schema_v<Ticket>}},
-    .output_schema = Json{.text = std::string{scrydantic::schema_v<std::int64_t>}},
-    .invoke = scrydantic::bind_handler<Ticket>(
-        [next_id](Ticket) { return next_id->fetch_add(1); }),
-};
+auto tool = scrydantic::make_tool<Ticket>("open_ticket", "Open a ticket",
+    [next_id](Ticket) { return next_id->fetch_add(1); });
 ```
 
 `invoke` also takes a callable of your own that reads the JSON itself and
