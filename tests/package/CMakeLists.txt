@@ -16,7 +16,7 @@ if(DEFINED SCHEMACPP_SOURCE_DIR)
     DEFINITION PROJECT_VERSION
   )
 else()
-  find_package(schemacpp 0.8 CONFIG REQUIRED)
+  find_package(schemacpp 0.9 CONFIG REQUIRED)
   set(SCHEMACPP_CONSUMED_VERSION "${schemacpp_VERSION}")
 endif()
 
