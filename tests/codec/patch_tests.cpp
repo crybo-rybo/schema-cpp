@@ -169,7 +169,7 @@ TEST_CASE("applying a patch copies lvalues and consumes rvalue replacements") {
            target.data.text == "new" && target.count == 1;
   }());
 
-  // The migration guide names the reusable overload with an explicit pointer.
+  // The guide names the reusable overload with an explicit pointer type.
   using Apply =
       scrydantic::Status (*)(Unchecked&, const scrydantic::patch_t<Unchecked>&);
   constexpr Apply apply = &scrydantic::apply_patch<Unchecked>;

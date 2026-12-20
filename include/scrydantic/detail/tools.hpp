@@ -692,6 +692,30 @@ consteval std::string unsupplied_note(const std::meta::info parameter,
          " is not defined, so the context does not supply it";
 }
 
+// Annotations that shape a data member's place in an object, which a
+// parameter, always one argument under one key, does not have.
+consteval std::string_view
+member_annotation_problem(const annotation_set& annotations) {
+  if (annotations.has<^^flatten_t>()) {
+    return "carries scrydantic::flatten, which applies to data members; a "
+           "parameter is one argument under one key";
+  }
+  if (annotations.has<^^emit_null_t>()) {
+    return "carries scrydantic::emit_null, which undoes a class's skip_null for "
+           "one member; a parameter list has no skip_null to undo";
+  }
+  if (annotations.has<^^skip_t>()) {
+    return "carries scrydantic::skip, which applies to data members; every "
+           "parameter is an argument, so supply internal state from the "
+           "context instead";
+  }
+  if (annotations.has<^^extra_t>()) {
+    return "carries scrydantic::extra, which applies to data members; collect "
+           "extension properties in a member of an argument struct";
+  }
+  return {};
+}
+
 consteval std::string arguments_problem(const std::meta::info function,
                                         const std::meta::info context) {
   const auto values = value_parameters_of(function, context);
@@ -711,26 +735,8 @@ consteval std::string arguments_problem(const std::meta::info function,
              "; an argument synthesized from a parameter is named after it";
     }
     const annotation_set annotations{values[index], on_parameter};
-    if (annotations.has<^^flatten_t>()) {
-      return "has " + label +
-             ": carries scrydantic::flatten, which applies to data members; a "
-             "parameter is one argument under one key";
-    }
-    if (annotations.has<^^emit_null_t>()) {
-      return "has " + label +
-             ": carries scrydantic::emit_null, which undoes a class's skip_null for "
-             "one member; a parameter list has no skip_null to undo";
-    }
-    if (annotations.has<^^skip_t>()) {
-      return "has " + label +
-             ": carries scrydantic::skip, which applies to data members; every "
-             "parameter is an argument, so supply internal state from the "
-             "context instead";
-    }
-    if (annotations.has<^^extra_t>()) {
-      return "has " + label +
-             ": carries scrydantic::extra, which applies to data members; collect "
-             "extension properties in a member of an argument struct";
+    if (const auto reason = member_annotation_problem(annotations); !reason.empty()) {
+      return "has " + label + ": " + reason;
     }
     if (annotations.has<^^default_on_error_t>() &&
         std::meta::has_default_argument(values[index])) {

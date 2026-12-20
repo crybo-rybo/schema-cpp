@@ -1389,7 +1389,10 @@ or its validation copy. Treat the patch as moved from even on validation
 failure. A checked model still pays for copying the original on a small
 edit. Assignment exceptions propagate. If an assignment throws during an
 in-place update or the final move into the original, earlier assignments
-may already have taken effect.
+may already have taken effect. Because both overloads exist,
+`&scrydantic::apply_patch<Model>` is ambiguous; name the reusable one with
+an explicit type, such as
+`scrydantic::Status (*)(Model&, const scrydantic::patch_t<Model>&)`.
 
 `diff(before, after)` builds a typed patch from two models. It compares
 flattened fields independently and copies each changed field from `after`.

@@ -15,7 +15,7 @@ struct Batch {
   [[= scrydantic::range{.min = 1}]] int count{};
 };
 
-// The migration guide's pointer to the reusable apply_patch overload.
+// The guide's pointer to the reusable apply_patch overload.
 using Apply = scrydantic::Status (*)(Batch&, const scrydantic::patch_t<Batch>&);
 constexpr Apply apply = &scrydantic::apply_patch<Batch>;
 

@@ -934,19 +934,27 @@ private:
     if (annotations.duplicate<^^flatten_t>()) {
       return at_path(here, "has more than one scrydantic::flatten annotation");
     }
-    // Every other Scrydantic annotation would describe a key or schema node
-    // that the flattened member does not have, and would be dropped. Value
-    // constraints and null handling have their own diagnostics later.
+    if (const auto other = flattened_extra_annotation(annotations); !other.empty()) {
+      return at_path(here, "carries scrydantic::flatten together with " + other +
+                               "; a flattened member has no JSON key or schema "
+                               "node of its own; annotate " +
+                               display(type) + " or its fields instead");
+    }
+    return {};
+  }
+
+  // Every other Scrydantic annotation would describe a key or schema node
+  // that the flattened member does not have, and would be dropped. Value
+  // constraints and null handling have their own diagnostics later.
+  static consteval std::string
+  flattened_extra_annotation(const annotation_set& annotations) {
     for (const auto annotation : annotations.values) {
       if (const auto other = public_annotation_name(annotation);
           !other.empty() && !annotation_matches(annotation, ^^flatten_t) &&
           !is_constraint(annotation) &&
           !annotation_matches(annotation, ^^skip_null_t) &&
           !annotation_matches(annotation, ^^emit_null_t)) {
-        return at_path(here, "carries scrydantic::flatten together with " + other +
-                                 "; a flattened member has no JSON key or schema "
-                                 "node of its own; annotate " +
-                                 display(type) + " or its fields instead");
+        return other;
       }
     }
     return {};
