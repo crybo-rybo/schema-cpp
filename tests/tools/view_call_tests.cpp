@@ -108,6 +108,7 @@ using schemacpp::Result;
   return left.error().message == right.error().message &&
          left.error().model_message == right.error().model_message &&
          left.error().location == right.error().location &&
+         left.error().json_error == right.error().json_error &&
          left.error().issues == right.error().issues;
 }
 
@@ -251,7 +252,9 @@ TEST_CASE("text that is not JSON is the text call's failure alone") {
 
   const auto from_text = walk.invoke(json(R"({"steps" 3})"));
   REQUIRE_FALSE(from_text);
+  CHECK(from_text.error().stage == schemacpp::ErrorStage::arguments);
   CHECK(from_text.error().location == schemacpp::JsonLocation{9, 1, 10});
+  CHECK(from_text.error().json_error == schemacpp::JsonErrorKind::invalid_syntax);
   CHECK(from_text.error().message ==
         "tool arguments are not valid JSON: expected ':' at line 1, column 10");
   CHECK(from_text.error().model_message == from_text.error().message);
@@ -263,37 +266,51 @@ TEST_CASE("text that is not JSON is the text call's failure alone") {
   const auto from_view = walk.invoke(arguments_of(request_with(R"("{\"steps\" 3}")")));
   REQUIRE_FALSE(from_view);
   CHECK_FALSE(from_view.error().location);
+  CHECK_FALSE(from_view.error().json_error);
   CHECK(from_view.error().model_message == "$ must be an object");
 }
 
 TEST_CASE("JSON input positions agree across parse, decode and bound tools") {
+  using enum schemacpp::JsonErrorKind;
   const auto tools = schemacpp::bind<^^trail_tools>();
   const auto& walk = named(tools, "walk");
   struct Example {
     std::string_view text;
     schemacpp::JsonLocation expected;
+    schemacpp::JsonErrorKind kind;
   };
-  for (const auto& [text, expected] :
-       std::initializer_list<Example>{{"", {0, 1, 1}},
-                                      {"[1,\n", {4, 2, 1}},
-                                      {"true false", {5, 1, 6}},
-                                      {"[\n  \"é😀\" x]", {13, 2, 8}},
-                                      {R"(["\u00e9" x])", {10, 1, 11}},
-                                      {R"("x\q")", {2, 1, 3}},
-                                      {R"(["open)", {1, 1, 2}}}) {
+  const std::string too_deep(schemacpp::max_json_depth + 1U, '[');
+  for (const auto& [text, expected, kind] : std::vector<Example>{
+           {"", {0, 1, 1}, empty_input},
+           {"[1,\n", {4, 2, 1}, unexpected_end_of_input},
+           {"true false", {5, 1, 6}, trailing_text},
+           {"[\n  \"é😀\" x]", {13, 2, 8}, invalid_syntax},
+           {R"(["\u00e9" x])", {10, 1, 11}, invalid_syntax},
+           {"1e400", {0, 1, 1}, number_out_of_range},
+           {R"(["open)", {1, 1, 2}, unterminated_string},
+           {"\"a\nb\"", {2, 1, 3}, control_character},
+           {R"("x\q")", {2, 1, 3}, invalid_escape},
+           {"\"\xFF\"", {1, 1, 2}, invalid_utf8},
+           {too_deep,
+            {schemacpp::max_json_depth, 1, schemacpp::max_json_depth + 1U},
+            nesting_too_deep}}) {
     CAPTURE(text);
     const auto parsed = JsonView::parse(text);
     REQUIRE_FALSE(parsed);
     CHECK(parsed.error().location == expected);
+    CHECK(parsed.error().json_error == kind);
     CHECK(parsed.error().message.ends_with(" at line " + std::to_string(expected.line) +
                                            ", column " +
                                            std::to_string(expected.column)));
     CHECK(parsed.error().issues.empty());
+    const auto invoked = walk.invoke(text);
+    REQUIRE_FALSE(invoked);
+    CHECK(invoked.error().stage == schemacpp::ErrorStage::arguments);
     for (const auto& result :
          {schemacpp::decode<Point>(text).error(),
-          schemacpp::decode<Point>(json(std::string{text})).error(),
-          walk.invoke(text).error()}) {
+          schemacpp::decode<Point>(json(std::string{text})).error(), invoked.error()}) {
       CHECK(result.location == expected);
+      CHECK(result.json_error == kind);
       REQUIRE(result.issues.size() == 1);
       CHECK(result.issues.front().kind == schemacpp::IssueKind::invalid_json);
       CHECK(result.issues.front().path.empty());
@@ -303,9 +320,16 @@ TEST_CASE("JSON input positions agree across parse, decode and bound tools") {
     [[= schemacpp::range{.min = 1}]] int count;
   };
   CHECK_FALSE(schemacpp::validate(Positive{0}).error().location);
+  CHECK_FALSE(schemacpp::validate(Positive{0}).error().json_error);
+  CHECK_FALSE(schemacpp::decode<Positive>(R"({"count":0})").error().location);
+  CHECK_FALSE(schemacpp::decode<Positive>(R"({"count":0})").error().json_error);
   CHECK_FALSE(schemacpp::encode(json("{")).error().location);
+  CHECK_FALSE(schemacpp::encode(json("{")).error().json_error);
   CHECK_FALSE(
       schemacpp::decode<Point>(R"("{")", {.coerce_structures = true}).error().location);
+  CHECK_FALSE(schemacpp::decode<Point>(R"("{")", {.coerce_structures = true})
+                  .error()
+                  .json_error);
 }
 
 TEST_CASE("typed inputs can reject duplicates in text, views and subtrees") {
@@ -329,15 +353,32 @@ TEST_CASE("typed inputs can reject duplicates in text, views and subtrees") {
         schemacpp::decode<Json>(view, unique).error(), tool.invoke(raw.text).error(),
         tool.invoke(raw).error(), tool.invoke(view).error()}) {
     CHECK(err.location == schemacpp::JsonLocation{15, 1, 16});
+    CHECK(err.json_error == schemacpp::JsonErrorKind::duplicate_key);
     REQUIRE(err.issues.size() == 1);
     CHECK(err.issues.front().kind == schemacpp::IssueKind::invalid_json);
     CHECK(err.issues.front().path.empty());
     CHECK(err.model_message.contains(R"(duplicate key "x")"));
   }
+  CHECK(tool.invoke(raw.text).error().stage == schemacpp::ErrorStage::arguments);
+  CHECK(tool.invoke(view).error().stage == schemacpp::ErrorStage::arguments);
+
+  // Syntax errors take precedence over duplicates across parse, decode and tools.
+  const std::string_view broken_dup = R"({"x":1,"\u0078":2,})";
+  CHECK(
+      JsonView::parse(broken_dup, {.reject_duplicate_keys = true}).error().json_error ==
+      schemacpp::JsonErrorKind::invalid_syntax);
+  CHECK(schemacpp::decode<Point>(broken_dup, unique).error().json_error ==
+        schemacpp::JsonErrorKind::invalid_syntax);
+  const auto broken_call = tool.invoke(broken_dup);
+  REQUIRE_FALSE(broken_call);
+  CHECK(broken_call.error().stage == schemacpp::ErrorStage::arguments);
+  CHECK(broken_call.error().json_error == schemacpp::JsonErrorKind::invalid_syntax);
+
   const auto coerced = tool.invoke(schemacpp::escape_json_string(raw.text));
   REQUIRE_FALSE(coerced);
   CHECK(coerced.error().stage == schemacpp::ErrorStage::arguments);
   CHECK_FALSE(coerced.error().location);
+  CHECK_FALSE(coerced.error().json_error);
   CHECK(calls == 0);
 
   const auto tally = std::make_shared<Tally>();
@@ -346,6 +387,7 @@ TEST_CASE("typed inputs can reject duplicates in text, views and subtrees") {
   const auto rejected = add.invoke(arguments_of(request_with(R"({"by":5,"by":7})")));
   REQUIRE_FALSE(rejected);
   CHECK(rejected.error().stage == schemacpp::ErrorStage::arguments);
+  CHECK(rejected.error().json_error == schemacpp::JsonErrorKind::duplicate_key);
   CHECK(rejected.error().location->offset ==
         request_with(R"({"by":5,"by":7})").rfind(R"("by")"));
   CHECK_FALSE(add.invoke(R"({"by":5,"by":7})"));

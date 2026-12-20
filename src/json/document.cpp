@@ -884,6 +884,19 @@ constexpr std::array<std::string_view, 15> fault_reasons{
 static_assert(fault_reasons.size() == std::to_underlying(Fault::too_deep) + 1U);
 static_assert(max_depth == 256, "the too_deep phrase spells max_depth");
 
+// Stable machine-readable classifications in Fault enum order.
+constexpr std::array<JsonErrorKind, 15> fault_kinds{
+    JsonErrorKind::empty_input,         JsonErrorKind::unexpected_end_of_input,
+    JsonErrorKind::trailing_text,       JsonErrorKind::invalid_syntax,
+    JsonErrorKind::invalid_syntax,      JsonErrorKind::invalid_syntax,
+    JsonErrorKind::invalid_syntax,      JsonErrorKind::invalid_syntax,
+    JsonErrorKind::invalid_syntax,      JsonErrorKind::number_out_of_range,
+    JsonErrorKind::unterminated_string, JsonErrorKind::control_character,
+    JsonErrorKind::invalid_escape,      JsonErrorKind::invalid_utf8,
+    JsonErrorKind::nesting_too_deep,
+};
+static_assert(fault_kinds.size() == fault_reasons.size());
+
 [[nodiscard]] bool is_continuation(const char byte) noexcept {
   return (static_cast<unsigned char>(byte) & 0xC0U) == 0x80U;
 }
@@ -1090,18 +1103,20 @@ JsonLocation locate(const std::string_view text, const std::size_t offset) noexc
 namespace {
 
 [[nodiscard]] json_parse_error describe(std::string description,
-                                        const JsonLocation position) {
+                                        const JsonLocation position,
+                                        const JsonErrorKind kind) {
   description.append(" at line ");
   description.append(std::to_string(position.line));
   description.append(", column ");
   description.append(std::to_string(position.column));
-  return {.description = std::move(description), .location = position};
+  return {.description = std::move(description), .location = position, .kind = kind};
 }
 
 } // namespace
 
 json_parse_error describe(const std::string_view text, const Rejection rejection) {
-  return describe(std::string{reason(rejection.fault)}, locate(text, rejection.offset));
+  return describe(std::string{reason(rejection.fault)}, locate(text, rejection.offset),
+                  fault_kinds[std::to_underlying(rejection.fault)]);
 }
 
 const Member* Value::repeated_key() const noexcept {
@@ -1132,7 +1147,7 @@ std::optional<json_parse_error> Value::duplicate_error() const {
   }
   const auto prefix = repeated->value.source();
   return describe("duplicate key " + quote(repeated->key),
-                  locate(prefix, prefix.size()));
+                  locate(prefix, prefix.size()), JsonErrorKind::duplicate_key);
 }
 
 void write(const Value& value, std::string& output) { write_value(value, output); }

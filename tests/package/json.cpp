@@ -19,5 +19,8 @@ int main() {
 
   const auto repeated =
       schemacpp::JsonView::parse(R"({"a":1,"a":2})", {.reject_duplicate_keys = true});
-  return !repeated && repeated.error().location.has_value() ? 0 : 1;
+  return !repeated && repeated.error().location.has_value() &&
+                 repeated.error().json_error == schemacpp::JsonErrorKind::duplicate_key
+             ? 0
+             : 1;
 }
