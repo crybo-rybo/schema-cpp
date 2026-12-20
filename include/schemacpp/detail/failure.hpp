@@ -35,9 +35,16 @@ struct encode_failure {
   bool whole{};
 };
 
+// Independent spelling policies for typed floats and embedded Json values.
+struct encode_spelling {
+  bool canonical_numbers{};
+  bool canonical_json{};
+};
+
 // Writers share one error record and return a boolean on the hot path.
 struct encode_sink {
   std::string& output;
+  encode_spelling spelling{};
   std::optional<encode_failure> failure{};
 
   [[nodiscard]] bool fail(std::string reason, const bool whole = false) {
