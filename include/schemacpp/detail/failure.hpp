@@ -251,7 +251,7 @@ public:
     return kept.emplace_back(level, std::move(value)).value;
   }
 
-  [[gnu::cold, gnu::noinline]] void
+  [[gnu::noinline]] void
   report(const IssueKind kind, const std::string_view reason,
          const std::optional<std::string_view> unknown_key = {}) const {
     if (admit(kind)) {
@@ -272,7 +272,7 @@ public:
     }
   }
 
-  [[gnu::cold, gnu::noinline]] void reject(const Error& rejection) const {
+  [[gnu::noinline]] void reject(const Error& rejection) const {
     if (!admit(IssueKind::failed_check)) {
       return;
     }
@@ -323,7 +323,7 @@ private:
            (options().require_all_members && kind == IssueKind::missing_member);
   }
 
-  [[gnu::cold]] [[nodiscard]] std::vector<PathSegment> path() const {
+  [[gnu::noinline]] [[nodiscard]] std::vector<PathSegment> deep_path() const {
     const std::size_t n = depth();
     std::vector<PathSegment> segments{};
     segments.reserve(n);
@@ -339,6 +339,29 @@ private:
     return segments;
   }
 
+  [[nodiscard]] std::vector<PathSegment> path() const {
+    std::array<const decode_cursor*, 32> chain;
+    std::size_t n = 0;
+    const decode_cursor* cursor = this;
+    for (; cursor->parent_ != nullptr && n < chain.size(); cursor = cursor->parent_) {
+      chain[n++] = cursor;
+    }
+    if (cursor->parent_ != nullptr) [[unlikely]] {
+      return deep_path();
+    }
+    std::vector<PathSegment> segments{};
+    segments.reserve(n);
+    for (std::size_t i = n; i > 0; --i) {
+      const decode_cursor* const step = chain[i - 1];
+      if (step->key_.data() != nullptr) {
+        segments.emplace_back(std::in_place_type<std::string>, step->key_);
+      } else {
+        segments.emplace_back(step->index_);
+      }
+    }
+    return segments;
+  }
+
   decode_report* report_{};
   const decode_cursor* parent_{};
   // Plain members instead of std::variant: GCC 16 fails to inline member() with a
@@ -351,8 +374,8 @@ enum class issue_text { model, host, result };
 
 // Host reasons follow issue order, including after recovery. Merge the two
 // lists as we write, keeping private reasons out of model responses.
-[[gnu::cold]] [[nodiscard]] inline std::string issue_lines(const decode_report& report,
-                                                           const issue_text target) {
+[[nodiscard]] inline std::string issue_lines(const decode_report& report,
+                                             const issue_text target) {
   std::string text{};
   text.reserve(report.issues.size() * 48U + (report.stopped ? 64U : 0U));
   auto host = report.host_reasons.begin();

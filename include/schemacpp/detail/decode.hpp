@@ -41,15 +41,21 @@ template <typename Type>
                                              const decode_cursor& here);
 
 // Parse a quoted boolean or number directly into the decode's scalar slot.
-[[nodiscard]] inline json_node spelled_scalar(const json_node view,
-                                              const decode_cursor& here) {
-  if (here.options().coerce_scalars) {
-    if (const auto text = view.string();
-        text && json::parse_scalar(*text, here.scalar())) {
-      return json_node{&here.scalar()};
-    }
+[[gnu::noinline]] [[nodiscard]] inline json_node
+spelled_scalar_slow(const json_node view, const decode_cursor& here) {
+  if (const auto text = view.string();
+      text && json::parse_scalar(*text, here.scalar())) {
+    return json_node{&here.scalar()};
   }
   return {};
+}
+
+[[nodiscard]] inline json_node spelled_scalar(const json_node view,
+                                              const decode_cursor& here) {
+  if (!here.options().coerce_scalars) [[likely]] {
+    return {};
+  }
+  return spelled_scalar_slow(view, here);
 }
 
 // Coerced structures own the strings and subtrees used while reading children.
@@ -85,18 +91,24 @@ template <typename Type>
   return true;
 }
 
-[[nodiscard]] inline bool read_structure(json_node& view, const decode_cursor& here,
-                                         const JsonKind kind,
-                                         const std::string_view reason) {
-  if (view.kind() == kind) {
-    return true;
-  }
+[[gnu::noinline]] [[nodiscard]] inline bool
+read_structure_slow(json_node& view, const decode_cursor& here, const JsonKind kind,
+                    const std::string_view reason) {
   view = spelled_structure(view, here, kind);
   if (!view) {
     here.report(IssueKind::wrong_type, reason);
     return false;
   }
   return check_spelling(view, here);
+}
+
+[[nodiscard]] inline bool read_structure(json_node& view, const decode_cursor& here,
+                                         const JsonKind kind,
+                                         const std::string_view reason) {
+  if (view.kind() == kind) [[likely]] {
+    return true;
+  }
+  return read_structure_slow(view, here, kind, reason);
 }
 
 template <typename Integer>
@@ -338,35 +350,35 @@ using field_values =
     std::array<std::conditional_t<alias_count_v<Type> != 0, aliased_input, json_node>,
                field_layouts_v<Type>.size()>;
 
-[[gnu::cold, gnu::noinline]] inline void report_unknown_key(const std::string_view key,
-                                                            const decode_cursor& here) {
+[[gnu::noinline]] inline void report_unknown_key(const std::string_view key,
+                                                 const decode_cursor& here) {
   std::string reason{"contains unknown member "};
   append_json_string(reason, key);
   here.report(IssueKind::unknown_member, reason, key);
 }
 
-[[gnu::cold, gnu::noinline]] inline void
-report_missing_member(const decode_cursor& parent, const std::string_view key) {
+[[gnu::noinline]] inline void report_missing_member(const decode_cursor& parent,
+                                                    const std::string_view key) {
   parent.member(key).report(IssueKind::missing_member, "is a required member");
 }
 
 // Keep the merge compact when one field has several spellings.
 template <typename Type>
-[[nodiscard]] bool pair_aliased(const json_node view, const decode_cursor& here,
+[[nodiscard]] bool pair_aliased(const json::Object members, const decode_cursor& here,
                                 field_values<Type>& found, auto undeclared) {
   bool unique = true;
   auto next = decode_keys_v<Type>.begin();
   const auto end = decode_keys_v<Type>.end();
-  const auto size = view.size();
-  for (std::size_t i = 0; i < size; ++i) {
-    const auto key = view.key_at(i);
+  for (const auto& member : members) {
+    const std::string_view key = member.key;
+    const json_node node{&member.value};
     while (next != end && next->key < key) {
       ++next;
     }
     if (next == end || next->key != key) {
-      undeclared(key, i);
+      undeclared(key, node);
     } else {
-      if (!found[next->slot].match(view.value_at(i), next->key, here)) {
+      if (!found[next->slot].match(node, next->key, here)) {
         unique = false;
       }
       ++next;
@@ -430,20 +442,19 @@ struct paired_keys {
 };
 
 template <typename Type>
-void pair_declared(const json_node view, field_values<Type>& found, auto undeclared) {
-  if (view.kind() != JsonKind::object) [[unlikely]] {
-    return;
-  }
-  const std::size_t size = view.size();
+void pair_declared(const json::Object members, field_values<Type>& found,
+                   auto undeclared) {
+  const std::size_t size = members.size();
   std::size_t position = 0;
   [[maybe_unused]] std::size_t slot = 0;
   template for (constexpr field_layout field : field_layouts_v<Type>) {
     for (; position < size; ++position) {
-      const std::string_view key = view.key_at(position);
+      const auto& member = members[position];
+      const std::string_view key = member.key;
       if (key.size() == field.key_size &&
           (field.key_size == 0 ||
            std::memcmp(key.data(), field.key, field.key_size) == 0)) [[likely]] {
-        found[slot] = view.value_at(position);
+        found[slot] = json_node{&member.value};
         ++position;
         break;
       }
@@ -451,12 +462,12 @@ void pair_declared(const json_node view, field_values<Type>& found, auto undecla
       if (std::is_gt(order)) {
         break;
       }
-      undeclared(key, position);
+      undeclared(key, json_node{&member.value});
     }
     ++slot;
   }
   for (; position < size; ++position) {
-    undeclared(view.key_at(position), position);
+    undeclared(members[position].key, json_node{&members[position].value});
   }
 }
 
@@ -465,14 +476,15 @@ template <typename Type, bool Tagged>
 [[nodiscard]] paired_keys pair_members(const json_node view, const decode_cursor& here,
                                        field_values<Type>& found, Type& object) {
   paired_keys keys{};
+  const auto members = view.members();
   if constexpr (has_extra_v<Type>) {
-    prepare_extra<Type, Tagged>(object, view.size());
+    prepare_extra<Type, Tagged>(object, members.size());
   }
-  const auto undeclared = [&](const std::string_view key, const std::size_t index) {
+  const auto undeclared = [&](const std::string_view key, const json_node node) {
     if constexpr (!ignores_unknown(^^Type)) {
       if ((!Tagged || key != tag_key_of(^^Type)) && !here.stopped()) {
         if constexpr (has_extra_v<Type>) {
-          if (!read_extra(extra_store(object), key, view.value_at(index), here)) {
+          if (!read_extra(extra_store(object), key, node, here)) {
             keys.captured = false;
             keys.valid = false;
           }
@@ -484,11 +496,11 @@ template <typename Type, bool Tagged>
     }
   };
   if constexpr (alias_count_v<Type> != 0) {
-    if (!pair_aliased<Type>(view, here, found, undeclared)) {
+    if (!pair_aliased<Type>(members, here, found, undeclared)) {
       keys.valid = false;
     }
   } else {
-    pair_declared<Type>(view, found, undeclared);
+    pair_declared<Type>(members, found, undeclared);
   }
   return keys;
 }
@@ -1164,11 +1176,20 @@ template <typename Sequence>
   if constexpr (kind == sequence_kind::exact) {
     return read_into(values[index], element, here);
   } else if constexpr (kind == sequence_kind::dynamic) {
-    if (!read_into(values.emplace_back(), element, here)) {
-      values.pop_back();
-      return false;
+    if constexpr (std::is_trivially_copyable_v<Element> && sizeof(Element) <= 64) {
+      Element item = Element();
+      if (!read_into(item, element, here)) {
+        return false;
+      }
+      values.push_back(item);
+      return true;
+    } else {
+      if (!read_into(values.emplace_back(), element, here)) {
+        values.pop_back();
+        return false;
+      }
+      return true;
     }
-    return true;
   } else if constexpr (kind == sequence_kind::bounded) {
     if (!read_into(values.unchecked_emplace_back(), element, here)) {
       values.pop_back();
@@ -1207,15 +1228,15 @@ template <typename Sequence>
 }
 
 template <typename Sequence>
-[[nodiscard]] bool read_fast_vector_into(Sequence& values, const json_node view,
-                                         const std::size_t size,
+[[nodiscard]] bool read_fast_vector_into(Sequence& values, const json::Array elements,
                                          const decode_cursor& here) {
   using Element = typename Sequence::value_type;
+  const std::size_t size = elements.size();
   bool valid = true;
   if constexpr (std::same_as<Element, std::string>) {
     values.reserve(size);
     for (std::size_t index = 0; index < size; ++index) {
-      const json_node el = view.at(index);
+      const json_node el{&elements[index]};
       if (el.kind() == JsonKind::string) [[likely]] {
         values.emplace_back(*el.string());
         continue;
@@ -1228,12 +1249,13 @@ template <typename Sequence>
     }
   } else {
     values.resize(size);
+    Element* const dst = values.data();
     for (std::size_t index = 0; index < size; ++index) {
-      const json_node el = view.at(index);
-      if (try_read_scalar(values[index], el)) [[likely]] {
+      const json_node el{&elements[index]};
+      if (try_read_scalar(dst[index], el)) [[likely]] {
         continue;
       }
-      if (!read_into(values[index], el, here.element(index))) {
+      if (!read_into(dst[index], el, here.element(index))) {
         valid = false;
         if (here.stopped()) {
           break;
@@ -1254,7 +1276,8 @@ template <typename Sequence>
   if (!read_structure(view, here, JsonKind::array, reason)) {
     return false;
   }
-  const std::size_t size = view.size();
+  const auto elements = view.elements();
+  const std::size_t size = elements.size();
   if constexpr (kind == sequence_kind::exact) {
     if (size != values.size()) {
       here.report(IssueKind::wrong_size, reason);
@@ -1273,7 +1296,7 @@ template <typename Sequence>
     using Element = typename Sequence::value_type;
     if constexpr (kind == sequence_kind::dynamic &&
                   (is_fast_scalar_v<Element> || std::same_as<Element, std::string>)) {
-      return read_fast_vector_into(values, view, size, here);
+      return read_fast_vector_into(values, elements, here);
     }
     if constexpr (requires { values.reserve(size); }) {
       values.reserve(size);
@@ -1281,7 +1304,8 @@ template <typename Sequence>
   }
   bool valid = true;
   for (std::size_t index = 0; index < size && !here.stopped(); ++index) {
-    if (!read_element(values, index, view.at(index), here.element(index))) {
+    if (!read_element(values, index, json_node{&elements[index]},
+                      here.element(index))) {
       valid = false;
     }
   }
@@ -1296,7 +1320,8 @@ template <typename Tuple, std::size_t... Index>
   if (!read_structure(view, here, JsonKind::array, reason)) {
     return decode_failed<Tuple>();
   }
-  if (view.size() != sizeof...(Index)) {
+  const auto elements = view.elements();
+  if (elements.size() != sizeof...(Index)) {
     return here.fail(IssueKind::wrong_size, reason);
   }
   // List-initialization reads left to right. Construct the tuple only after
@@ -1304,7 +1329,7 @@ template <typename Tuple, std::size_t... Index>
   [[maybe_unused]] std::tuple slots{
       (here.stopped() ? decode_failed<std::tuple_element_t<Index, Tuple>>()
                       : read_value<std::tuple_element_t<Index, Tuple>>(
-                            view.at(Index), here.element(Index)))...};
+                            json_node{&elements[Index]}, here.element(Index)))...};
   if (!(std::get<Index>(slots).has_value() && ...)) {
     return decode_failed<Tuple>();
   }
@@ -1328,16 +1353,17 @@ template <typename Tuple, std::size_t... Index>
   if (!read_structure(view, here, JsonKind::array, reason)) {
     return false;
   }
-  if (view.size() != sizeof...(Index)) {
+  const auto elements = view.elements();
+  if (elements.size() != sizeof...(Index)) {
     here.report(IssueKind::wrong_size, reason);
     return false;
   }
   bool valid = true;
-  ((here.stopped()
-        ? (valid = false)
-        : (read_into(std::get<Index>(target), view.at(Index), here.element(Index))
-               ? true
-               : (valid = false))),
+  ((here.stopped() ? (valid = false)
+                   : (read_into(std::get<Index>(target), json_node{&elements[Index]},
+                                here.element(Index))
+                          ? true
+                          : (valid = false))),
    ...);
   return valid;
 }
@@ -1353,10 +1379,10 @@ template <typename Map> consteval bool is_standard_unordered_map() {
 }
 
 template <typename Map>
-[[nodiscard]] bool read_flat_map_into(Map& values, const json_node view,
-                                      const std::size_t size,
+[[nodiscard]] bool read_flat_map_into(Map& values, const json::Object members,
                                       const decode_cursor& here) {
   using Mapped = typename Map::mapped_type;
+  const std::size_t size = members.size();
   typename Map::key_container_type keys{};
   typename Map::mapped_container_type mapped{};
   if constexpr (requires { keys.reserve(size); }) {
@@ -1367,16 +1393,17 @@ template <typename Map>
   }
   bool valid = true;
   for (std::size_t index = 0; index < size && !here.stopped(); ++index) {
-    const std::string_view key = view.key_at(index);
+    const std::string_view key = members[index].key;
+    const json_node node{&members[index].value};
     if constexpr (std::is_default_constructible_v<Mapped>) {
-      if (read_into(mapped.emplace_back(), view.value_at(index), here.entry(key))) {
+      if (read_into(mapped.emplace_back(), node, here.entry(key))) {
         keys.emplace_back(key);
       } else {
         mapped.pop_back();
         valid = false;
       }
     } else {
-      if (auto decoded = read_value<Mapped>(view.value_at(index), here.entry(key))) {
+      if (auto decoded = read_value<Mapped>(node, here.entry(key))) {
         keys.emplace_back(key);
         mapped.push_back(std::move(*decoded));
       } else {
@@ -1430,10 +1457,11 @@ template <typename Map>
   if (!read_structure(view, here, JsonKind::object, "must be an object")) {
     return false;
   }
-  const std::size_t size = view.size();
+  const auto members = view.members();
+  const std::size_t size = members.size();
   if constexpr (is_specialization_of(plain_type(^^Map), ^^std::flat_map) &&
                 iterates_in_key_order(^^Map)) {
-    return read_flat_map_into(values, view, size, here);
+    return read_flat_map_into(values, members, here);
   }
   values.clear();
   if constexpr (requires { values.reserve(size); }) {
@@ -1441,8 +1469,9 @@ template <typename Map>
   }
   bool valid = true;
   for (std::size_t index = 0; index < size && !here.stopped(); ++index) {
-    const std::string_view key = view.key_at(index);
-    if (!read_map_entry(values, key, view.value_at(index), here.entry(key))) {
+    const std::string_view key = members[index].key;
+    if (!read_map_entry(values, key, json_node{&members[index].value},
+                        here.entry(key))) {
       valid = false;
     }
   }

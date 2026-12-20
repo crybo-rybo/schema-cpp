@@ -62,61 +62,85 @@ compare_exactly(const Integer integer, const double number) noexcept {
   return *view.number() <=> bound;
 }
 
-[[nodiscard]] constexpr bool within(const std::partial_ordering order,
-                                    const checked_end& end) noexcept {
-  if (end.lower) {
-    return end.exclusive ? order > 0 : order >= 0;
+template <bool Lower, bool Exclusive>
+[[nodiscard]] constexpr bool within_order(const std::partial_ordering order) noexcept {
+  if constexpr (Lower) {
+    return Exclusive ? order > 0 : order >= 0;
+  } else {
+    return Exclusive ? order < 0 : order <= 0;
   }
-  return end.exclusive ? order < 0 : order <= 0;
+}
+
+template <bool Lower, bool Exclusive, typename Number>
+[[nodiscard]] constexpr bool within_value(const Number value,
+                                          const Number limit) noexcept {
+  if constexpr (Lower) {
+    return Exclusive ? value > limit : value >= limit;
+  } else {
+    return Exclusive ? value < limit : value <= limit;
+  }
 }
 
 // Tag passed in place of json_node when validate() checks program-built values.
 struct no_json {};
 
+template <bool Lower, bool Exclusive, typename Float>
+[[gnu::noinline]] [[nodiscard]] bool
+meets_end_parsed(const Float value, const Float limit, const checked_end& end,
+                 const json_node view, const decode_cursor& here) {
+  if (!within_order<Lower, Exclusive>(
+          compare_parsed(view, static_cast<double>(limit)))) {
+    here.report(IssueKind::violated_constraint, end.reason);
+    return false;
+  }
+  if constexpr (Exclusive) {
+    if (!within_value<Lower, Exclusive>(value, limit)) {
+      here.report(IssueKind::violated_constraint, end.rounded_reason);
+      return false;
+    }
+  }
+  return true;
+}
+
 // Floats from json_node check parsed value (schema parity) then converted value
 // (rounding); `[[maybe_unused]]` Source splits decode/validate specializations.
-template <typename Number, typename Source>
+template <bool Lower, bool Exclusive, typename Number, typename Source>
 [[nodiscard]] constexpr bool
 meets_end(const Number value, const Number limit, const checked_end& end,
           [[maybe_unused]] const Source view, const auto& here) {
   if constexpr (std::floating_point<Number> && std::same_as<Source, json_node>) {
     if constexpr (std::same_as<Number, double>) {
       if (view.kind() == JsonKind::number) [[likely]] {
-        if (!within(value <=> limit, end)) {
+        if (!within_value<Lower, Exclusive>(value, limit)) [[unlikely]] {
           here.report(IssueKind::violated_constraint, end.reason);
           return false;
         }
         return true;
       }
     }
-    if (!within(compare_parsed(view, static_cast<double>(limit)), end)) {
+    return meets_end_parsed<Lower, Exclusive>(value, limit, end, view, here);
+  } else {
+    if (!within_value<Lower, Exclusive>(value, limit)) [[unlikely]] {
       here.report(IssueKind::violated_constraint, end.reason);
       return false;
     }
-    if (end.exclusive && !within(value <=> limit, end)) {
-      here.report(IssueKind::violated_constraint, end.rounded_reason);
-      return false;
-    }
-  } else if (!within(value <=> limit, end)) {
-    here.report(IssueKind::violated_constraint, end.reason);
-    return false;
+    return true;
   }
-  return true;
 }
 
 template <std::meta::info Constraint, typename Number, typename Source>
 [[nodiscard]] constexpr bool meets_range(const Number value, const Source view,
                                          const auto& here) {
-  constexpr checked_range limits = checked_range_of(Constraint, ^^Number);
+  static constexpr checked_range limits = checked_range_of(Constraint, ^^Number);
   if constexpr (limits.lower.present) {
-    if (!meets_end(value, bound_value<Number>(limits.lower.value), limits.lower, view,
-                   here)) {
+    if (!meets_end<true, limits.lower.exclusive>(
+            value, bound_value<Number>(limits.lower.value), limits.lower, view, here)) {
       return false;
     }
   }
   if constexpr (limits.upper.present) {
-    return meets_end(value, bound_value<Number>(limits.upper.value), limits.upper, view,
-                     here);
+    return meets_end<false, limits.upper.exclusive>(
+        value, bound_value<Number>(limits.upper.value), limits.upper, view, here);
   }
   return true;
 }
@@ -150,38 +174,48 @@ template <std::meta::info Constraint, typename Number, typename Source>
   return std::fmod(*view.number(), factor) == 0.0;
 }
 
+template <typename Float>
+[[gnu::noinline]] [[nodiscard]] bool
+meets_multiple_parsed(const Float value, const Float factor,
+                      const checked_multiple& multiple, const json_node view,
+                      const decode_cursor& here) {
+  if (!is_parsed_multiple(view, multiple, static_cast<double>(factor))) {
+    here.report(IssueKind::violated_constraint, multiple.reason);
+    return false;
+  }
+  if (std::fmod(value, factor) != Float{0}) {
+    here.report(IssueKind::violated_constraint, multiple.rounded_reason);
+    return false;
+  }
+  return true;
+}
+
 // Floats from json_node check parsed then converted; `[[maybe_unused]]` Source splits
 // decode/validate specializations (see meets_size).
 template <std::meta::info Constraint, typename Number, typename Source>
 [[nodiscard]] constexpr bool meets_multiple(const Number value,
                                             [[maybe_unused]] const Source view,
                                             const auto& here) {
-  constexpr checked_multiple multiple = checked_multiple_of(Constraint, ^^Number);
+  static constexpr checked_multiple multiple =
+      checked_multiple_of(Constraint, ^^Number);
   constexpr auto factor = bound_value<Number>(multiple.value);
   if constexpr (std::floating_point<Number> && std::same_as<Source, json_node>) {
     if constexpr (std::same_as<Number, double>) {
       if (view.kind() == JsonKind::number) [[likely]] {
-        if (std::fmod(value, factor) != 0.0) {
+        if (std::fmod(value, factor) != 0.0) [[unlikely]] {
           here.report(IssueKind::violated_constraint, multiple.reason);
           return false;
         }
         return true;
       }
     }
-    if (!is_parsed_multiple(view, multiple, static_cast<double>(factor))) {
-      here.report(IssueKind::violated_constraint, multiple.reason);
-      return false;
-    }
-    if (std::fmod(value, factor) != Number{0}) {
-      here.report(IssueKind::violated_constraint, multiple.rounded_reason);
-      return false;
-    }
+    return meets_multiple_parsed(value, factor, multiple, view, here);
   } else if constexpr (std::floating_point<Number>) {
-    if (std::fmod(value, factor) != Number{0}) {
+    if (std::fmod(value, factor) != Number{0}) [[unlikely]] {
       here.report(IssueKind::violated_constraint, multiple.reason);
       return false;
     }
-  } else if (value % factor != 0) {
+  } else if (value % factor != 0) [[unlikely]] {
     here.report(IssueKind::violated_constraint, multiple.reason);
     return false;
   }
