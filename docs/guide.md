@@ -1186,7 +1186,9 @@ const auto result = schemacpp::decode<Preferences>(
 The policy applies recursively across nested aggregates, containers, arrays,
 maps, tuples, `std::optional`, `std::indirect`, `transparent` wrappers, adapted
 wire types, flattened structs, coerced structures, and tagged or untagged
-`std::variant` alternatives. Missing keys report `IssueKind::missing_member`
+`std::variant` alternatives (tagged variants with `default_tag` still select the
+default alternative when untagged and require all of that alternative's declared
+wire members). Missing keys report `IssueKind::missing_member`
 (`is a required member`) at their full path in the same single pass, without
 changing `schema_v`, `input_schema_v`, or `fields_v`:
 
