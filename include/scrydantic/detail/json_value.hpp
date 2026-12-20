@@ -203,4 +203,8 @@ inline std::string_view Value::source() const noexcept {
   return source_.empty() ? std::string_view{"null"} : source_;
 }
 
+// A number or boolean with no surrounding space. The node borrows its
+// source slice from text, like a scalar in the surrounding document.
+[[nodiscard]] bool parse_scalar(std::string_view text, Value& out);
+
 } // namespace scrydantic::detail::json

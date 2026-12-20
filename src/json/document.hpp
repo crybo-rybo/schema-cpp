@@ -8,7 +8,6 @@
 #include <scrydantic/detail/json_text.hpp>
 #include <scrydantic/error.hpp>
 #include <scrydantic/json.hpp>
-#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>

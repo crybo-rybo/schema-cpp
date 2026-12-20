@@ -962,6 +962,20 @@ const Value* Value::find(const std::string_view key) const noexcept {
   return &found->value;
 }
 
+bool parse_scalar(const std::string_view text, Value& out) {
+  if (text.empty() || is_whitespace(text.back())) {
+    return false;
+  }
+  const char first = text.front();
+  if (first != 't' && first != 'f' && first != '-' && !is_digit(first)) {
+    return false;
+  }
+  // Only literals and numbers can start this way. Neither allocates from
+  // the lazy arena. Use the document grammar, including its range checks.
+  Arena arena{0};
+  return Reader<true>{text, arena}.document(out);
+}
+
 std::expected<Document, Rejection> parse(const std::string_view text) {
   if (text.empty()) {
     return std::unexpected(Rejection{.fault = Fault::empty_input, .offset = 0});

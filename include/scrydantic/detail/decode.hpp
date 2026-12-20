@@ -34,37 +34,20 @@ template <typename Type>
 [[nodiscard]] decode_result<Type> read_value(const json_node view,
                                              const decode_cursor& here);
 
-// Coerced values live in decode_cursor::keep() rather than locally in readers: an
-// owning destructor or second caller stops GCC 16 from inlining hot readers.
-
-// Parses string as JSON boolean/number when coerce_scalars is set (no padding spaces).
+// Parse a quoted boolean or number directly into the decode's scalar slot.
 [[nodiscard]] inline json_node spelled_scalar(const json_node view,
                                               const decode_cursor& here) {
-  constexpr auto is_space = [](const char byte) {
-    return byte == ' ' || byte == '\t' || byte == '\n' || byte == '\r';
-  };
-  if (!here.options().coerce_scalars) {
-    return {};
+  if (here.options().coerce_scalars) {
+    if (const auto text = view.string();
+        text && json::parse_scalar(*text, here.scalar())) {
+      return json_node{&here.scalar()};
+    }
   }
-  const auto text = view.string();
-  if (!text || text->empty() || is_space(text->front()) || is_space(text->back())) {
-    return {};
-  }
-  auto spelled = JsonView::parse(*text);
-  if (!spelled) {
-    return {};
-  }
-  switch (spelled->kind()) {
-  case JsonKind::boolean:
-  case JsonKind::signed_integer:
-  case JsonKind::unsigned_integer:
-  case JsonKind::number:
-    return json_node{here.keep(std::move(*spelled))};
-  default:
-    return {};
-  }
+  return {};
 }
 
+// Coerced structures own the strings and subtrees used while reading children.
+// Keeping them in the cursor keeps destruction off the hot scalar paths.
 // Parses string as JSON array/object if coerce_structures and depth <= max_json_depth.
 [[nodiscard]] inline json_node spelled_structure(const json_node view,
                                                  const decode_cursor& here,
@@ -204,10 +187,10 @@ template <std::meta::info Member, typename Value>
                                           const decode_cursor& here) {
   if constexpr (kind_of(constrained_type(Member)) == value_kind::floating &&
                 !checked_constraints_v<Member>.empty()) {
-    if (here.options().coerce_scalars) {
-      if (const json_node spelled = spelled_scalar(view, here)) {
-        view = spelled;
-      }
+    // A successful read_float from a string has just populated this slot.
+    // Check the parsed integer or number before any narrowing or rounding.
+    if (view.kind() == JsonKind::string) {
+      view = json_node{&here.scalar()};
     }
   }
   return accepts_member<Member>(value, view, here);

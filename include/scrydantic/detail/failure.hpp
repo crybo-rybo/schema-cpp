@@ -8,6 +8,7 @@
 #include <ranges>
 #include <scrydantic/decode_options.hpp>
 #include <scrydantic/detail/json_text.hpp>
+#include <scrydantic/detail/json_value.hpp>
 #include <scrydantic/error.hpp>
 #include <scrydantic/json.hpp>
 #include <string>
@@ -77,6 +78,7 @@ struct decode_report {
   DecodeOptions options{};
   std::optional<RecoveryHandler> on_recovery{};
   std::vector<spelled_value> spelled{};
+  json::Value scalar{};
 };
 
 inline constexpr std::string_view unexplained_rejection = "is not valid";
@@ -172,6 +174,10 @@ public:
     }
     return steps;
   }
+
+  // A scalar has no children. Conversion and any constraints finish before
+  // the next scalar is read, so just one slot suffices for the whole decode.
+  [[nodiscard]] json::Value& scalar() const noexcept { return report_->scalar; }
 
   // Retains coerced JsonView per depth, pruning deeper entries from prior siblings.
   [[nodiscard]] const JsonView& keep(JsonView value) const {
