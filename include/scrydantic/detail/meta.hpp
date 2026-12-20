@@ -138,14 +138,26 @@ public:
   explicit consteval value_checker(const value_family family) : family_{family} {}
 
   consteval std::string check_root(const std::meta::info type) {
-    if (auto text = check(type, {}); !text.empty()) {
-      return text;
-    }
-    if (auto text = check_recursion(); !text.empty()) {
+    if (auto text = check_model(type); !text.empty()) {
       return text;
     }
     return family_ == value_family::supported ? check_definition_names(type)
                                               : std::string{};
+  }
+
+  consteval std::string check_model(const std::meta::info type) {
+    if (auto text = check(type, {}); !text.empty()) {
+      return text;
+    }
+    return check_recursion();
+  }
+
+  static consteval std::string check_definition_names(const std::meta::info type) {
+    schema_graph graph{};
+    graph.add(type);
+    const auto reason =
+        definition_names_problem(graph.recursive_nodes(root_node(type)));
+    return reason.empty() ? std::string{} : problem({}, type, "has " + reason);
   }
 
   consteval std::string check_parameter(const annotation_set& annotations) {
@@ -1146,8 +1158,11 @@ private:
     }
     constructing_.push_back(type);
     for (const auto member : data_members_of(type)) {
-      if (auto text =
-              check_filled(std::meta::type_of(member), member_path(path, type, member));
+      const auto child = std::meta::type_of(member);
+      if (kind_of(plain_type(child)) <= value_kind::enumeration) {
+        continue;
+      }
+      if (auto text = check_filled(child, member_path(path, type, member));
           !text.empty()) {
         return text;
       }
@@ -1184,21 +1199,27 @@ private:
       return {};
     }
   }
-
-  static consteval std::string check_definition_names(const std::meta::info type) {
-    schema_graph graph{};
-    graph.add(type);
-    const auto reason =
-        definition_names_problem(graph.recursive_nodes(root_node(type)));
-    return reason.empty() ? std::string{} : problem({}, type, "has " + reason);
-  }
 };
 
-// A family check walks the complete model, including cycle and definition checks.
-// Concepts and diagnostics share the result even across different codec operations.
+// A successful model check covers both codec directions. A failure can be
+// schema-specific, or the model may be encode-only. Keep those diagnostics exact.
+template <typename Type>
+inline constexpr std::string_view model_problem_v =
+    static_string(value_checker{value_family::supported}.check_model(^^Type));
+
 template <typename Type, value_family Family>
-inline constexpr std::string_view value_problem_v =
-    static_string(value_checker{Family}.check_root(^^Type));
+inline constexpr std::string_view value_problem_v = [] consteval -> std::string_view {
+  if constexpr (Family == value_family::supported) {
+    if constexpr (model_problem_v<Type>.empty()) {
+      return static_string(value_checker::check_definition_names(^^Type));
+    }
+    return model_problem_v<Type>;
+  } else if constexpr (model_problem_v<Type>.empty()) {
+    return {};
+  } else {
+    return static_string(value_checker{Family}.check_model(^^Type));
+  }
+}();
 
 // Reflected tool signatures reach the same cache through a structural view.
 template <typename Type>
