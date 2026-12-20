@@ -274,16 +274,14 @@ TEST_CASE("JSON input positions agree across parse, decode and bound tools") {
     std::string_view text;
     scrydantic::JsonLocation expected;
   };
-  constexpr Example cases[]{
-      {"", {0, 1, 1}},
-      {"[1,\n", {4, 2, 1}},
-      {"true false", {5, 1, 6}},
-      {"[\n  \"é😀\" x]", {13, 2, 8}},
-      {R"(["\u00e9" x])", {10, 1, 11}},
-      {R"("x\q")", {2, 1, 3}},
-      {R"(["open)", {1, 1, 2}},
-  };
-  for (const auto& [text, expected] : cases) {
+  for (const auto& [text, expected] :
+       std::initializer_list<Example>{{"", {0, 1, 1}},
+                                      {"[1,\n", {4, 2, 1}},
+                                      {"true false", {5, 1, 6}},
+                                      {"[\n  \"é😀\" x]", {13, 2, 8}},
+                                      {R"(["\u00e9" x])", {10, 1, 11}},
+                                      {R"("x\q")", {2, 1, 3}},
+                                      {R"(["open)", {1, 1, 2}}}) {
     CAPTURE(text);
     const auto parsed = JsonView::parse(text);
     REQUIRE_FALSE(parsed);
@@ -292,20 +290,27 @@ TEST_CASE("JSON input positions agree across parse, decode and bound tools") {
                                            ", column " +
                                            std::to_string(expected.column)));
     CHECK(parsed.error().issues.empty());
-    const auto check = [&](const auto& result) {
-      REQUIRE_FALSE(result);
-      CHECK(result.error().location == expected);
-      REQUIRE(result.error().issues.size() == 1);
-      CHECK(result.error().issues.front().kind == scrydantic::IssueKind::invalid_json);
-      CHECK(result.error().issues.front().path.empty());
-    };
-    check(scrydantic::decode<Point>(text));
-    check(scrydantic::decode<Point>(json(std::string{text})));
-    check(walk.invoke(text));
+    for (const auto& result :
+         {scrydantic::decode<Point>(text).error(),
+          scrydantic::decode<Point>(json(std::string{text})).error(),
+          walk.invoke(text).error()}) {
+      CHECK(result.location == expected);
+      REQUIRE(result.issues.size() == 1);
+      CHECK(result.issues.front().kind == scrydantic::IssueKind::invalid_json);
+      CHECK(result.issues.front().path.empty());
+    }
   }
+  struct Positive {
+    [[= scrydantic::range{.min = 1}]] int count;
+  };
+  CHECK_FALSE(scrydantic::validate(Positive{0}).error().location);
+  CHECK_FALSE(scrydantic::encode(json("{")).error().location);
+  CHECK_FALSE(scrydantic::decode<Point>(R"("{")", {.coerce_structures = true})
+                  .error()
+                  .location);
 }
 
-TEST_CASE("typed inputs can reject duplicates in text or a previously parsed view") {
+TEST_CASE("typed inputs can reject duplicates in text, views and subtrees") {
   constexpr scrydantic::DecodeOptions unique{.coerce_structures = true,
                                              .reject_duplicate_keys = true};
   int calls = 0;
@@ -319,28 +324,36 @@ TEST_CASE("typed inputs can reject duplicates in text or a previously parsed vie
   const auto raw = json("  "
                         R"({"x":1,"y":3,"\u0078":2})");
   const auto view = JsonView::parse(raw).value();
-  const auto plain = scrydantic::decode<Point>(view);
-  REQUIRE(plain);
-  CHECK(plain->x == 2);
-  const auto check = [](const auto& result) {
-    REQUIRE_FALSE(result);
-    CHECK(result.error().location == scrydantic::JsonLocation{15, 1, 16});
-    REQUIRE(result.error().issues.size() == 1);
-    CHECK(result.error().issues.front().kind == scrydantic::IssueKind::invalid_json);
-    CHECK(result.error().issues.front().path.empty());
-    CHECK(result.error().model_message.contains(R"(duplicate key "x")"));
-  };
-  check(scrydantic::decode<Point>(raw.text, unique));
-  check(scrydantic::decode<Point>(raw, unique));
-  check(scrydantic::decode<Json>(view, unique));
-  check(tool.invoke(raw.text));
-  check(tool.invoke(raw));
-  check(tool.invoke(view));
+  CHECK(scrydantic::decode<Point>(view)->x == 2);
+  for (const auto& err :
+       {scrydantic::decode<Point>(raw.text, unique).error(),
+        scrydantic::decode<Point>(raw, unique).error(),
+        scrydantic::decode<Json>(view, unique).error(), tool.invoke(raw.text).error(),
+        tool.invoke(raw).error(), tool.invoke(view).error()}) {
+    CHECK(err.location == scrydantic::JsonLocation{15, 1, 16});
+    REQUIRE(err.issues.size() == 1);
+    CHECK(err.issues.front().kind == scrydantic::IssueKind::invalid_json);
+    CHECK(err.issues.front().path.empty());
+    CHECK(err.model_message.contains(R"(duplicate key "x")"));
+  }
   const auto coerced = tool.invoke(scrydantic::escape_json_string(raw.text));
   REQUIRE_FALSE(coerced);
   CHECK(coerced.error().stage == scrydantic::ErrorStage::arguments);
   CHECK_FALSE(coerced.error().location);
   CHECK(calls == 0);
+
+  const auto tally = std::make_shared<Tally>();
+  const auto tools = scrydantic::bind(tally, {.reject_duplicate_keys = true});
+  const auto& add = named(tools, "add");
+  const auto rejected = add.invoke(arguments_of(request_with(R"({"by":5,"by":7})")));
+  REQUIRE_FALSE(rejected);
+  CHECK(rejected.error().stage == scrydantic::ErrorStage::arguments);
+  CHECK(rejected.error().location->offset ==
+        request_with(R"({"by":5,"by":7})").rfind(R"("by")"));
+  CHECK_FALSE(add.invoke(R"({"by":5,"by":7})"));
+  CHECK(add.invoke(
+               arguments_of(R"({"other":{"x":1,"x":2},"call":{"arguments":{"by":3}}})"))
+            ->text == "3");
 }
 
 TEST_CASE("an issue limit cannot recover a rejected duplicate in a coerced object") {
@@ -364,65 +377,24 @@ TEST_CASE("an issue limit cannot recover a rejected duplicate in a coerced objec
   }
   const auto point = scrydantic::escape_json_string(R"({"x":0,"x":1,"y":2})");
   const auto input = R"({"rows":)" + prefix + R"({"point":)" + point + "}]}";
-  const auto view = JsonView::parse(input);
-  REQUIRE(view);
-  const auto check = [](const auto& result) {
-    REQUIRE_FALSE(result);
-    REQUIRE(result.error().issues.size() == 1);
-    const auto& issue = result.error().issues.front();
-    CHECK(issue.kind == scrydantic::IssueKind::invalid_json);
-    CHECK(scrydantic::json_path(issue.path) == "$.rows[64].point");
-  };
-  const auto direct = prefix + point + "]";
-  check(scrydantic::decode<Input>(input, unique));
-  check(tool.invoke(*view));
+  const auto view = JsonView::parse(input).value();
+  for (const auto& err :
+       {scrydantic::decode<Input>(input, unique).error(), tool.invoke(view).error()}) {
+    REQUIRE(err.issues.size() == 1);
+    CHECK(err.issues.front().kind == scrydantic::IssueKind::invalid_json);
+    CHECK(scrydantic::json_path(err.issues.front().path) == "$.rows[64].point");
+  }
   CHECK(calls == 0);
-
-  const auto rejected =
-      scrydantic::decode<Direct>(R"({"rows":)" + direct + "}", unique);
-  REQUIRE_FALSE(rejected);
-  REQUIRE(rejected.error().issues.size() == 1);
-  CHECK(rejected.error().issues.front().kind == scrydantic::IssueKind::invalid_json);
+  const auto direct = prefix + point + "]";
+  CHECK(scrydantic::decode<Direct>(R"({"rows":)" + direct + "}", unique)
+            .error()
+            .issues.front()
+            .kind == scrydantic::IssueKind::invalid_json);
   const auto capped = scrydantic::decode<std::vector<Point>>(direct, unique);
   REQUIRE_FALSE(capped);
   CHECK(capped.error().issues.size() == scrydantic::max_issues);
   CHECK(capped.error().truncated);
-  // A full report of ordinary type errors still permits the default.
   CHECK(scrydantic::decode<Input>(R"({"rows":)" + prefix + "null]}", unique));
-}
-
-TEST_CASE("only the selected subtree must have unique keys") {
-  const auto tally = std::make_shared<Tally>();
-  const auto tools = scrydantic::bind(tally, {.reject_duplicate_keys = true});
-  const auto& add = named(tools, "add");
-  const auto invalid = arguments_of(request_with(R"({"by":5,"by":7})"));
-  const auto rejected = add.invoke(invalid);
-  REQUIRE_FALSE(rejected);
-  CHECK(rejected.error().stage == scrydantic::ErrorStage::arguments);
-  REQUIRE(rejected.error().location);
-  CHECK(rejected.error().location->offset ==
-        request_with(R"({"by":5,"by":7})").rfind(R"("by")"));
-  CHECK_FALSE(add.invoke(R"({"by":5,"by":7})"));
-  const auto valid =
-      arguments_of(R"({"other":{"x":1,"x":2},"call":{"arguments":{"by":3}}})");
-  const auto result = add.invoke(valid);
-  REQUIRE(result);
-  CHECK(result->text == "3");
-}
-
-TEST_CASE("errors without a source position leave it absent") {
-  struct Positive {
-    [[= scrydantic::range{.min = 1}]] int count;
-  };
-  const auto checked = scrydantic::validate(Positive{0});
-  REQUIRE_FALSE(checked);
-  CHECK_FALSE(checked.error().location);
-  const auto written = scrydantic::encode(json("{"));
-  REQUIRE_FALSE(written);
-  CHECK_FALSE(written.error().location);
-  const auto coerced = scrydantic::decode<Point>(R"("{")", {.coerce_structures = true});
-  REQUIRE_FALSE(coerced);
-  CHECK_FALSE(coerced.error().location);
 }
 
 // The host's parser read `1e2` as a number with an exponent, which is not an

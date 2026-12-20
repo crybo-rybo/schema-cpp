@@ -4,7 +4,11 @@
 // every shape the walk goes through, the cap on issues, what is left to
 // encode(), and the types that are known valid at compile time.
 
+#include "test_helpers.hpp"
+
+#include <algorithm>
 #include <array>
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <cstddef>
@@ -21,6 +25,7 @@
 #include <scrydantic/diagnostics.hpp>
 #include <scrydantic/error.hpp>
 #include <scrydantic/json.hpp>
+#include <scrydantic/tools.hpp>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -1004,4 +1009,278 @@ TEST_CASE("validate walks whichever alternative a variant told apart by kind hol
       Plan{.steps = std::vector{Step{.size = 2}, Step{.size = 0}}});
   REQUIRE_FALSE(many);
   CHECK(many.error().message == "$.steps[1].size must be at least 1");
+}
+
+namespace checked_defaults {
+
+struct BadDefault {
+  [[= scrydantic::range{.min = 1}]] int count{};
+};
+
+constexpr scrydantic::DecodeOptions check_defaults{.validate_defaults = true};
+
+struct Counters {
+  int member{};
+  int inner{};
+  int outer{};
+};
+inline Counters checks{};
+inline int initial{};
+int count_from_env() { return initial; }
+scrydantic::Status positive(const int& value) {
+  ++checks.member;
+  return value > 0
+             ? scrydantic::Status{}
+             : scrydantic::fail("must be positive", "environment setting is invalid");
+}
+
+struct Policy {
+  [[ = scrydantic::default_on_error, = scrydantic::check<&positive> ]] int count{
+      count_from_env()};
+  [[ = scrydantic::skip_null, = scrydantic::check<&positive> ]] std::optional<int>
+      skipped{-1};
+  [[= scrydantic::validator]] scrydantic::Status valid() const {
+    ++checks.inner;
+    return {};
+  }
+};
+
+struct Request {
+  Policy nested{};
+  [[= scrydantic::flatten]] Policy flat;
+  [[= scrydantic::validator]] scrydantic::Status valid() const {
+    ++checks.outer;
+    return {};
+  }
+};
+
+inline int tool_calls{};
+[[= scrydantic::tool{"Inspect a batch"}]] inline int inspect(BadDefault batch) {
+  ++tool_calls;
+  return batch.count;
+}
+[[= scrydantic::tool{"Use a function default"}]] inline int
+    function_default([[= scrydantic::range{.min = 1}]] int count = 0) {
+  return count;
+}
+
+struct RecoveredDefault {
+  [[ = scrydantic::default_on_error, = scrydantic::range{.min = 1} ]] int zcount{};
+};
+
+// Unknown keys that sort before every declared key fill the report first.
+std::string with_unknown_keys(const std::size_t count, const std::string_view tail) {
+  std::string input{"{"};
+  for (std::size_t i = 0; i < count; ++i) {
+    input += "\"a" + std::to_string(100 + i) + "\":0,";
+  }
+  input += tail;
+  input += "}";
+  return input;
+}
+
+} // namespace checked_defaults
+
+TEST_CASE("validate_defaults checks omitted and recovered initializers once") {
+  using namespace checked_defaults;
+  const auto view = scrydantic::JsonView::parse("{}").value();
+  int calls = 0;
+  const auto handler = scrydantic::bind_handler<BadDefault>(
+      [&calls](BadDefault value) {
+        ++calls;
+        return value.count;
+      },
+      check_defaults);
+  const auto expect_bad_default = [](const auto& result) {
+    REQUIRE_FALSE(result);
+    test_helpers::expect_one_issue(result.error(), IssueKind::violated_constraint,
+                                   "$.count");
+    CHECK(result.error().issues[0].from_default);
+    CHECK(result.error().message == "default $.count must be at least 1");
+    CHECK(result.error().model_message.empty());
+  };
+  expect_bad_default(scrydantic::decode<BadDefault>("{}", check_defaults));
+  expect_bad_default(scrydantic::decode<BadDefault>(view, check_defaults));
+  expect_bad_default(handler("{}"));
+  expect_bad_default(handler(view));
+  const auto supplied = handler(R"({"count":0})");
+  REQUIRE_FALSE(supplied);
+  CHECK_FALSE(supplied.error().issues[0].from_default);
+  CHECK(supplied.error().model_message == "$.count must be at least 1");
+  CHECK(calls == 0);
+  CHECK(handler(R"({"count":1})"));
+  CHECK(calls == 1);
+
+  initial = 3;
+  for (const auto text :
+       {"{}", R"({"nested":{},"skipped":null})", R"({"nested":{"count":1},"count":2})",
+        R"({"nested":{},"count":"bad"})"}) {
+    CAPTURE(text);
+    checks = {};
+    const auto result = scrydantic::decode<Request>(text, check_defaults);
+    if (std::string_view{text} == "{}") {
+      REQUIRE_FALSE(result);
+      CHECK(result.error().message ==
+            "default $.nested.skipped environment setting is invalid");
+      CHECK(result.error().model_message.empty());
+      continue;
+    }
+    REQUIRE(result);
+    CHECK_FALSE(result->flat.skipped);
+    CHECK(checks.member == 2);
+    CHECK(checks.inner == 2);
+    CHECK(checks.outer == 1);
+  }
+}
+
+TEST_CASE("failed recovery keeps client issues separate from invalid defaults") {
+  using namespace checked_defaults;
+  initial = 0;
+  checks = {};
+  int notices = 0;
+  const auto result = scrydantic::decode<Request>(
+      R"({"nested":{"count":1},"count":"bad","extra":false})", check_defaults,
+      [&](const scrydantic::Error& error) {
+        ++notices;
+        test_helpers::expect_one_issue(error, IssueKind::wrong_type, "$.count");
+        CHECK_FALSE(error.issues.front().from_default);
+      });
+  REQUIRE_FALSE(result);
+  CHECK(notices == 1);
+  const auto& error = result.error();
+  REQUIRE(error.issues.size() == 2);
+  CHECK(error.issues[0].kind == IssueKind::unknown_member);
+  CHECK_FALSE(error.issues[0].from_default);
+  CHECK(error.issues[1].kind == IssueKind::failed_check);
+  CHECK(error.issues[1].from_default);
+  CHECK(error.message.ends_with("default $.count environment setting is invalid"));
+  CHECK(error.model_message.empty());
+  CHECK(checks.member == 2);
+  CHECK(checks.inner == 1);
+  CHECK(checks.outer == 0);
+
+  const auto tools = scrydantic::bind<^^checked_defaults>(check_defaults);
+  REQUIRE(tools.size() == 2);
+  tool_calls = 0;
+  const auto rejected = tools[0].invoke("{}");
+  REQUIRE_FALSE(rejected);
+  CHECK(rejected.error().stage == scrydantic::ErrorStage::invalid_default);
+  CHECK(tool_calls == 0);
+  CHECK(tools[0].invoke(R"({"count":2})"));
+  CHECK(tool_calls == 1);
+  CHECK(tools[1].invoke("{}")->text == "0");
+  CHECK_FALSE(tools[1].invoke(R"({"count":0})"));
+}
+
+TEST_CASE("encode_checked validates once and preserves either JSON spelling") {
+  using namespace checked_defaults;
+  const auto bad = scrydantic::encode_checked(BadDefault{});
+  REQUIRE_FALSE(bad);
+  test_helpers::expect_one_issue(bad.error(), IssueKind::violated_constraint,
+                                 "$.count");
+  CHECK(scrydantic::encode_checked(BadDefault{.count = 1}));
+
+  struct Reply {
+    Policy policy;
+    scrydantic::Json raw;
+  };
+  Reply reply{.policy = {.count = 2, .skipped = {}}, .raw = {.text = "[ 1.0 ]"}};
+  checks = {};
+  const auto canonical = scrydantic::encode_checked(reply);
+  const auto verbatim = scrydantic::encode_verbatim_checked(reply);
+  REQUIRE(canonical);
+  REQUIRE(verbatim);
+  CHECK(checks.member == 2);
+  CHECK(checks.inner == 2);
+  CHECK(canonical->text == scrydantic::encode(reply).value().text);
+  CHECK(verbatim->text == scrydantic::encode_verbatim(reply).value().text);
+  CHECK(canonical->text != verbatim->text);
+  reply.policy.count = -1;
+  const auto rejected = scrydantic::encode_checked(reply);
+  REQUIRE_FALSE(rejected);
+  CHECK(rejected.error().message == "$.policy.count environment setting is invalid");
+  CHECK(rejected.error().model_message == "$.policy.count must be positive");
+
+  for (const auto& result :
+       {scrydantic::encode_checked(std::numeric_limits<double>::quiet_NaN()),
+        scrydantic::encode_checked(std::string{"\xFF"}),
+        scrydantic::encode_checked(scrydantic::Json{.text = "["})}) {
+    REQUIRE_FALSE(result);
+    CHECK(result.error().issues.empty());
+    CHECK(result.error().model_message.empty());
+    CHECK_FALSE(result.error().message.empty());
+  }
+}
+
+TEST_CASE("a failed default keeps its provenance in a full issue report") {
+  using namespace checked_defaults;
+  const auto expect = [](const auto& result, const std::size_t preceding,
+                         const std::string_view path) {
+    CAPTURE(preceding);
+    REQUIRE_FALSE(result);
+    const auto& error = result.error();
+    const bool full = preceding + 1 > scrydantic::max_issues;
+    CHECK(error.issues.size() == (full ? scrydantic::max_issues : preceding + 1));
+    CHECK(error.truncated == full);
+    CHECK(error.model_message.empty());
+    REQUIRE_FALSE(error.issues.empty());
+    const auto& last = error.issues.back();
+    CHECK(last.from_default);
+    CHECK(scrydantic::json_path(last.path) == path);
+    CHECK(std::ranges::count_if(error.issues, &scrydantic::Issue::from_default) == 1);
+    CHECK(error.message.contains("default " + std::string{path}));
+  };
+  int calls = 0;
+  const auto omitted = scrydantic::bind_handler<BadDefault>(
+      [&calls](BadDefault) { return ++calls; }, check_defaults);
+  const auto recovered = scrydantic::bind_handler<RecoveredDefault>(
+      [&calls](RecoveredDefault) { return ++calls; }, check_defaults);
+  for (const std::size_t preceding : {std::size_t{63}, std::size_t{64}}) {
+    const auto missing = with_unknown_keys(preceding, "");
+    const auto omitted_input = missing.substr(0, missing.size() - 2) + "}";
+    expect(scrydantic::decode<BadDefault>(omitted_input, check_defaults), preceding,
+           "$.count");
+    const auto tool = omitted(omitted_input);
+    expect(tool, preceding, "$.count");
+    CHECK(tool.error().stage == scrydantic::ErrorStage::invalid_default);
+
+    const auto bad = with_unknown_keys(preceding, R"("zcount":"x")");
+    expect(scrydantic::decode<RecoveredDefault>(bad, check_defaults), preceding,
+           "$.zcount");
+    const auto recovered_tool = recovered(bad);
+    expect(recovered_tool, preceding, "$.zcount");
+    CHECK(recovered_tool.error().stage == scrydantic::ErrorStage::invalid_default);
+  }
+  CHECK(calls == 0);
+
+  // A report that overflows stops decoding before any default is read.
+  const auto stopped = with_unknown_keys(70, "");
+  const auto early = omitted(stopped.substr(0, stopped.size() - 2) + "}");
+  REQUIRE_FALSE(early);
+  CHECK(early.error().stage == scrydantic::ErrorStage::arguments);
+  CHECK(early.error().truncated);
+  CHECK_FALSE(std::ranges::any_of(early.error().issues, &scrydantic::Issue::from_default));
+
+  // Without the failed default, a full report of input issues stays model-safe.
+  const auto ordinary =
+      scrydantic::decode<RecoveredDefault>(with_unknown_keys(70, R"("zcount":2)"));
+  REQUIRE_FALSE(ordinary);
+  CHECK(ordinary.error().issues.size() == scrydantic::max_issues);
+  CHECK(ordinary.error().truncated);
+  CHECK_FALSE(ordinary.error().model_message.empty());
+}
+
+TEST_CASE("a strict duplicate past a full issue report stays visible") {
+  using namespace checked_defaults;
+  struct Nested {
+    std::map<std::string, int> zvalues;
+  };
+  const auto input = with_unknown_keys(64, R"("zvalues":"{\"k\":1,\"k\":2}")");
+  const auto decoded = scrydantic::decode<Nested>(
+      input, {.coerce_structures = true, .reject_duplicate_keys = true});
+  REQUIRE_FALSE(decoded);
+  CHECK(decoded.error().issues.size() == scrydantic::max_issues);
+  CHECK(decoded.error().truncated);
+  CHECK(decoded.error().issues.back().kind == IssueKind::invalid_json);
+  CHECK(scrydantic::json_path(decoded.error().issues.back().path) == "$.zvalues");
 }

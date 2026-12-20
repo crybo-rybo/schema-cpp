@@ -5,6 +5,7 @@
 
 #include "mentions.hpp"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -345,5 +346,53 @@ static_assert(mentions(scrydantic::supported_value_diagnostic<BoundedEnum>(),
 static_assert(mentions(scrydantic::supported_value_diagnostic<HoldsWrapped>(),
                        "HoldsWrapped::wrapped: {anonymous}::Wrapped carries "
                        "scrydantic::transparent_t"));
+
+// Scrydantic-owned annotations need an explicit target, including bare naming rules.
+struct[[= scrydantic::camel_case]] MisplacedRule {};
+struct MisplacedRuleMember {
+  [[= scrydantic::camel_case]] int value;
+};
+[[ = scrydantic::tool{"Test"},
+   = scrydantic::camel_case ]] inline void misplaced_rule() {}
+static_assert(mentions(scrydantic::supported_value_diagnostic<MisplacedRule>(),
+                       "scrydantic::naming_rule"));
+static_assert(mentions(scrydantic::decodable_diagnostic<MisplacedRuleMember>(),
+                       "scrydantic::naming_rule"));
+static_assert(mentions(scrydantic::tools_diagnostic<^^misplaced_rule>(),
+                       "scrydantic::naming_rule"));
+
+enum class[[= scrydantic::rename_all{scrydantic::kebab_case}]] Palette12 {
+  pale_blue,
+  light_red,
+  green,
+  red[[= scrydantic::name{"red!"}]],
+  blue,
+  pale_green,
+  deep_blue,
+  deep_green,
+  yellow,
+  black,
+  white,
+  grey
+};
+static_assert(scrydantic::detail::find_enumerator<Palette12>("red!") == Palette12::red);
+static_assert(!scrydantic::detail::find_enumerator<Palette12>("red"));
+
+TEST_CASE("large enum lookup respects custom names and declaration order") {
+  constexpr std::array names{"pale-blue", "light-red",  "green",     "red!",
+                             "blue",      "pale-green", "deep-blue", "deep-green",
+                             "yellow",    "black",      "white",     "grey"};
+  for (std::size_t i = 0; i < names.size(); ++i) {
+    const auto decoded =
+        scrydantic::decode<Palette12>("\"" + std::string{names[i]} + "\"");
+    REQUIRE(decoded);
+    CHECK(*decoded == static_cast<Palette12>(i));
+  }
+  const auto rejected = scrydantic::decode<Palette12>(R"("grey!")");
+  REQUIRE_FALSE(rejected);
+  CHECK(rejected.error().message ==
+        "$ is not a declared enumerator; must be one of: pale-blue, light-red, green, "
+        "red!, blue, pale-green, deep-blue, deep-green, yellow, black, white, grey");
+}
 
 } // namespace

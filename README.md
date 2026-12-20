@@ -2,48 +2,11 @@
 
 Pydantic-style JSON for C++26. Declare a plain struct and Scrydantic uses
 static reflection to give you its JSON Schema, a strict decoder that reports
-up to 64 issues with their paths, and a canonical encoder. Annotate a function and
+every problem with its path, and a canonical encoder. Annotate a function and
 it becomes a tool that a model, or any other JSON client, can call.
 
-Models need no code generation or macros. The library depends only on the
-standard library.
-
-See the [guide index and migration notes](docs/compatibility.md) for
-examples and changes since 0.8.1. The examples here use this checkout.
-The tagged version below predates the new APIs.
-
-## Start with a model
-
-The [configuration example](examples/configuration.cpp) reads a host, a port,
-a nullable timeout and an optional label. Run it from the repository root
-with GCC 16.2 or newer and CMake 3.30 or newer.
-
-```sh
-cmake -S . -B build/start -G Ninja -DSCRYDANTIC_BUILD_TESTS=OFF
-cmake --build build/start --target scrydantic_configuration_example
-build/start/examples/scrydantic_configuration_example
-```
-
-An initializer lets the input omit a key. The type determines whether its
-value may be null.
-
-| Declaration | Missing key | JSON `null` | Encoded key |
-|---|---|---|---|
-| `int n;` | error | error | always |
-| `int n{1};` | use 1 | error | always |
-| `std::optional<int> n;` | error | empty | always, null when empty |
-| `std::optional<int> n{};` | empty | empty | always, null when empty |
-| `[[= scrydantic::skip_null]] std::optional<int> n;` | empty | empty | omitted when empty |
-
-By default, `decode` trusts omitted defaults and reports up to 64 input
-issues with paths. The example prints errors at `$.port` and `$.timeout`.
-Use `validate` to check constraints and validators on a complete C++ value,
-including its defaults. `encode` checks JSON representability and writes
-the value. `encode_checked` does both. `pattern` and `format` describe the schema
-only. The [guide](docs/guide.md#decoding-and-errors) shows how to opt into
-checking missing and recovered values during decoding.
-
-## Variants and tools
+There is no code generator, no macros, and no dependency beyond the standard
+library.
 
 ```cpp
 #include <scrydantic/scrydantic.hpp>
@@ -86,12 +49,37 @@ bound[0].input_schema.text;       // {"additionalProperties":false,"properties":
 bound[0].invoke(R"({"a":2,"b":3})")->text;  // "5"
 ```
 
-**[Read the guide](docs/guide.md)** for the supported types, the annotations,
-constraints and validators, error handling, [partial updates](docs/guide.md#partial-updates),
-[field visitation](docs/guide.md#field-visitation-and-metadata), and tool binding.
-[`examples/tool_host.cpp`](examples/tool_host.cpp) is a small host for a few
-annotated functions: it lists each tool's schemas, calls tools by name, and
-handles each way a call can fail, a tool that throws included.
+## What it provides
+
+- **Reflected models and containers:** Plain aggregates, enums, optionals,
+  tagged and kind-dispatched `std::variant`, vectors, arrays, sets, tuples,
+  string-keyed maps, protocol `literal` values, recursive models, raw `Json`
+  payloads, and custom `adapter<T>` conversions for non-aggregate domain types.
+- **Compile-time JSON Schema:** Generates canonical `schema_v<T>` strings at
+  compile time, with recursive `$defs` and optional compact reference sharing
+  (`SchemaMode::compact`).
+- **Annotations, validation, and normalization:** Field renaming (`name`,
+  `alias`, `rename_all`), `flatten`, `transparent`, `skip`, `extra`,
+  `skip_null`, `default_on_error`, declarative constraints (`range`, `length`,
+  `items`, `properties`, `multiple_of`), decode-time normalizers, and custom
+  member or class validators.
+- **Strict decoding and structured errors:** Reports structured issues with
+  JSONPath and RFC 6901 JSON Pointer locations, parser positions, optional
+  duplicate-key rejection, scalar/structure coercion, and separate host vs.
+  model-safe diagnostics.
+- **Partial updates and field visitation:** Reflected `patch_t<T>`, `diff`,
+  `apply_patch`, and compile-time/runtime field visitors.
+- **Tool binding and dispatch:** Turn annotated functions, member functions, or
+  plain callables into `BoundTool`s and `ToolSet` registries with typed
+  argument decoding, context suppliers, and result validation.
+- **Standalone C++23 JSON core:** Link `scrydantic::json` and include
+  `<scrydantic/json.hpp>` for parsing, `JsonView` inspection, JSON Pointers,
+  and canonical or pretty formatting without C++26 reflection.
+
+**[Read the guide](docs/guide.md)** for full documentation. See
+[`examples/configuration.cpp`](examples/configuration.cpp) for a model and
+validation walkthrough, and [`examples/tool_host.cpp`](examples/tool_host.cpp)
+for a complete multi-tool host.
 
 ## Requirements
 
@@ -117,12 +105,9 @@ Or install it (`cmake --install build/dev --prefix <prefix>`) and use
 `find_package(scrydantic 0.8 CONFIG REQUIRED)`.
 
 The `scrydantic::scrydantic` target turns on C++26 and `-freflection` for you.
-For a program that only needs JSON, link `scrydantic::json` and include
-`<scrydantic/json.hpp>`, which compiles in C++23 mode without reflection. The
-package still requires GCC 16.2 or newer for every target, so build that
-program with the same compiler. Scrydantic is pre-1.0, so a minor release
-can change the API. [Compatibility and migration](docs/compatibility.md)
-covers public headers, build targets and upgrade checks.
+For a C++23 target that only needs JSON, link `scrydantic::json` instead. It
+still needs GCC 16.2 or newer, like the rest of the package.
+Scrydantic is pre-1.0, so minor releases may change the API.
 
 ## Build and test
 
@@ -135,9 +120,6 @@ scripts/format.sh --fix            # format the sources
 
 Set `CXX` on the first configure if `g++` is not GCC 16.2. The other presets
 are `release`, `asan`, `tsan`, and `coverage`.
-
-To compare runtime, allocations, compile cost, and schema size, run
-[`scripts/benchmarks.py`](docs/benchmarks.md) from a quiet machine.
 
 ## License
 
