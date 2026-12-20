@@ -441,6 +441,17 @@ template <typename Variant, std::meta::info Alternative>
   }
 }
 
+template <typename Variant> consteval auto tag_readers() {
+  using reader = decode_result<Variant> (*)(json_node, const decode_cursor&);
+  name_lookup<reader, alternatives_v<Variant>.size()> index{};
+  template for (constexpr std::meta::info alternative : alternatives_v<Variant>) {
+    if constexpr (is_tagged_alternative(alternative)) {
+      index.insert(*tag_of(alternative), &read_alternative<Variant, alternative>);
+    }
+  }
+  return index;
+}
+
 template <typename Variant>
 [[nodiscard]] decode_result<Variant> read_tagged(const json_node view,
                                                  const decode_cursor& here) {
@@ -463,11 +474,19 @@ template <typename Variant>
   }
 
   const auto selected = discriminator.string();
-  template for (constexpr std::meta::info alternative : alternatives_v<Variant>) {
-    if constexpr (is_tagged_alternative(alternative)) {
-      if (selected == *tag_of(alternative)) {
-        return read_alternative<Variant, alternative>(view, here);
+  // On small variants direct calls cost less than an indirect function call.
+  if constexpr (alternatives_v<Variant>.size() <= 16) {
+    template for (constexpr std::meta::info alternative : alternatives_v<Variant>) {
+      if constexpr (is_tagged_alternative(alternative)) {
+        if (selected == *tag_of(alternative)) {
+          return read_alternative<Variant, alternative>(view, here);
+        }
       }
+    }
+  } else if (selected) {
+    static constexpr auto readers = tag_readers<Variant>();
+    if (const auto read = readers.find(*selected)) {
+      return (*read)(view, here);
     }
   }
   tag.report(IssueKind::unknown_tag,

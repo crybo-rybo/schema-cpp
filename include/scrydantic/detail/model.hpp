@@ -655,16 +655,54 @@ template <typename Enum>
 inline constexpr auto declared_enumerators_v =
     std::define_static_array(std::meta::enumerators_of(^^Enum));
 
+// Keep declaration order for schemas and diagnostics. Probe a half-full static table
+// using FNV-1a, then compare the actual names to resolve collisions. The longest
+// declared name bounds the work even on untrusted input.
+template <typename Value, std::size_t Capacity> struct name_lookup {
+  struct entry {
+    std::string_view name{};
+    std::optional<Value> value{};
+  };
+  std::array<entry, Capacity * 2 + 1> entries{};
+  std::size_t longest{};
+
+  [[nodiscard]] constexpr std::size_t slot(const std::string_view key) const noexcept {
+    std::uint32_t hash = 2166136261U;
+    for (const char ch : key) {
+      hash = (hash ^ static_cast<unsigned char>(ch)) * 16777619U;
+    }
+    auto i = hash % entries.size();
+    while (entries[i].value && entries[i].name != key) {
+      i = (i + 1) % entries.size();
+    }
+    return i;
+  }
+
+  consteval void insert(const std::string_view key, Value value) {
+    longest = std::max(longest, key.size());
+    entries[slot(key)] = {.name = key, .value = value};
+  }
+
+  [[nodiscard]] constexpr std::optional<Value>
+  find(const std::string_view key) const noexcept {
+    if (key.size() > longest) {
+      return std::nullopt;
+    }
+    return entries[slot(key)].value;
+  }
+};
+
 template <typename Enum>
 [[nodiscard]] constexpr std::optional<Enum>
 find_enumerator(const std::string_view name) noexcept {
-  template for (constexpr std::meta::info enumerator : declared_enumerators_v<Enum>) {
-    constexpr std::string_view json_name = json_name_of(enumerator);
-    if (name == json_name) {
-      return [:enumerator:];
+  static constexpr auto names = [] consteval {
+    name_lookup<Enum, declared_enumerators_v<Enum>.size()> index{};
+    template for (constexpr std::meta::info enumerator : declared_enumerators_v<Enum>) {
+      index.insert(json_name_of(enumerator), [:enumerator:]);
     }
-  }
-  return std::nullopt;
+    return index;
+  }();
+  return names.find(name);
 }
 
 // write_enum() keeps its own loop to splice compile-time quoted strings.
