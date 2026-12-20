@@ -335,7 +335,9 @@ struct Session {
 Decoding keeps the initializer. The member has no JSON key, schema entry,
 field descriptor or generated patch member. Both `diff` and `apply_patch`
 leave it alone. A matching key in the input follows the model's policy for
-unknown keys. Class validators still receive the entire object.
+unknown keys. Class validators still receive the entire object. Decoding still
+constructs the member, so a skipped `std::indirect` of its own class is the
+same compile-time error as an unskipped one. Use a `std::optional` around it.
 
 **Extension properties.** Use `extra` to keep properties that a newer
 producer added. The map holds exactly the unknown keys in the input, replacing

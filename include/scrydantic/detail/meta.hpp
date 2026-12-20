@@ -1172,7 +1172,9 @@ private:
                                  "infinite or cyclic and cannot be JSON");
     }
     constructing_.push_back(type);
-    for (const auto member : data_members_of(type)) {
+    // Decoding value-initializes every member, skipped state included, so an
+    // eager ownership edge through a skipped member still never ends.
+    for (const auto member : decodes() ? all_members_of(type) : data_members_of(type)) {
       const auto child = std::meta::type_of(member);
       if (kind_of(plain_type(child)) <= value_kind::enumeration) {
         continue;

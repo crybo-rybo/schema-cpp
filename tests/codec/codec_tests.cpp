@@ -13,6 +13,7 @@
 #include <limits>
 #include <memory>
 #include <memory_resource>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <scrydantic/annotations.hpp>
@@ -2056,6 +2057,18 @@ struct Endless {
   std::indirect<Endless> next;
 };
 
+// Decoding constructs skipped state too, so an eager edge through it is a cycle.
+struct SkippedEndless {
+  [[= scrydantic::skip]] std::indirect<SkippedEndless> next{};
+  int value{};
+};
+
+struct SkippedLazy {
+  [[= scrydantic::skip]] std::optional<std::indirect<SkippedLazy>> next{};
+  [[= scrydantic::skip]] std::shared_ptr<std::mutex> lock{};
+  int value{};
+};
+
 struct Pong;
 
 struct Ping {
@@ -2257,6 +2270,16 @@ static_assert(scrydantic::SupportedValue<std::indirect<recursive::Chain>>);
 
 static_assert(!scrydantic::SupportedValue<recursive::Endless>);
 static_assert(!scrydantic::Encodable<recursive::Endless>);
+static_assert(!scrydantic::Decodable<recursive::SkippedEndless>);
+static_assert(scrydantic::Encodable<recursive::SkippedEndless>);
+static_assert(scrydantic::Decodable<recursive::SkippedLazy>);
+static_assert(scrydantic::SupportedValue<recursive::SkippedLazy>);
+static_assert(
+    mentions(scrydantic::decodable_diagnostic<recursive::SkippedEndless>(),
+             "recursive::SkippedEndless::next: recursive::SkippedEndless contains "
+             "itself through no std::optional, std::vector, or variant alternative "
+             "after the first, so default-constructing it, as decoding does, never "
+             "ends"));
 static_assert(!scrydantic::SupportedValue<recursive::Ping>);
 static_assert(!scrydantic::SupportedValue<recursive::Halves>);
 // Encoding builds nothing, so a variant to encode may hold its later alternative.
