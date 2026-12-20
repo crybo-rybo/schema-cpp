@@ -18,6 +18,7 @@
 #include <scrydantic/detail/json_text.hpp>
 #include <scrydantic/detail/meta.hpp>
 #include <scrydantic/detail/model.hpp>
+#include <scrydantic/detail/validate.hpp>
 #include <scrydantic/error.hpp>
 #include <scrydantic/json.hpp>
 #include <string>
@@ -261,24 +262,28 @@ template <typename Root, std::meta::info Member, typename Owner>
     if constexpr (field.default_on_error) {
       decode_report trial{.options = parent.options(),
                           .on_recovery = parent.on_recovery()};
-      if (!read_member_value<Member, Value>(object.[:Member:], found,
-                                                             here.with_report(trial))) {
-        if (const auto on_recovery = trial.on_recovery) {
-          (*on_recovery)(decode_error(std::move(trial)));
-        }
-        if constexpr (field.omit_null) {
-          object.[:Member:].reset();
-        }
+      if (read_member_value<Member, Value>(object.[:Member:], found,
+                                                            here.with_report(trial))) {
+        return true;
       }
-      return true;
+      if (const auto on_recovery = trial.on_recovery) {
+        (*on_recovery)(decode_error(std::move(trial)));
+      }
+    } else {
+      return read_member_value<Member, Value>(object.[:Member:], found, here);
     }
-    return read_member_value<Member, Value>(object.[:Member:], found, here);
   }
+  // A failed recoverable read and an omitted key use the same fallback.
   if constexpr (field.omit_null) {
     object.[:Member:].reset();
   } else if constexpr (field.required) {
     here.report(IssueKind::missing_member, "is a required member");
     return false;
+  } else if constexpr (has_checks_v<Value> || !checked_constraints_v<Member>.empty() ||
+                       !validators_v<Member>.empty()) {
+    return parent.check_default([&] {
+      return validate_member<Root, Member>(object, parent, parent.depth() + 1);
+    });
   }
   return true;
 }

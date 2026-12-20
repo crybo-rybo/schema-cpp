@@ -35,7 +35,9 @@ By default, `decode` trusts omitted defaults and reports up to 64 input
 issues with paths. The example prints errors at `$.port` and `$.timeout`.
 Use `validate` to check constraints and validators on a complete C++ value,
 including its defaults. `encode` checks JSON representability and writes
-the value. `pattern` and `format` describe the schema only.
+the value. `encode_checked` does both. `pattern` and `format` describe the schema
+only. The [guide](docs/guide.md#decoding-and-errors) shows how to opt into
+checking missing and recovered values during decoding.
 
 ## Variants and tools
 

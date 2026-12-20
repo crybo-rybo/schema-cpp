@@ -123,6 +123,22 @@ public:
   }
   decode_cursor with_report(decode_report& report) const&& = delete;
 
+  // Mark only the issues added by checking this initializer. The original
+  // kind and path still identify the underlying failure.
+  template <typename Check> [[nodiscard]] bool check_default(Check check) const {
+    if (!options().validate_defaults) {
+      return true;
+    }
+    const auto start = report_->issues.size();
+    if (check()) {
+      return true;
+    }
+    for (std::size_t i = start; i < report_->issues.size(); ++i) {
+      report_->issues[i].from_default = true;
+    }
+    return false;
+  }
+
   [[nodiscard]] bool stopped() const noexcept { return report_->stopped; }
 
   [[nodiscard]] const DecodeOptions& options() const noexcept {
@@ -220,7 +236,12 @@ template <typename Reason>
 [[nodiscard]] std::string issue_lines(const decode_report& report, Reason reason_of) {
   auto text = std::views::iota(0UZ, report.issues.size()) |
               std::views::transform([&](const std::size_t index) {
-                return located(json_path(report.issues[index].path), reason_of(index));
+                const auto& issue = report.issues[index];
+                auto path = json_path(issue.path);
+                if (issue.from_default) {
+                  path.insert(0, "default ");
+                }
+                return located(path, reason_of(index));
               }) |
               std::views::join_with('\n') | std::ranges::to<std::string>();
   if (report.stopped) {
@@ -245,6 +266,11 @@ template <typename Reason>
               return host == report.host_reasons.end() ? report.issues[index].reason
                                                        : host->second;
             });
+  // The client cannot fix an application default. In a mixed report keep
+  // all issues for the host, without suggesting a retry to the model.
+  if (std::ranges::any_of(report.issues, &Issue::from_default)) {
+    model_text.clear();
+  }
   return Error{
       .message = std::move(host_text),
       .model_message = std::move(model_text),

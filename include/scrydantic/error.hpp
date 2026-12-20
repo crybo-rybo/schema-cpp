@@ -42,6 +42,8 @@ struct Issue {
   std::vector<PathSegment> path{};
   /// Sentence-tail reason (model-safe: schema/input words or validator model_message).
   std::string reason{};
+  /// The program supplied this value through a model initializer.
+  bool from_default{};
 
   [[nodiscard]] bool operator==(const Issue&) const = default;
 };

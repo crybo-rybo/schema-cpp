@@ -130,8 +130,7 @@ decode(const Json& json, const DecodeOptions& options = {},
   return decode<Type>(std::string_view{json.text}, options, on_recovery);
 }
 
-/// Checks constraints and validators on a program-built value (unlike decode(), checks
-/// defaulted members too; skips `pattern`).
+/// Checks constraints and validators on a complete value, including defaults.
 template <typename Type> [[nodiscard]] Status validate(const Type& value) {
   constexpr std::string_view problem = detail::encodable_diagnostic<Type>();
   static_assert(problem.empty(), problem);
@@ -140,6 +139,19 @@ template <typename Type> [[nodiscard]] Status validate(const Type& value) {
   } else {
     return detail::validate_root<std::remove_cvref_t<Type>>(value);
   }
+}
+
+/// Validates a complete value before writing canonical JSON.
+template <typename Type> [[nodiscard]] Result<Json> encode_checked(const Type& value) {
+  return scrydantic::validate(value).and_then(
+      [&] { return scrydantic::encode(value); });
+}
+
+/// Validates a complete value before writing JSON with verbatim Json payloads.
+template <typename Type>
+[[nodiscard]] Result<Json> encode_verbatim_checked(const Type& value) {
+  return scrydantic::validate(value).and_then(
+      [&] { return scrydantic::encode_verbatim(value); });
 }
 
 /// An aggregate with one independently omittable replacement per JSON field.

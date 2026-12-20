@@ -544,8 +544,8 @@ same:
 A member that `skip_null` applies to has no `default`. Its absence decodes as
 an empty optional, whatever its initializer.
 
-A default is the program's own value, so it is not checked against the
-member's constraints, as decoding does not check an absent member:
+By default, decoding trusts a member initializer when the key is absent.
+Its value can contradict the schema's constraints. For example,
 `[[= scrydantic::range{.min = 1}]] int count{};` has `"default":0` beside
 `"minimum":1`. Give such a member an initializer within its range, or none,
 which makes it required.
@@ -913,6 +913,35 @@ auto prefs = scrydantic::decode<Preferences>(text, {}, [](const scrydantic::Erro
 Like `ignore_unknown` and `DecodeOptions`, `default_on_error` does not change
 `encode`, `encode_verbatim`, `schema_v`, `input_schema_v`, or `fields_v`.
 
+**Checking defaults at runtime.** A model initializer might call a function,
+or a validator might depend on a value known only at runtime. With
+`validate_defaults`, a missing or recovered member goes through typed
+validation before the enclosing class checks run. A successfully supplied
+value goes through its usual checks just once.
+
+```cpp
+const scrydantic::DecodeOptions checked{.validate_defaults = true};
+auto prefs = scrydantic::decode<Preferences>(text, checked);
+if (!prefs) {
+  std::println("{}", prefs.error().message);
+}
+```
+
+This also works for parsed views and for arguments to `bind`, `make_tool`
+and `bind_handler`. An invalid fallback prevents the handler from running.
+The recovery callback still reports the rejected input. The returned error
+marks the initializer's issues with `from_default` and keeps their kinds
+and paths. Its `message` labels those issues with `default`. If an
+initializer fails, `model_message` stays empty even when the report also
+contains input errors. Use the individual issues to distinguish the two.
+
+Flattened members use the outer object's actual defaults. An omitted
+`skip_null` field is cleared. An entire nested object supplied by an
+initializer is validated as a complete C++ value. C++ function default
+arguments are different. Reflection cannot read their values, so an
+omitted parameter still uses the function's own default without checking
+it. Use a model initializer when the value needs checking.
+
 `Result<T>` is `std::expected<T, Error>`, and `Status` is `Result<void>`. Check
 a result before you use its value or its error. At `-O2`, GCC can give a false
 `-Wfree-nonheap-object` warning when you move the error out of a result that
@@ -1011,7 +1040,7 @@ status.error().message;
 `validate` goes through everything decoding goes through: optionals, vectors,
 arrays, maps, variants, nested and flattened members. It differs from decoding
 in two ways. It checks every member, including one that still holds its
-default, which decoding leaves unchecked when the input omits the member. And
+default, which decoding checks only with `validate_defaults`. And
 it checks a `float` or a `double` once, as the value it is, where decoding also
 checks the number as its text spelled it.
 
@@ -1020,6 +1049,28 @@ checks the number as its text spelled it.
 such as an enum value that is not a declared enumerator or a string that is not
 UTF-8, and it takes any type that `encode` takes. A type with no constraints
 and no validators is always valid, and the call compiles to nothing.
+
+**Checked encoding.** Use `encode_checked` to validate a complete value once
+and write canonical JSON on success. For a raw `Json` field,
+`encode_verbatim_checked` preserves its original spelling. Both return
+the original validation issues and model-safe message, or a host-side
+encoding error when the value cannot be written.
+
+```cpp
+struct Retry {
+  [[= scrydantic::range{.min = 1}]] int attempts{};
+  scrydantic::Json payload{.text = "{}"};
+};
+Retry retry{};
+auto rejected = scrydantic::encode_checked(retry); // $.attempts must be at least 1
+retry.attempts = 2;
+auto ok = scrydantic::encode_checked(retry);       // {"attempts":2,"payload":{}}
+retry.payload.text = "[";
+auto malformed = scrydantic::encode_checked(retry); // invalid JSON at $.payload
+```
+
+Ordinary `encode` and `encode_verbatim` still skip validators. Tool results
+keep their own error policy, with validation failures visible only to the host.
 
 ## Partial updates
 

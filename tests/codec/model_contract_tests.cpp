@@ -1,3 +1,4 @@
+#include <limits>
 // Compare operations on the same declarations. Keep their intentional
 // differences visible even as the defaults and encoding options evolve.
 #include <catch2/catch_message.hpp>
@@ -233,4 +234,211 @@ TEST_CASE("Schema hints, number spelling and raw payloads have distinct contract
   CHECK(std::holds_alternative<int>(again->n));
   CHECK(again->raw.text == input->raw.text);
 }
+constexpr scrydantic::DecodeOptions check_defaults{.validate_defaults = true};
+
+TEST_CASE("BadDefault can stop decoding and bound handlers at the initializer",
+          "[contract]") {
+  const auto view = JsonView::parse("{}");
+  REQUIRE(view);
+  int calls = 0;
+  const auto handler = scrydantic::bind_handler<BadDefault>(
+      [&calls](BadDefault value) {
+        ++calls;
+        return value.count;
+      },
+      check_defaults);
+  const auto expect_bad_default = [](const auto& result) {
+    REQUIRE_FALSE(result);
+    const auto& error = result.error();
+    REQUIRE(error.issues.size() == 1);
+    CHECK(error.issues[0].from_default);
+    CHECK(error.issues[0].kind == IssueKind::violated_constraint);
+    CHECK(scrydantic::json_path(error.issues[0].path) == "$.count");
+    CHECK(error.message == "default $.count must be at least 1");
+    CHECK(error.model_message.empty());
+  };
+  expect_bad_default(scrydantic::decode<BadDefault>("{}", check_defaults));
+  expect_bad_default(scrydantic::decode<BadDefault>(*view, check_defaults));
+  expect_bad_default(handler("{}"));
+  expect_bad_default(handler(*view));
+  const auto supplied = handler(R"({"count":0})");
+  REQUIRE_FALSE(supplied);
+  REQUIRE(supplied.error().issues.size() == 1);
+  CHECK_FALSE(supplied.error().issues[0].from_default);
+  CHECK(supplied.error().model_message == "$.count must be at least 1");
+  CHECK(calls == 0);
+  CHECK(handler(R"({"count":1})"));
+  CHECK(calls == 1);
+}
+
+struct Counters {
+  int member{};
+  int inner{};
+  int outer{};
+};
+Counters checks{};
+int initial{};
+int count_from_environment() { return initial; }
+scrydantic::Status positive(const int& value) {
+  ++checks.member;
+  if (value <= 0) {
+    return scrydantic::fail("must be positive", "environment setting is invalid");
+  }
+  return {};
+}
+
+struct Policy {
+  [[ = scrydantic::default_on_error, = scrydantic::check<&positive> ]] int count{
+      count_from_environment()};
+  [[ = scrydantic::skip_null, = scrydantic::check<&positive> ]] std::optional<int>
+      skipped{-1};
+  [[= scrydantic::validator]] scrydantic::Status valid() const {
+    ++checks.inner;
+    return {};
+  }
+};
+
+struct Request {
+  Policy nested{};
+  [[= scrydantic::flatten]] Policy flat;
+  [[= scrydantic::validator]] scrydantic::Status valid() const {
+    ++checks.outer;
+    return {};
+  }
+};
+
+TEST_CASE("Used defaults and supplied replacements each run checks once",
+          "[contract]") {
+  initial = 3;
+  for (const auto text :
+       {"{}", R"({"nested":{},"skipped":null})", R"({"nested":{"count":1},"count":2})",
+        R"({"nested":{},"count":"bad"})"}) {
+    CAPTURE(text);
+    checks = {};
+    const auto result = scrydantic::decode<Request>(text, check_defaults);
+    // An omitted nested object is validated as initialized, including its
+    // explicitly initialized optional. A decoded skip_null field is cleared.
+    if (std::string_view{text} == "{}") {
+      REQUIRE_FALSE(result);
+      CHECK(result.error().message ==
+            "default $.nested.skipped environment setting is invalid");
+      CHECK(result.error().model_message.empty());
+      continue;
+    }
+    REQUIRE(result);
+    CHECK_FALSE(result->flat.skipped);
+    CHECK(checks.member == 2);
+    CHECK(checks.inner == 2);
+    CHECK(checks.outer == 1);
+  }
+}
+
+TEST_CASE("A failed recovery keeps client issues separate from invalid defaults",
+          "[contract]") {
+  initial = 0;
+  checks = {};
+  int notices = 0;
+  const auto notify = [&](const scrydantic::Error& error) {
+    ++notices;
+    check_issue(error, IssueKind::wrong_type, "$.count");
+    CHECK_FALSE(error.issues.front().from_default);
+  };
+  const auto result = scrydantic::decode<Request>(
+      R"({"nested":{"count":1},"count":"bad","extra":false})", check_defaults, notify);
+  REQUIRE_FALSE(result);
+  CHECK(notices == 1);
+  const auto& error = result.error();
+  REQUIRE(error.issues.size() == 2);
+  CHECK(error.issues[0].kind == IssueKind::unknown_member);
+  CHECK_FALSE(error.issues[0].from_default);
+  CHECK(error.issues[1].kind == IssueKind::failed_check);
+  CHECK(error.issues[1].from_default);
+  CHECK(error.issues[1].reason == "must be positive");
+  CHECK(error.message.ends_with("default $.count environment setting is invalid"));
+  CHECK(error.model_message.empty());
+  CHECK(checks.member == 2);
+  CHECK(checks.inner == 1);
+  CHECK(checks.outer == 0);
+
+  int calls = 0;
+  const auto handler = scrydantic::bind_handler<Policy>(
+      [&calls](const Policy&) { ++calls; }, check_defaults);
+  CHECK_FALSE(handler(R"({"count":"bad"})"));
+  CHECK(calls == 0);
+  const auto trusted = scrydantic::decode<Policy>(R"({"count":"bad"})");
+  REQUIRE(trusted);
+  CHECK(trusted->count == 0);
+}
+
+TEST_CASE("Checked encoding validates once and preserves either JSON spelling",
+          "[contract]") {
+  const auto bad = scrydantic::encode_checked(BadDefault{});
+  REQUIRE_FALSE(bad);
+  check_issue(bad.error(), IssueKind::violated_constraint, "$.count");
+  CHECK(scrydantic::encode_checked(BadDefault{.count = 1}));
+
+  struct Reply {
+    Policy policy;
+    scrydantic::Json raw;
+  };
+  Reply reply{.policy = {.count = 2, .skipped = {}}, .raw = {.text = "[ 1.0 ]"}};
+  checks = {};
+  const auto canonical = scrydantic::encode_checked(reply);
+  const auto verbatim = scrydantic::encode_verbatim_checked(reply);
+  REQUIRE(canonical);
+  REQUIRE(verbatim);
+  CHECK(checks.member == 2);
+  CHECK(checks.inner == 2);
+  CHECK(canonical->text == scrydantic::encode(reply).value().text);
+  CHECK(verbatim->text == scrydantic::encode_verbatim(reply).value().text);
+  CHECK(canonical->text != verbatim->text);
+  reply.policy.count = -1;
+  const auto rejected = scrydantic::encode_checked(reply);
+  REQUIRE_FALSE(rejected);
+  CHECK(rejected.error().message == "$.policy.count environment setting is invalid");
+  CHECK(rejected.error().model_message == "$.policy.count must be positive");
+  CHECK(checks.member == 3);
+
+  for (const auto& result :
+       {scrydantic::encode_checked(std::numeric_limits<double>::quiet_NaN()),
+        scrydantic::encode_checked(std::string{"\xFF"}),
+        scrydantic::encode_checked(scrydantic::Json{.text = "["})}) {
+    REQUIRE_FALSE(result);
+    CHECK(result.error().issues.empty());
+    CHECK(result.error().model_message.empty());
+    CHECK_FALSE(result.error().message.empty());
+  }
+}
 } // namespace
+
+namespace contract_tools {
+
+inline int calls{};
+
+[[= scrydantic::tool{"Inspect a batch"}]] inline int inspect(BadDefault batch) {
+  ++calls;
+  return batch.count;
+}
+
+// The language applies this default at the call site. Reflection cannot
+// inspect it, even with validate_defaults enabled.
+[[= scrydantic::tool{"Use a function default"}]] inline int
+    function_default([[= scrydantic::range{.min = 1}]] int count = 0) {
+  return count;
+}
+} // namespace contract_tools
+
+TEST_CASE("Reflected tools check models but cannot inspect C++ default arguments",
+          "[contract]") {
+  const auto tools = scrydantic::bind<^^contract_tools>(check_defaults);
+  REQUIRE(tools.size() == 2);
+  contract_tools::calls = 0;
+  REQUIRE_FALSE(tools[0].invoke("{}"));
+  CHECK(contract_tools::calls == 0);
+  CHECK(tools[0].invoke(R"({"count":2})"));
+  CHECK(contract_tools::calls == 1);
+  const auto omitted = tools[1].invoke("{}");
+  REQUIRE(omitted);
+  CHECK(omitted->text == "0");
+  CHECK_FALSE(tools[1].invoke(R"({"count":0})"));
+}
