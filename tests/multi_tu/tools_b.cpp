@@ -32,6 +32,10 @@ std::vector<scrydantic::BoundTool<>> bind_capped_from_b() {
   return scrydantic::bind<^^echo_tools::capped>();
 }
 
+std::vector<scrydantic::BoundTool<>> bind_compact_from_b() {
+  return scrydantic::bind<^^echo_tools::capped, scrydantic::SchemaMode::compact>();
+}
+
 std::vector<scrydantic::BoundTool<>> bind_padded_from_b() {
   return scrydantic::bind<^^echo_tools::padded>();
 }

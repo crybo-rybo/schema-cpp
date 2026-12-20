@@ -2,11 +2,14 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <map>
+#include <memory>
 #include <optional>
 #include <scrydantic/codec.hpp>
 #include <scrydantic/json.hpp>
+#include <scrydantic/tools.hpp>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -154,9 +157,7 @@ static_assert(scrydantic::schema_v<Repeated<ScopedLeaf>, compact> ==
   return encoded->text;
 }
 
-template <typename Model> void check_equivalent() {
-  constexpr auto text = scrydantic::schema_v<Model, compact>;
-  constexpr auto inlined = scrydantic::schema_v<Model>;
+void check_equivalent(const std::string_view text, const std::string_view inlined) {
   REQUIRE(text.size() < inlined.size());
   const auto schema = JsonView::parse(text);
   REQUIRE(schema);
@@ -164,6 +165,10 @@ template <typename Model> void check_equivalent() {
   const auto definitions = schema->find("$defs");
   REQUIRE(definitions);
   CHECK(expanded(*schema, *definitions) == inlined);
+}
+
+template <typename Model> void check_equivalent() {
+  check_equivalent(scrydantic::schema_v<Model, compact>, scrydantic::schema_v<Model>);
 }
 
 } // namespace compact_schema
@@ -201,4 +206,128 @@ TEST_CASE("compact schemas preserve recursive roots and nested definitions") {
   const auto parsed = JsonView::parse(forest);
   REQUIRE(parsed);
   CHECK(parsed->to_json().text == forest);
+}
+
+namespace compact_schema {
+
+using Contacts = Repeated<Person>;
+struct Badge {
+  int age;
+};
+struct Session {
+  Badge badge;
+};
+
+struct Roster {
+  [[= scrydantic::tool{"Check both contacts"}]] Contacts
+      check(Contacts contacts) const {
+    return contacts;
+  }
+
+  [[= scrydantic::tool{"Clear all contacts"}]] scrydantic::Status clear() { return {}; }
+};
+
+} // namespace compact_schema
+
+template <>
+struct scrydantic::supplier<compact_schema::Badge, compact_schema::Session> {
+  static compact_schema::Badge supply(const compact_schema::Session& context) {
+    return context.badge;
+  }
+};
+
+namespace compact_schema::catalog {
+
+[[= scrydantic::tool{"Set the main contact"}]] inline scrydantic::Result<Contacts>
+    update([[= scrydantic::description{"Main contact"}]] Person first, Person second,
+           Badge badge, bool use_badge = true, bool reverse = false) {
+  if (reverse) {
+    std::swap(first, second);
+  }
+  if (use_badge) {
+    first.age = badge.age;
+  }
+  return Contacts{.first = std::move(first), .second = std::move(second)};
+}
+
+[[= scrydantic::tool{"Register a guest"}]] inline void
+    register_guest([[= scrydantic::description{"Guest"}]] Person first, Person second) {
+  static_cast<void>(first);
+  static_cast<void>(second);
+}
+
+} // namespace compact_schema::catalog
+
+TEST_CASE("compact tool schemas are self-contained and preserve parameter facts") {
+  using namespace compact_schema;
+  using Args = scrydantic::arguments_t<^^catalog::update, Session>;
+  static constexpr auto standard = scrydantic::describe<^^catalog, Session>();
+  static constexpr auto described = scrydantic::describe<^^catalog, compact, Session>();
+  static_assert(described[0].input_schema == scrydantic::input_schema_v<Args, compact>);
+  static_assert(described[0].output_schema == scrydantic::schema_v<Contacts, compact>);
+  static_assert(described[1].output_schema.empty());
+  CHECK(described[0].input_schema.contains("Main contact"));
+  CHECK(described[1].input_schema.contains("Guest"));
+  CHECK_FALSE(described[0].input_schema.contains(R"("badge")"));
+  CHECK(described[0].input_schema.contains(
+      R"("dependentRequired":{"reverse":["use_badge"]})"));
+
+  const auto tools = scrydantic::bind<^^catalog, compact, Session>();
+  REQUIRE(tools.size() == described.size());
+  for (std::size_t i = 0; i < tools.size(); ++i) {
+    CAPTURE(i);
+    CHECK(tools[i].input_schema.text == described[i].input_schema);
+    check_equivalent(described[i].input_schema, standard[i].input_schema);
+  }
+  REQUIRE(tools[0].output_schema);
+  CHECK(tools[0].output_schema->text == described[0].output_schema);
+  check_equivalent(described[0].output_schema, standard[0].output_schema);
+  CHECK_FALSE(tools[1].output_schema);
+
+  const Session session{.badge = {.age = 41}};
+  const auto plain = scrydantic::bind<^^catalog::update, Session>();
+  const auto text = R"({"first":{"name":"Ana"},"second":{"name":"Bea"}})";
+  const auto result = tools[0].invoke(session, text);
+  const auto control = plain[0].invoke(session, text);
+  REQUIRE(result);
+  REQUIRE(control);
+  CHECK(result->text == control->text);
+  CHECK(result->text ==
+        R"({"first":{"age":41,"name":"Ana"},"second":{"age":18,"name":"Bea"}})");
+  for (const auto invalid :
+       {R"({"first":{"name":""},"second":{"name":"Bea"}})",
+        R"({"first":{"name":"Ana"},"second":{"name":"Bea"},"reverse":true})"}) {
+    const auto failed = tools[0].invoke(session, invalid);
+    const auto expected = plain[0].invoke(session, invalid);
+    REQUIRE_FALSE(failed);
+    REQUIRE_FALSE(expected);
+    CHECK(failed.error().issues == expected.error().issues);
+  }
+}
+
+TEST_CASE("compact toolbox and typed tools infer the same input and output") {
+  using namespace compact_schema;
+  static constexpr auto described = scrydantic::describe<Roster, compact>();
+  static_assert(described[0].input_schema ==
+                scrydantic::input_schema_v<Contacts, compact>);
+  static_assert(described[0].output_schema == scrydantic::schema_v<Contacts, compact>);
+  static_assert(described[1].output_schema.empty());
+  const auto tools = scrydantic::bind<compact>(std::make_shared<Roster>());
+  REQUIRE(tools.size() == 2);
+  REQUIRE(tools[0].output_schema);
+  CHECK(tools[0].input_schema.text == described[0].input_schema);
+  CHECK(tools[0].output_schema->text == described[0].output_schema);
+  CHECK_FALSE(tools[1].output_schema);
+
+  const auto manual = scrydantic::make_tool<Contacts, compact>(
+      "check", "Check both contacts", [](Contacts contacts) { return contacts; });
+  REQUIRE(manual.output_schema);
+  CHECK(manual.input_schema.text == described[0].input_schema);
+  CHECK(manual.output_schema->text == described[0].output_schema);
+  const auto invalid = scrydantic::make_tool<Contacts, compact>(
+      "bad", "Return an invalid result", [](Contacts) { return Contacts{}; });
+  const auto failed =
+      invalid.invoke(R"({"first":{"name":"Ana"},"second":{"name":"Bea"}})");
+  REQUIRE_FALSE(failed);
+  CHECK(failed.error().model_message.empty());
 }

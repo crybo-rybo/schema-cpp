@@ -181,7 +181,7 @@ template <typename Args, typename Context = void, typename Handler>
 }
 
 /// Binds a callable with the input and output schemas inferred from its signature.
-template <typename Args, typename Context = void, typename Handler>
+template <typename Args, SchemaMode Mode, typename Context = void, typename Handler>
 [[nodiscard]] BoundTool<Context>
 make_tool(std::string_view name, std::string_view description, Handler&& handler,
           const DecodeOptions& options = {}) {
@@ -192,17 +192,25 @@ make_tool(std::string_view name, std::string_view description, Handler&& handler
     return detail::bind_descriptor<Context>(
         {.name = name,
          .description = description,
-         .input_schema = input_schema_v<Args>,
-         .output_schema = detail::output_schema_of<result>()},
+         .input_schema = input_schema_v<Args, Mode>,
+         .output_schema = detail::output_schema_of<result, Mode>()},
         std::move(invoke));
   } else {
     return {};
   }
 }
 
+template <typename Args, typename Context = void, typename Handler>
+[[nodiscard]] BoundTool<Context>
+make_tool(std::string_view name, std::string_view description, Handler&& handler,
+          const DecodeOptions& options = {}) {
+  return make_tool<Args, SchemaMode::standard, Context>(
+      name, description, std::forward<Handler>(handler), options);
+}
+
 /// Binds a `[[= scrydantic::tool{...}]]` function or namespace (defaulted `Tools`
 /// captures TU-local declarations at the call site).
-template <std::meta::info Entity, typename Context = void,
+template <std::meta::info Entity, SchemaMode Mode, typename Context = void,
           typename Tools = typename[:tools_of(Entity, ^^Context):]>
 [[nodiscard]] std::vector<BoundTool<Context>> bind(const DecodeOptions& options = {}) {
   constexpr std::string_view problem =
@@ -211,13 +219,20 @@ template <std::meta::info Entity, typename Context = void,
   if constexpr (!problem.empty()) {
     return {};
   } else {
-    return detail::bound_tools<Context>(Tools{}, std::shared_ptr<void>{}, options);
+    return detail::bound_tools<Context, Mode>(Tools{}, std::shared_ptr<void>{},
+                                              options);
   }
+}
+
+template <std::meta::info Entity, typename Context = void,
+          typename Tools = typename[:tools_of(Entity, ^^Context):]>
+[[nodiscard]] std::vector<BoundTool<Context>> bind(const DecodeOptions& options = {}) {
+  return bind<Entity, SchemaMode::standard, Context, Tools>(options);
 }
 
 /// Binds every `[[= scrydantic::tool{...}]]` member function of `toolbox` (returns
 /// empty if null; defaulted `Tools` captures TU-local declarations).
-template <typename Context = void, typename Toolbox,
+template <SchemaMode Mode, typename Context = void, typename Toolbox,
           typename Tools = typename[:toolbox_tools_of(^^Toolbox, ^^Context):]>
 [[nodiscard]] std::vector<BoundTool<Context>> bind(std::shared_ptr<Toolbox> toolbox,
                                                    const DecodeOptions& options = {}) {
@@ -229,29 +244,49 @@ template <typename Context = void, typename Toolbox,
     if (toolbox == nullptr) {
       return {};
     }
-    return detail::bound_tools<Context>(Tools{}, toolbox, options);
+    return detail::bound_tools<Context, Mode>(Tools{}, toolbox, options);
   }
+}
+
+template <typename Context = void, typename Toolbox,
+          typename Tools = typename[:toolbox_tools_of(^^Toolbox, ^^Context):]>
+[[nodiscard]] std::vector<BoundTool<Context>> bind(std::shared_ptr<Toolbox> toolbox,
+                                                   const DecodeOptions& options = {}) {
+  return bind<SchemaMode::standard, Context, Toolbox, Tools>(std::move(toolbox),
+                                                             options);
 }
 
 /// Returns compile-time ToolDescriptors for `Entity` without handlers (defaulted
 /// `Tools` captures TU-local declarations).
-template <std::meta::info Entity, typename Context = void,
+template <std::meta::info Entity, SchemaMode Mode, typename Context = void,
           typename Tools = typename[:tools_of(Entity, ^^Context):]>
 [[nodiscard]] constexpr auto describe() {
   constexpr std::string_view problem =
       detail::entity_tools_diagnostic<Entity, Context>("scrydantic::describe");
   static_assert(problem.empty(), problem);
-  return detail::tool_descriptors(Tools{});
+  return detail::tool_descriptors<Mode>(Tools{});
+}
+
+template <std::meta::info Entity, typename Context = void,
+          typename Tools = typename[:tools_of(Entity, ^^Context):]>
+[[nodiscard]] constexpr auto describe() {
+  return describe<Entity, SchemaMode::standard, Context, Tools>();
 }
 
 /// Returns compile-time ToolDescriptors for `Toolbox` without an instance or handlers
 /// (defaulted `Tools` captures TU-local declarations).
-template <typename Toolbox, typename Context = void,
+template <typename Toolbox, SchemaMode Mode, typename Context = void,
           typename Tools = typename[:toolbox_tools_of(^^Toolbox, ^^Context):]>
 [[nodiscard]] constexpr auto describe() {
   constexpr std::string_view problem = detail::toolbox_diagnostic<Toolbox, Context>();
   static_assert(problem.empty(), problem);
-  return detail::tool_descriptors(Tools{});
+  return detail::tool_descriptors<Mode>(Tools{});
+}
+
+template <typename Toolbox, typename Context = void,
+          typename Tools = typename[:toolbox_tools_of(^^Toolbox, ^^Context):]>
+[[nodiscard]] constexpr auto describe() {
+  return describe<Toolbox, SchemaMode::standard, Context, Tools>();
 }
 
 /// Move-only registry of uniquely named BoundTools with O(log N) lookup and dispatch.

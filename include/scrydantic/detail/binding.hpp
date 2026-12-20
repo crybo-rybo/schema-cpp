@@ -373,21 +373,24 @@ make_function_handler(std::shared_ptr<Object> object,
 }
 
 // Empty view for void/Status (no output schema).
-template <std::meta::info ResultType> consteval std::string_view output_schema_of() {
+template <std::meta::info ResultType, SchemaMode Mode>
+consteval std::string_view output_schema_of() {
   if constexpr (is_acknowledgment(ResultType)) {
     return {};
   } else {
-    return schema_v<typename[:plain_type(result_value_type(ResultType)):]>;
+    return schema_v<typename[:plain_type(result_value_type(ResultType)):], Mode>;
   }
 }
 
-template <typename Tool> [[nodiscard]] constexpr ToolDescriptor tool_descriptor() {
+template <typename Tool, SchemaMode Mode>
+[[nodiscard]] constexpr ToolDescriptor tool_descriptor() {
   return ToolDescriptor{
       .name = Tool::name,
       .description = Tool::description,
-      .input_schema = input_schema_v<function_arguments_t<typename Tool::binding>>,
+      .input_schema =
+          input_schema_v<function_arguments_t<typename Tool::binding>, Mode>,
       .output_schema =
-          output_schema_of<std::meta::return_type_of(Tool::binding::function)>(),
+          output_schema_of<std::meta::return_type_of(Tool::binding::function), Mode>(),
   };
 }
 
@@ -406,23 +409,23 @@ template <typename Context>
   };
 }
 
-template <typename Context, typename... Tools, typename Object>
+template <typename Context, SchemaMode Mode, typename... Tools, typename Object>
 [[nodiscard]] std::vector<BoundTool<Context>>
 bound_tools(tool_set<Tools...>, const std::shared_ptr<Object>& object,
             const DecodeOptions& options = {}) {
   std::vector<BoundTool<Context>> tools{};
   tools.reserve(sizeof...(Tools));
   (tools.push_back(bind_descriptor<Context>(
-       tool_descriptor<Tools>(),
+       tool_descriptor<Tools, Mode>(),
        make_function_handler<Tools, Context>(object, options))),
    ...);
   return tools;
 }
 
-template <typename... Tools>
+template <SchemaMode Mode, typename... Tools>
 [[nodiscard]] constexpr std::array<ToolDescriptor, sizeof...(Tools)>
 tool_descriptors(tool_set<Tools...>) {
-  return {tool_descriptor<Tools>()...};
+  return {tool_descriptor<Tools, Mode>()...};
 }
 
 // Host-only errors (no model_message) for invalid ToolSet setup.

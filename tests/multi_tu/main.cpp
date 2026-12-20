@@ -127,6 +127,8 @@ int main() {
   failures += is_twice(wrapped_twice_from_b, "quantity", "count") ? 0 : 1;
   failures += is_capped(bind_capped_from_a(), wrapped_capped_from_a, 9) ? 0 : 1;
   failures += is_capped(bind_capped_from_b(), wrapped_capped_from_b, 99) ? 0 : 1;
+  failures += is_capped(bind_compact_from_a(), wrapped_capped_from_a, 9) ? 0 : 1;
+  failures += is_capped(bind_compact_from_b(), wrapped_capped_from_b, 99) ? 0 : 1;
   failures += is_padded(bind_padded_from_a(), wrapped_padded_from_a, true) ? 0 : 1;
   failures += is_padded(bind_padded_from_b(), wrapped_padded_from_b, false) ? 0 : 1;
   return failures == 0 ? 0 : 1;

@@ -1253,6 +1253,29 @@ auto lenient = scrydantic::bind<^^weather>(
 lenient[0].invoke(R"({"city":"Oslo","days":"2"})"); // decodes days as 2
 ```
 
+**Compact tool schemas.** Pass `SchemaMode::compact` after the reflected
+function, namespace or argument type and before any context type. For example,
+using `Trip` from [Schemas](#schemas) gives the same compact input and output
+schemas through all three paths.
+
+```cpp
+namespace routes {
+[[= scrydantic::tool{"Reverse the trip"}]]
+inline Trip reverse(Trip trip) { return {trip.to, trip.from}; }
+}
+
+using scrydantic::SchemaMode::compact;
+static constexpr auto manifest = scrydantic::describe<^^routes, compact>();
+auto bound = scrydantic::bind<^^routes, compact>();
+auto manual = scrydantic::make_tool<Trip, compact>(
+    "reverse", "Reverse the trip", routes::reverse);
+```
+
+For a toolbox use `describe<Toolbox, compact>()` and `bind<compact>(box)`.
+Each input and each output is a separate document with its own local
+references. Suppliers, default arguments, validation and invocation work
+the same way in either mode.
+
 **Parameters.** A tool can take no parameters, any list of named parameters,
 which become the members of the argument object, or one aggregate, which is the
 argument object.
