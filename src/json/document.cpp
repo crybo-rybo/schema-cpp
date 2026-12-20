@@ -136,7 +136,14 @@ void* Arena::allocate_oversized(const std::size_t bytes) {
 
 void Arena::add_chunk(const std::size_t bytes) {
   const std::size_t size = std::max(next_chunk_, bytes);
-  next_chunk_ = std::min(size * 2U, max_chunk);
+  constexpr std::size_t initial_local_limit = 1024;
+  constexpr std::size_t large_estimate = 4096;
+  if (chunks_ == nullptr && capacity_ <= initial_local_limit && size > large_estimate) {
+    // First heap chunk was sized for the whole document; spill conservatively.
+    next_chunk_ = std::clamp(size / 2U, large_estimate, max_chunk);
+  } else {
+    next_chunk_ = std::min(size * 2U, max_chunk);
+  }
   void* const memory = ::operator new(sizeof(Chunk) + size);
   chunks_.reset(::new (memory) Chunk{.next = chunks_.release()});
   base_ = static_cast<char*>(memory) + sizeof(Chunk);
@@ -232,41 +239,68 @@ first_marked_byte(const std::uint64_t mask) noexcept {
   }
 }
 
+[[nodiscard]] std::size_t first_non_whitespace(const std::string_view text) noexcept {
+  std::size_t index = 0;
+  while (index < text.size() && is_whitespace(text[index])) {
+    ++index;
+  }
+  return index;
+}
+
+[[nodiscard]] bool is_value_start(const char character) noexcept {
+  return character == '{' || character == '[' || character == '"' || character == 't' ||
+         character == 'f' || character == 'n' || character == '-' ||
+         is_digit(character);
+}
+
 // Sizing for owning parses (input copy + nodes + unescaped strings in one chunk).
-[[nodiscard]] std::size_t first_chunk_for_owned(const std::size_t size) noexcept {
+[[nodiscard]] std::size_t first_chunk_for_owned(const std::size_t size,
+                                                const bool container) noexcept {
   constexpr std::size_t smallest = 128;
+  constexpr std::size_t scalar_slack = 32;
   constexpr std::size_t small_limit = 256;
   constexpr std::size_t medium_limit = std::size_t{512} << 10U;
   constexpr std::size_t slack = std::size_t{64} << 10U;
+  if (!container) {
+    return size + scalar_slack;
+  }
   if (size <= small_limit) {
     return std::max(size * 5U, smallest);
   }
   if (size <= medium_limit) {
-    return (size * 4U) + 64U;
+    return ((size * 17U) / 4U) + 64U;
   }
   return size + slack;
 }
 
 [[nodiscard]] std::size_t next_chunk_for_owned(const std::size_t size,
-                                               const std::size_t first) noexcept {
+                                               const std::size_t first,
+                                               const bool container) noexcept {
+  constexpr std::size_t scalar_step = 256;
   constexpr std::size_t medium_limit = std::size_t{512} << 10U;
   constexpr std::size_t large_step = std::size_t{64} << 10U;
-  constexpr std::size_t max_step = std::size_t{1} << 20U;
+  constexpr std::size_t max_step = std::size_t{256} << 10U;
+  if (!container) {
+    return scalar_step;
+  }
   if (size > medium_limit) {
     return large_step;
   }
-  return std::clamp(first / 2U, std::size_t{256}, max_step);
+  return std::clamp(first / 4U, scalar_step, max_step);
 }
 
 // Sizing for borrowed parses (input is not copied; local stack handles small inputs).
-[[nodiscard]] std::size_t first_chunk_for_borrowed(const std::size_t size) noexcept {
+[[nodiscard]] std::size_t first_chunk_for_borrowed(const std::size_t size,
+                                                   const bool container) noexcept {
   constexpr std::size_t smallest = 512;
   constexpr std::size_t largest = std::size_t{1} << 20U;
-  constexpr std::size_t scale = 3U;
-  if (size >= largest / scale) {
+  if (!container) {
+    return smallest;
+  }
+  if (size >= (largest * 2U) / 7U) {
     return largest;
   }
-  return std::max(size * scale, smallest);
+  return std::max(((size * 7U) / 2U) + 64U, smallest);
 }
 
 [[nodiscard]] std::string_view stored_text(Arena& arena, const char* const first,
@@ -365,7 +399,8 @@ template <typename T, std::size_t InlineCapacity> class ScratchStack {
   static_assert(alignof(T) <= alignof(std::max_align_t));
 
 public:
-  ScratchStack() noexcept = default;
+  // User-provided so value-initialization never zero-fills `local_`.
+  ScratchStack() noexcept {} // NOLINT(modernize-use-equals-default)
   ~ScratchStack() noexcept { ::operator delete(heap_); }
   ScratchStack(const ScratchStack&) = delete;
   ScratchStack& operator=(const ScratchStack&) = delete;
@@ -412,7 +447,8 @@ public:
 
 private:
   void grow(const std::size_t needed) {
-    const std::size_t next_cap = std::max(needed, capacity_ * 2U);
+    const std::size_t scale = heap_ == nullptr ? 4U : 2U;
+    const std::size_t next_cap = std::max(needed, capacity_ * scale);
     auto* const next = static_cast<T*>(::operator new(next_cap * sizeof(T)));
     if (size_ != 0) {
       std::uninitialized_copy_n(data_, size_, next);
@@ -518,11 +554,11 @@ struct Workspace {
 
   Arena* arena;
   // Stacks of open container items; finished containers pop their tail slice.
-  ScratchStack<Value, 32> values{};
-  ScratchStack<Member, 32> members{};
-  ScratchStack<std::uint32_t, 32> order{};
+  ScratchStack<Value, 16> values;
+  ScratchStack<Member, 16> members;
+  ScratchStack<std::uint32_t, 32> order;
   // Scratch buffer for unescaping a string.
-  ScratchStack<char, 256> text{};
+  ScratchStack<char, 128> text;
 };
 
 // Shared recursive-descent grammar for parser (Build=true) and allocation-free
@@ -1614,10 +1650,16 @@ bool parse_scalar(const std::string_view text, Value& out) {
 }
 
 std::expected<Document, Rejection> parse(const std::string_view text) {
-  if (text.empty()) {
-    return std::unexpected(Rejection{.fault = Fault::empty_input, .offset = 0});
+  const std::size_t first = first_non_whitespace(text);
+  if (first == text.size()) {
+    return std::unexpected(Rejection{.fault = Fault::empty_input, .offset = first});
   }
-  Arena arena{first_chunk_for_owned(text.size())};
+  const char lead = text[first];
+  if (!is_value_start(lead)) {
+    return std::unexpected(Rejection{.fault = Fault::expected_value, .offset = first});
+  }
+  const bool container = lead == '{' || lead == '[';
+  Arena arena{first_chunk_for_owned(text.size(), container)};
   // Copy input once into the arena so source spans and unescaped strings borrow it.
   const std::string_view owned =
       stored_text(arena, text.data(), text.data() + text.size());
@@ -1911,11 +1953,17 @@ struct DestroyHeader {
 
 std::expected<std::pair<const Value*, json_document_header*>, Rejection>
 parse_shared(const std::string_view text) {
-  if (text.empty()) {
-    return std::unexpected(Rejection{.fault = Fault::empty_input, .offset = 0});
+  const std::size_t first = first_non_whitespace(text);
+  if (first == text.size()) {
+    return std::unexpected(Rejection{.fault = Fault::empty_input, .offset = first});
   }
-  const std::size_t first_cap = first_chunk_for_owned(text.size());
-  const std::size_t next_cap = next_chunk_for_owned(text.size(), first_cap);
+  const char lead = text[first];
+  if (!is_value_start(lead)) {
+    return std::unexpected(Rejection{.fault = Fault::expected_value, .offset = first});
+  }
+  const bool container = lead == '{' || lead == '[';
+  const std::size_t first_cap = first_chunk_for_owned(text.size(), container);
+  const std::size_t next_cap = next_chunk_for_owned(text.size(), first_cap, container);
   void* const raw = ::operator new(sizeof(json_document_header) + first_cap);
   std::unique_ptr<json_document_header, DestroyHeader> header{
       ::new (raw) json_document_header{}};
@@ -1937,7 +1985,10 @@ parse_shared(const std::string_view text) {
 
 std::expected<json_node, json_parse_error>
 json_input::parse(const std::string_view text) & {
-  json::Arena arena{json::first_chunk_for_borrowed(text.size()), local_};
+  const std::size_t first = json::first_non_whitespace(text);
+  const bool container =
+      first < text.size() && (text[first] == '{' || text[first] == '[');
+  json::Arena arena{json::first_chunk_for_borrowed(text.size(), container), local_};
   json::Workspace workspace{arena};
   json::Reader<true> reader{text, &workspace};
   if (!reader.document(root_)) {

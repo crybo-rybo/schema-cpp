@@ -666,15 +666,17 @@ TEST_CASE("json_node wraps JsonRef and exposes contiguous element/member spans")
   const auto document = JsonView::parse(R"({"a":[10,20],"b":{"k":"v"}})");
   REQUIRE(document);
   const core::json_node root{*document};
-  REQUIRE(root.members().size() == 2);
-  CHECK(root.members()[0].key == "a");
-  CHECK(root.members()[1].key == "b");
+  const auto root_members = root.members();
+  REQUIRE(root_members.size() == 2);
+  CHECK(root_members[0].key == "a");
+  CHECK(root_members[1].key == "b");
 
   const auto members = document->members();
   const auto [first_key, first_ref] = *members.begin();
   CHECK(first_key == "a");
   const core::json_node from_ref{first_ref};
-  REQUIRE(from_ref.elements().size() == 2);
-  CHECK(from_ref.elements()[0].unsigned_integer() == 10U);
-  CHECK(from_ref.elements()[1].unsigned_integer() == 20U);
+  const auto elems = from_ref.elements();
+  REQUIRE(elems.size() == 2);
+  CHECK(elems[0].unsigned_integer() == 10U);
+  CHECK(elems[1].unsigned_integer() == 20U);
 }

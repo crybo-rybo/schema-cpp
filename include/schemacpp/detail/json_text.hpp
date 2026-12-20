@@ -119,7 +119,8 @@ using Chunks = std::unique_ptr<Chunk, ReleaseChunks>;
 // input text and this nonmoving storage. It can never become a public JsonView.
 class json_input {
 public:
-  json_input() noexcept = default;
+  // User-provided so value-initialization never zero-fills `local_`.
+  json_input() noexcept {} // NOLINT(modernize-use-equals-default)
   json_input(const json_input&) = delete;
   json_input& operator=(const json_input&) = delete;
 
