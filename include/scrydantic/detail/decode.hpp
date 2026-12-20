@@ -114,16 +114,19 @@ template <typename Integer>
     }
     return static_cast<Integer>(value);
   };
-  if (const auto value = view.signed_integer()) {
-    return narrow(*value);
+  // Test the kind before extracting the payload. GCC can then elide the
+  // optional temporaries, just as it does for floating-point conversions.
+  switch (view.kind()) {
+  case JsonKind::signed_integer:
+    return narrow(*view.signed_integer());
+  case JsonKind::unsigned_integer:
+    return narrow(*view.unsigned_integer());
+  default:
+    if (const json_node spelled = spelled_scalar(view, here)) {
+      return read_integer<Integer>(spelled, here);
+    }
+    return here.fail(IssueKind::wrong_type, "must be an integer");
   }
-  if (const auto value = view.unsigned_integer()) {
-    return narrow(*value);
-  }
-  if (const json_node spelled = spelled_scalar(view, here)) {
-    return read_integer<Integer>(spelled, here);
-  }
-  return here.fail(IssueKind::wrong_type, "must be an integer");
 }
 
 template <typename Float>
