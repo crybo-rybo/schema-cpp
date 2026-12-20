@@ -360,6 +360,25 @@ TEST_CASE("reflected codec", "[codec]") {
   measure(
       "encode_verbatim", text.text.size(),
       [&] { return scrydantic::encode_verbatim(conversation); }, encoded);
+  std::string buffer{};
+  buffer.reserve(text.text.size());
+  const auto appended = [&](const auto& status) {
+    return status && buffer == text.text;
+  };
+  measure(
+      "encode_into", text.text.size(),
+      [&] {
+        buffer.clear();
+        return scrydantic::encode_into(conversation, buffer);
+      },
+      appended);
+  measure(
+      "encode_verbatim_into", text.text.size(),
+      [&] {
+        buffer.clear();
+        return scrydantic::encode_verbatim_into(conversation, buffer);
+      },
+      appended);
   measure(
       "decode from text", text.text.size(),
       [&] { return scrydantic::decode<bench::Conversation>(text); }, decoded);

@@ -45,7 +45,9 @@ Catch2 filters also work, for example
 The runtime cases cover a 100-message conversation, out-of-order keys, raw JSON,
 tool arguments, 1,000 native or quoted doubles with and without constraints,
 1,000 bad values hitting the issue cap, a 64-field object and a 64-value enum.
-View cases reuse an existing document. The two direct tool calls use
+View cases reuse an existing document. The two `_into` encoders clear and
+reuse a buffer reserved to the canonical conversation size. The ordinary
+encoders create a fresh string. The two direct tool calls use
 prebuilt text to exclude a fresh copy of the input on every invocation.
 Earlier benchmarks constructed an owning `Json` during these operations.
 The patch cases replace 8 bytes or 256 KiB into an empty record and edit a
@@ -69,8 +71,14 @@ No timing threshold decides whether the tests pass.
 
 ## CI results
 
-After the release tests pass, the CI job runs the same command and adds the
-tables to its summary. Download the `benchmarks-<sha>` artifact from the run,
+After the release tests pass, the CI job adds both the lightweight visitor
+and compact schema probes. To reproduce all its tables locally, run
+
+```sh
+scripts/benchmarks.py --visitor for_each_key_value --schema-arg scrydantic::SchemaMode::compact
+```
+
+CI includes the tables in the job summary. Download the `benchmarks-<sha>` artifact from the run,
 extract `measurements.json` and compare it with a second report using
 `--compare`. For pull requests the revision is GitHub's tested merge commit.
 Check the CPU and compiler in both reports before comparing different runners.

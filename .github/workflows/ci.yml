@@ -76,7 +76,7 @@ jobs:
           python3 -B -m unittest discover -s tests/benchmarks
           # Trust only the mounted Actions checkout while recording Git metadata.
           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE"
-          scripts/benchmarks.py | tee -a "$GITHUB_STEP_SUMMARY"
+          scripts/benchmarks.py --visitor for_each_key_value --schema-arg scrydantic::SchemaMode::compact | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: matrix.preset == 'release'
         continue-on-error: true
