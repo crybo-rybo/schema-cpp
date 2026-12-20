@@ -261,6 +261,19 @@ TEST_CASE("a formatted number is the spelling the canonical writer gives it") {
   }
 }
 
+TEST_CASE("canonical append keeps keys and strings alive when reading its own buffer") {
+  const std::string payload = R"({"b":"a long unescaped string","a":1.00})";
+  const std::string canonical = R"({"a":1,"b":"a long unescaped string"})";
+  std::string output = "prefix" + payload;
+  CHECK(core::append_canonical_json(output, std::string_view{output}.substr(6)) ==
+        core::json_validity::valid);
+  CHECK(output == "prefix" + payload + canonical);
+  output = payload;
+  CHECK(core::append_canonical_json(output, output, scrydantic::max_json_depth) ==
+        core::json_validity::too_deep);
+  CHECK(output == payload);
+}
+
 TEST_CASE("appending canonical JSON leaves the output alone on a rejection") {
   using core::json_validity;
   std::string output{"prefix:"};

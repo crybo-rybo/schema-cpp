@@ -77,6 +77,8 @@ public:
   }
   [[nodiscard]] std::string_view source() const noexcept { return value_->source(); }
   [[nodiscard]] Json to_json() const;
+  [[nodiscard]] json_validity append_canonical(std::string& output,
+                                               std::size_t depth) const;
 
   [[nodiscard]] json_node at(const std::size_t index) const noexcept {
     return json_node{&value_->elements()[index]};
@@ -102,7 +104,7 @@ using Chunks = std::unique_ptr<Chunk, ReleaseChunks>;
 
 } // namespace json
 
-// Scratch space for one synchronous typed decode. The node borrows both the
+// Scratch space for one synchronous parse. The node borrows both the
 // input text and this nonmoving storage. It can never become a public JsonView.
 class json_input {
 public:

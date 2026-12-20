@@ -5,6 +5,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <scrydantic/detail/json_text.hpp>
 #include <scrydantic/json.hpp>
 #include <string>
@@ -34,16 +35,31 @@ json_validity check_json(const std::string_view input,
 
 json_validity append_canonical_json(std::string& output, const std::string_view text,
                                     const std::size_t depth) {
-  const auto document = json::parse(text);
+  // Unescaped strings and keys borrow text until the writer finishes.
+  json_input input;
+  const auto document = input.parse(text);
   if (!document) {
     return json_validity::invalid;
   }
-  // Measured on the document, not while reading the text: the text may nest
-  // deeper in a member that a later one of the same key replaces.
-  if (depth + json::nesting(*document) > max_json_depth) {
+  const std::less<const char*> less{};
+  if (!less(text.data(), output.data()) &&
+      less(text.data(), output.data() + output.size())) [[unlikely]] {
+    std::string buffer;
+    const auto validity = document->append_canonical(buffer, depth);
+    output.append(buffer);
+    return validity;
+  }
+  return document->append_canonical(output, depth);
+}
+
+json_validity json_node::append_canonical(std::string& output,
+                                          const std::size_t depth) const {
+  // Only the surviving members contribute to the output depth. Duplicates
+  // that were discarded can be deeper than the canonical value.
+  if (depth + json::nesting(*value_) > max_json_depth) {
     return json_validity::too_deep;
   }
-  json::write(*document, output);
+  json::write(*value_, output);
   return json_validity::valid;
 }
 
