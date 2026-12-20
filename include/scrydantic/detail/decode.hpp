@@ -730,7 +730,8 @@ template <typename Type>
   const json_node input{view};
   if (options.reject_duplicate_keys) {
     if (const auto error = input.duplicate_error()) {
-      return std::unexpected(invalid_json_error("JSON input was rejected", *error));
+      return Result<Type>{std::unexpect,
+                          invalid_json_error("JSON input was rejected", *error)};
     }
   }
   decode_report report{.options = options, .on_recovery = on_recovery};
