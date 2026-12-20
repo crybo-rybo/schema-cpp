@@ -6,13 +6,13 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
-#include <scrydantic/detail/json_text.hpp>
-#include <scrydantic/json.hpp>
+#include <schemacpp/detail/json_text.hpp>
+#include <schemacpp/json.hpp>
 #include <string>
 #include <string_view>
 #include <utility>
 
-namespace scrydantic {
+namespace schemacpp {
 
 bool is_valid_json(const std::string_view text) noexcept {
   return detail::json::validate(text);
@@ -24,9 +24,9 @@ std::string format_json_number(const double value) {
   return text;
 }
 
-} // namespace scrydantic
+} // namespace schemacpp
 
-namespace scrydantic::detail {
+namespace schemacpp::detail {
 
 json_validity check_json(const std::string_view input,
                          const std::size_t depth) noexcept {
@@ -141,4 +141,4 @@ Json pretty_json(Json compact, const std::size_t indent) {
   return Json{.text = std::move(output)};
 }
 
-} // namespace scrydantic::detail
+} // namespace schemacpp::detail

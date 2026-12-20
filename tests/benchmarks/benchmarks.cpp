@@ -1,14 +1,14 @@
 // Throughput of the JSON core, the reflected codec, and bound tool calls on one
 // representative document: a conversation of tagged content blocks, strings,
 // whole and fractional numbers, enums, optionals, and opaque JSON payloads. It
-// is read in two spellings: canonical, as Scrydantic writes it, and as another
+// is read in two spellings: canonical, as schemacpp writes it, and as another
 // writer might send it, with keys out of order and spaces between tokens, which
 // is the text that makes the parser sort.
 //
 // Numbers are only meaningful from an optimized build:
 //
 //   cmake --preset release && cmake --build --preset release
-//   build/release/tests/scrydantic_benchmarks
+//   build/release/tests/schemacpp_benchmarks
 //
 // Catch2's benchmark options apply, such as --benchmark-samples 200, and a
 // test name or tag selects a subset: [json], [codec], or [tools].
@@ -21,7 +21,7 @@
 #include <cstdint>
 #include <format>
 #include <optional>
-#include <scrydantic/scrydantic.hpp>
+#include <schemacpp/schemacpp.hpp>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -29,19 +29,19 @@
 
 namespace bench {
 
-struct[[= scrydantic::tag{"text"}]] Text {
+struct[[= schemacpp::tag{"text"}]] Text {
   std::string text{};
 };
 
-struct[[= scrydantic::tag{"tool_call"}]] ToolCall {
-  scrydantic::Json arguments{};
+struct[[= schemacpp::tag{"tool_call"}]] ToolCall {
+  schemacpp::Json arguments{};
   std::string id{};
   std::string name{};
 };
 
-struct[[= scrydantic::tag{"tool_result"}]] ToolResult {
+struct[[= schemacpp::tag{"tool_result"}]] ToolResult {
   bool is_error{};
-  scrydantic::Json result{};
+  schemacpp::Json result{};
   std::string tool_call_id{};
 };
 
@@ -100,12 +100,12 @@ struct Route {
 
 namespace bench_tools {
 
-[[= scrydantic::tool{"Add two integers"}]] inline std::int64_t add(std::int64_t left,
-                                                                   std::int64_t right) {
+[[= schemacpp::tool{"Add two integers"}]] inline std::int64_t add(std::int64_t left,
+                                                                  std::int64_t right) {
   return left + right;
 }
 
-[[= scrydantic::tool{"Reverse a route"}]] inline bench::Route
+[[= schemacpp::tool{"Reverse a route"}]] inline bench::Route
     reverse(bench::Route route) {
   return bench::Route{.points = {route.points.rbegin(), route.points.rend()},
                       .name = route.name};
@@ -118,27 +118,27 @@ namespace {
 // 100 messages of three blocks each: about 33 KB of canonical JSON.
 constexpr std::size_t message_count = 100;
 
-[[nodiscard]] const scrydantic::Json& conversation_text() {
+[[nodiscard]] const schemacpp::Json& conversation_text() {
   static const auto text =
-      scrydantic::encode(bench::make_conversation(message_count)).value();
+      schemacpp::encode(bench::make_conversation(message_count)).value();
   return text;
 }
 
 // Appends the value `view` shows with each object's members in reverse key
 // order and a space after every ':' and ','.
-void append_unordered(std::string& text, const scrydantic::JsonView& view) {
+void append_unordered(std::string& text, const schemacpp::JsonView& view) {
   switch (view.kind()) {
-  case scrydantic::JsonKind::object:
+  case schemacpp::JsonKind::object:
     text += '{';
     for (std::size_t index = view.size(); index > 0; --index) {
       const auto key = *view.key_at(index - 1);
-      text += scrydantic::escape_json_string(key) + ": ";
+      text += schemacpp::escape_json_string(key) + ": ";
       append_unordered(text, *view.find(key));
       text += index > 1 ? ", " : "";
     }
     text += '}';
     break;
-  case scrydantic::JsonKind::array:
+  case schemacpp::JsonKind::array:
     text += '[';
     for (std::size_t index = 0; index < view.size(); ++index) {
       text += index > 0 ? ", " : "";
@@ -154,11 +154,11 @@ void append_unordered(std::string& text, const scrydantic::JsonView& view) {
 
 // The conversation as a writer that neither sorts keys nor omits whitespace
 // spells it.
-[[nodiscard]] const scrydantic::Json& unordered_conversation_text() {
-  static const scrydantic::Json text = [] {
-    scrydantic::Json unordered{};
+[[nodiscard]] const schemacpp::Json& unordered_conversation_text() {
+  static const schemacpp::Json text = [] {
+    schemacpp::Json unordered{};
     append_unordered(unordered.text,
-                     scrydantic::JsonView::parse(conversation_text()).value());
+                     schemacpp::JsonView::parse(conversation_text()).value());
     return unordered;
   }();
   return text;
@@ -175,7 +175,7 @@ struct Plain {
 };
 
 struct Constrained {
-  [[= scrydantic::range{.min = 0, .max = 100}]] double x;
+  [[= schemacpp::range{.min = 0, .max = 100}]] double x;
 };
 
 constexpr std::size_t number_count = 1000;
@@ -193,18 +193,18 @@ std::string repeated_array(const std::string_view element) {
 
 template <typename Row> void numbers(const std::string& name, const bool quoted) {
   const auto text = repeated_array(quoted ? R"({"x":"2.75"})" : R"({"x":2.75})");
-  const auto view = scrydantic::JsonView::parse(text).value();
-  const scrydantic::DecodeOptions options{.coerce_scalars = quoted};
+  const auto view = schemacpp::JsonView::parse(text).value();
+  const schemacpp::DecodeOptions options{.coerce_scalars = quoted};
   const auto check = [](const auto& rows) {
     return rows && rows->size() == number_count &&
            std::ranges::all_of(*rows, [](const Row& row) { return row.x == 2.75; });
   };
   measure(
       name + ", text",
-      [&] { return scrydantic::decode<std::vector<Row>>(text, options); }, check);
+      [&] { return schemacpp::decode<std::vector<Row>>(text, options); }, check);
   measure(
       name + ", view",
-      [&] { return scrydantic::decode<std::vector<Row>>(view, options); }, check);
+      [&] { return schemacpp::decode<std::vector<Row>>(view, options); }, check);
 }
 
 struct Record {
@@ -213,17 +213,17 @@ struct Record {
 
 struct Checked {
   std::string text;
-  [[= scrydantic::range{.min = 0}]] int revision;
+  [[= schemacpp::range{.min = 0}]] int revision;
 };
 
 void replacement(const std::string& name, const std::size_t size) {
-  scrydantic::patch_t<Record> patch{};
+  schemacpp::patch_t<Record> patch{};
   patch.text = std::string(size, 'x');
   measure(
       name,
       [&] {
         Record empty{};
-        scrydantic::apply_patch(empty, patch).value();
+        schemacpp::apply_patch(empty, patch).value();
         return empty;
       },
       [&](const auto& value) { return value.text == *patch.text; });
@@ -311,35 +311,35 @@ TEST_CASE("JSON core", "[json]") {
   const auto check = [&](const auto& view) {
     return view && view->to_json().text == text.text;
   };
-  measure("JsonView::parse", [&] { return scrydantic::JsonView::parse(text); }, check);
+  measure("JsonView::parse", [&] { return schemacpp::JsonView::parse(text); }, check);
   measure(
-      "is_valid_json", [&] { return scrydantic::is_valid_json(text.text); },
+      "is_valid_json", [&] { return schemacpp::is_valid_json(text.text); },
       [](bool valid) { return valid; });
   measure(
       "JsonView::parse and to_json",
-      [&] { return scrydantic::JsonView::parse(text).value().to_json(); },
+      [&] { return schemacpp::JsonView::parse(text).value().to_json(); },
       [&](const auto& json) { return json.text == text.text; });
   measure(
       "JsonView::parse, keys out of order",
-      [&] { return scrydantic::JsonView::parse(unordered); }, check);
+      [&] { return schemacpp::JsonView::parse(unordered); }, check);
 }
 
 TEST_CASE("reflected codec", "[codec]") {
   const auto conversation = bench::make_conversation(message_count);
   const auto& text = conversation_text();
-  const auto view = scrydantic::JsonView::parse(text).value();
+  const auto view = schemacpp::JsonView::parse(text).value();
   const auto& unordered = unordered_conversation_text();
   const auto encoded = [&](const auto& json) {
     return json && json->text == text.text;
   };
   const auto decoded = [&](const auto& value) {
     return value && value->messages.size() == message_count &&
-           encoded(scrydantic::encode(*value));
+           encoded(schemacpp::encode(*value));
   };
   measure(
-      "encode (canonical)", [&] { return scrydantic::encode(conversation); }, encoded);
+      "encode (canonical)", [&] { return schemacpp::encode(conversation); }, encoded);
   measure(
-      "encode_verbatim", [&] { return scrydantic::encode_verbatim(conversation); },
+      "encode_verbatim", [&] { return schemacpp::encode_verbatim(conversation); },
       encoded);
   std::string buffer{};
   buffer.reserve(text.text.size());
@@ -350,34 +350,34 @@ TEST_CASE("reflected codec", "[codec]") {
       "encode_into",
       [&] {
         buffer.clear();
-        return scrydantic::encode_into(conversation, buffer);
+        return schemacpp::encode_into(conversation, buffer);
       },
       appended);
   measure(
       "encode_verbatim_into",
       [&] {
         buffer.clear();
-        return scrydantic::encode_verbatim_into(conversation, buffer);
+        return schemacpp::encode_verbatim_into(conversation, buffer);
       },
       appended);
   measure(
-      "decode from text", [&] { return scrydantic::decode<bench::Conversation>(text); },
+      "decode from text", [&] { return schemacpp::decode<bench::Conversation>(text); },
       decoded);
   measure(
       "decode from a parsed view",
-      [&] { return scrydantic::decode<bench::Conversation>(view); }, decoded);
+      [&] { return schemacpp::decode<bench::Conversation>(view); }, decoded);
   measure(
       "decode from text, keys out of order",
-      [&] { return scrydantic::decode<bench::Conversation>(unordered); }, decoded);
+      [&] { return schemacpp::decode<bench::Conversation>(unordered); }, decoded);
 }
 
 TEST_CASE("bound tool calls", "[tools]") {
-  const auto tools = scrydantic::bind<^^bench_tools>();
+  const auto tools = schemacpp::bind<^^bench_tools>();
   REQUIRE(tools.size() == 2);
   const auto& add = tools[0].invoke;
   const auto& reverse = tools[1].invoke;
-  const scrydantic::Json simple{.text = R"({"left":40,"right":2})"};
-  const scrydantic::Json route{
+  const schemacpp::Json simple{.text = R"({"left":40,"right":2})"};
+  const schemacpp::Json route{
       .text =
           R"({"name":"loop","points":[{"x":1,"y":2},{"x":3,"y":4},{"x":5,"y":6}]})"};
   const auto sum = [](const auto& json) { return json && json->text == "42"; };
@@ -391,7 +391,7 @@ TEST_CASE("bound tool calls", "[tools]") {
       "aggregate arguments and result", [&] { return reverse(route.text); }, reversed);
 
   // The host already has the arguments as part of a larger document.
-  const auto message = scrydantic::JsonView::parse(
+  const auto message = schemacpp::JsonView::parse(
                            R"({"calls":[{"name":"add","arguments":)" + simple.text +
                            R"(},{"name":"reverse","arguments":)" + route.text + "}]}")
                            .value();
@@ -416,17 +416,17 @@ TEST_CASE("scalar controls and failures", "[codec][numbers]") {
   numbers<Constrained>("quoted constrained", true);
 
   const auto bad = repeated_array(R"({"x":null})");
-  const auto view = scrydantic::JsonView::parse(bad).value();
+  const auto view = schemacpp::JsonView::parse(bad).value();
   const auto capped = [](const auto& result) {
-    return !result && result.error().issues.size() == scrydantic::max_issues &&
-           result.error().issues.back().kind == scrydantic::IssueKind::wrong_type;
+    return !result && result.error().issues.size() == schemacpp::max_issues &&
+           result.error().issues.back().kind == schemacpp::IssueKind::wrong_type;
   };
   measure(
       "issue cap, text",
-      [&] { return scrydantic::decode<std::vector<Constrained>>(bad); }, capped);
+      [&] { return schemacpp::decode<std::vector<Constrained>>(bad); }, capped);
   measure(
       "issue cap, view",
-      [&] { return scrydantic::decode<std::vector<Constrained>>(view); }, capped);
+      [&] { return schemacpp::decode<std::vector<Constrained>>(view); }, capped);
 }
 
 TEST_CASE("patch replacements", "[codec][patch]") {
@@ -437,11 +437,11 @@ TEST_CASE("patch replacements", "[codec][patch]") {
   // Alternate two revisions so that every timed edit changes the value. An
   // unchanged-value shortcut cannot skew it.
   Checked value{std::string(large, 'x'), 0};
-  std::array<scrydantic::patch_t<Checked>, 2> patches{};
+  std::array<schemacpp::patch_t<Checked>, 2> patches{};
   patches[0].revision = 1;
   patches[1].revision = 2;
   for (const auto& patch : patches) {
-    REQUIRE(scrydantic::apply_patch(value, patch));
+    REQUIRE(schemacpp::apply_patch(value, patch));
     REQUIRE(value.revision == *patch.revision);
   }
   std::size_t next = 0;
@@ -450,7 +450,7 @@ TEST_CASE("patch replacements", "[codec][patch]") {
       [&] {
         const auto& patch = patches[next];
         next ^= 1U;
-        return scrydantic::apply_patch(value, patch);
+        return schemacpp::apply_patch(value, patch);
       },
       [&](const auto& status) {
         return status && value.revision == 1 && value.text.size() == large;
@@ -459,10 +459,10 @@ TEST_CASE("patch replacements", "[codec][patch]") {
 
 TEST_CASE("enum lookup", "[codec][enum]") {
   const auto text = repeated_array(R"("c63")");
-  const auto view = scrydantic::JsonView::parse(text).value();
+  const auto view = schemacpp::JsonView::parse(text).value();
   measure(
       "enum 64, last name, view",
-      [&] { return scrydantic::decode<std::vector<Code>>(view); },
+      [&] { return schemacpp::decode<std::vector<Code>>(view); },
       [](const auto& values) {
         return values && values->size() == number_count &&
                std::ranges::all_of(*values,
@@ -479,13 +479,13 @@ TEST_CASE("wide object", "[codec][wide]") {
     text += std::format(R"("f{:02}":{})", index, index);
   }
   text += '}';
-  const auto view = scrydantic::JsonView::parse(text).value();
-  const auto row = scrydantic::decode<Wide>(view).value();
+  const auto view = schemacpp::JsonView::parse(text).value();
+  const auto row = schemacpp::decode<Wide>(view).value();
   const auto encoded = [&](const auto& json) { return json && json->text == text; };
   const auto decoded = [&](const auto& value) {
-    return value && encoded(scrydantic::encode(*value));
+    return value && encoded(schemacpp::encode(*value));
   };
-  measure("wide encode", [&] { return scrydantic::encode(row); }, encoded);
-  measure("wide decode, text", [&] { return scrydantic::decode<Wide>(text); }, decoded);
-  measure("wide decode, view", [&] { return scrydantic::decode<Wide>(view); }, decoded);
+  measure("wide encode", [&] { return schemacpp::encode(row); }, encoded);
+  measure("wide decode, text", [&] { return schemacpp::decode<Wide>(text); }, decoded);
+  measure("wide decode, view", [&] { return schemacpp::decode<Wide>(view); }, decoded);
 }

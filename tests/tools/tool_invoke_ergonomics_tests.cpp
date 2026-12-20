@@ -5,7 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
 #include <memory>
-#include <scrydantic/scrydantic.hpp>
+#include <schemacpp/schemacpp.hpp>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -20,21 +20,21 @@ struct Session {
 
 struct Filter {
   std::string city;
-  [[= scrydantic::range{.min = 1, .max = 10}]] std::int32_t limit{5};
+  [[= schemacpp::range{.min = 1, .max = 10}]] std::int32_t limit{5};
 };
 
 } // namespace
 
 namespace weather_tools {
 
-[[= scrydantic::tool{"Forecast weather"}]] inline std::string
+[[= schemacpp::tool{"Forecast weather"}]] inline std::string
     forecast(std::string city,
-             [[= scrydantic::range{.min = 1, .max = 14}]] std::int32_t days,
+             [[= schemacpp::range{.min = 1, .max = 14}]] std::int32_t days,
              bool metric = true) {
   return city + ":" + std::to_string(days) + ":" + (metric ? "C" : "F");
 }
 
-[[= scrydantic::tool{"Search stations"}]] inline std::string
+[[= schemacpp::tool{"Search stations"}]] inline std::string
     search(Filter filter, std::vector<std::int32_t> codes) {
   return filter.city + ":" + std::to_string(filter.limit) + ":" +
          std::to_string(codes.size());
@@ -44,8 +44,8 @@ namespace weather_tools {
 
 namespace contextual_tools {
 
-[[= scrydantic::tool{"Greet a user"}]] inline std::string greet(const Session& session,
-                                                                std::int32_t times) {
+[[= schemacpp::tool{"Greet a user"}]] inline std::string greet(const Session& session,
+                                                               std::int32_t times) {
   return session.user + "x" + std::to_string(times);
 }
 
@@ -55,8 +55,8 @@ namespace {
 
 class Ledger {
 public:
-  [[= scrydantic::tool{"Record an entry"}]] std::int64_t record(std::int64_t amount,
-                                                                bool credit) {
+  [[= schemacpp::tool{"Record an entry"}]] std::int64_t record(std::int64_t amount,
+                                                               bool credit) {
     balance_ += credit ? amount : -amount;
     return balance_;
   }
@@ -65,10 +65,10 @@ private:
   std::int64_t balance_{};
 };
 
-using scrydantic::DecodeOptions;
-using scrydantic::Json;
-using scrydantic::JsonView;
-using scrydantic::Result;
+using schemacpp::DecodeOptions;
+using schemacpp::Json;
+using schemacpp::JsonView;
+using schemacpp::Result;
 
 template <typename Set, typename... Arguments>
 concept invocable_by_name = requires(Set& set, Arguments&&... arguments) {
@@ -76,28 +76,28 @@ concept invocable_by_name = requires(Set& set, Arguments&&... arguments) {
 };
 
 // ToolFunction and ToolSet both accept std::string_view alongside Json and JsonView.
-static_assert(std::is_invocable_r_v<Result<Json>, const scrydantic::ToolFunction<>&,
+static_assert(std::is_invocable_r_v<Result<Json>, const schemacpp::ToolFunction<>&,
                                     std::string_view>);
-static_assert(std::is_invocable_r_v<Result<Json>, const scrydantic::ToolFunction<>&,
-                                    const char*>);
-static_assert(std::is_invocable_r_v<Result<Json>, const scrydantic::ToolFunction<>&,
+static_assert(
+    std::is_invocable_r_v<Result<Json>, const schemacpp::ToolFunction<>&, const char*>);
+static_assert(std::is_invocable_r_v<Result<Json>, const schemacpp::ToolFunction<>&,
                                     const std::string&>);
 static_assert(
-    std::is_invocable_r_v<Result<Json>, const scrydantic::ToolFunction<Session>&,
+    std::is_invocable_r_v<Result<Json>, const schemacpp::ToolFunction<Session>&,
                           const Session&, std::string_view>);
 static_assert(
-    !std::is_invocable_v<const scrydantic::ToolFunction<Session>&, std::string_view>);
-static_assert(!std::is_invocable_v<const scrydantic::ToolFunction<>&, const Session&,
+    !std::is_invocable_v<const schemacpp::ToolFunction<Session>&, std::string_view>);
+static_assert(!std::is_invocable_v<const schemacpp::ToolFunction<>&, const Session&,
                                    std::string_view>);
 
-static_assert(invocable_by_name<const scrydantic::ToolSet<>, std::string_view>);
-static_assert(invocable_by_name<const scrydantic::ToolSet<>, const char*>);
-static_assert(invocable_by_name<const scrydantic::ToolSet<Session>, const Session&,
+static_assert(invocable_by_name<const schemacpp::ToolSet<>, std::string_view>);
+static_assert(invocable_by_name<const schemacpp::ToolSet<>, const char*>);
+static_assert(invocable_by_name<const schemacpp::ToolSet<Session>, const Session&,
                                 std::string_view>);
-static_assert(!invocable_by_name<const scrydantic::ToolSet<Session>, std::string_view>);
+static_assert(!invocable_by_name<const schemacpp::ToolSet<Session>, std::string_view>);
 
 TEST_CASE("tools and tool sets accept plain string_view JSON text directly") {
-  auto set = scrydantic::ToolSet<>::make(scrydantic::bind<^^weather_tools>());
+  auto set = schemacpp::ToolSet<>::make(schemacpp::bind<^^weather_tools>());
   REQUIRE(set);
 
   const auto literal_call = set->invoke("forecast", R"({"city":"Oslo","days":3})");
@@ -114,7 +114,7 @@ TEST_CASE("tools and tool sets accept plain string_view JSON text directly") {
   const auto invalid = set->invoke("forecast", R"({"city" "Oslo"})");
   REQUIRE_FALSE(invalid);
   REQUIRE(invalid.error().issues.size() == 1);
-  CHECK(invalid.error().issues[0].kind == scrydantic::IssueKind::invalid_json);
+  CHECK(invalid.error().issues[0].kind == schemacpp::IssueKind::invalid_json);
   CHECK(invalid.error().model_message ==
         "tool arguments are not valid JSON: expected ':' at line 1, column 9");
 
@@ -125,8 +125,8 @@ TEST_CASE("tools and tool sets accept plain string_view JSON text directly") {
 }
 
 TEST_CASE("contextual tools and custom handlers accept string_view") {
-  auto set = scrydantic::ToolSet<Session>::make(
-      scrydantic::bind<^^contextual_tools, Session>());
+  auto set =
+      schemacpp::ToolSet<Session>::make(schemacpp::bind<^^contextual_tools, Session>());
   REQUIRE(set);
 
   const Session session{.user = "ada"};
@@ -136,7 +136,7 @@ TEST_CASE("contextual tools and custom handlers accept string_view") {
 
   // A hand-written Json handler receives raw text unchanged from string_view.
   std::string seen{};
-  const scrydantic::ToolFunction<> raw_handler =
+  const schemacpp::ToolFunction<> raw_handler =
       [&seen](Json arguments) -> Result<Json> {
     seen = arguments.text;
     return Json{.text = "true"};
@@ -147,7 +147,7 @@ TEST_CASE("contextual tools and custom handlers accept string_view") {
   CHECK(seen == "not json at all");
 
   // A hand-written JsonView handler receives the parsed view from string_view.
-  const scrydantic::ToolFunction<> view_handler =
+  const schemacpp::ToolFunction<> view_handler =
       [](const JsonView& arguments) -> Result<Json> {
     return Json{.text = std::to_string(arguments.size())};
   };
@@ -158,8 +158,8 @@ TEST_CASE("contextual tools and custom handlers accept string_view") {
 }
 
 TEST_CASE("bind forwards DecodeOptions to synthesized and aggregate tools") {
-  const auto strict = scrydantic::bind<^^weather_tools>();
-  const auto lenient = scrydantic::bind<^^weather_tools>(
+  const auto strict = schemacpp::bind<^^weather_tools>();
+  const auto lenient = schemacpp::bind<^^weather_tools>(
       DecodeOptions{.coerce_scalars = true, .coerce_structures = true});
 
   // Options change decoding tolerance, never the published schema.
@@ -195,13 +195,13 @@ TEST_CASE("bind forwards DecodeOptions to synthesized and aggregate tools") {
   CHECK(struct_bad_limit.error().model_message == "$.filter.limit must be at most 10");
 
   // Single-function binding and contextual binding accept DecodeOptions too.
-  const auto one = scrydantic::bind<^^weather_tools::forecast>(
-      DecodeOptions{.coerce_scalars = true});
+  const auto one =
+      schemacpp::bind<^^weather_tools::forecast>(DecodeOptions{.coerce_scalars = true});
   const auto one_ok = one[0].invoke(R"({"city":"Oslo","days":"2"})");
   REQUIRE(one_ok);
   CHECK(one_ok->text == R"("Oslo:2:C")");
 
-  const auto ctx = scrydantic::bind<^^contextual_tools, Session>(
+  const auto ctx = schemacpp::bind<^^contextual_tools, Session>(
       DecodeOptions{.coerce_scalars = true});
   const auto ctx_ok = ctx[0].invoke(Session{.user = "ada"}, R"({"times":"3"})");
   REQUIRE(ctx_ok);
@@ -210,21 +210,21 @@ TEST_CASE("bind forwards DecodeOptions to synthesized and aggregate tools") {
 
 TEST_CASE("toolbox bind and make_tool accept DecodeOptions") {
   auto ledger = std::make_shared<Ledger>();
-  const auto tools = scrydantic::bind(ledger, DecodeOptions{.coerce_scalars = true});
+  const auto tools = schemacpp::bind(ledger, DecodeOptions{.coerce_scalars = true});
   REQUIRE(tools.size() == 1);
 
   const auto recorded = tools[0].invoke(R"({"amount":"25","credit":"true"})");
   REQUIRE(recorded);
   CHECK(recorded->text == "25");
 
-  const auto tool = scrydantic::make_tool<Filter, Session>(
+  const auto tool = schemacpp::make_tool<Filter, Session>(
       "search", "Search stations",
       [](const Session& session, Filter filter) -> Result<std::string> {
         return session.user + filter.city + ":" + std::to_string(filter.limit);
       },
       DecodeOptions{.coerce_scalars = true});
   REQUIRE(tool.output_schema);
-  CHECK(tool.output_schema->text == scrydantic::schema_v<std::string>);
+  CHECK(tool.output_schema->text == schemacpp::schema_v<std::string>);
   const auto handled =
       tool.invoke(Session{.user = "ada:"}, R"({"city":"Bergen","limit":"7"})");
   REQUIRE(handled);

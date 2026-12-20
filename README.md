@@ -1,35 +1,37 @@
-# Scrydantic
+# schemacpp
 
-Pydantic-style JSON for C++26. Declare a plain struct and Scrydantic uses
-static reflection to give you its JSON Schema, a strict decoder that reports
-every problem with its path, and a canonical encoder. Annotate a function and
-it becomes a tool that a model, or any other JSON client, can call.
+Pydantic-style JSON serialization, strict data validation, compile-time JSON
+Schema generation, and LLM / MCP (Model Context Protocol) tool calling for
+C++26. Built on static reflection (`P2996`) and annotations (`P3394`,
+`[[= ...]]`), schemacpp turns plain structs into compile-time schemas, strict
+decoders with multi-error JSONPath diagnostics, and canonical encoders — and
+turns annotated functions into callable tools.
 
-There is no code generator, no macros, and no dependency beyond the standard
-library.
+There are no macros, no code generators, and no external dependencies beyond
+the C++ standard library.
 
 ```cpp
-#include <scrydantic/scrydantic.hpp>
+#include <schemacpp/schemacpp.hpp>
 
-struct [[= scrydantic::tag{"circle"}]] Circle { double radius; };
-struct [[= scrydantic::tag{"square"}]] Square { double side; };
+struct [[= schemacpp::tag{"circle"}]] Circle { double radius; };
+struct [[= schemacpp::tag{"square"}]] Square { double side; };
 
 struct Drawing {
   std::vector<std::variant<Circle, Square>> shapes;
 };
 
 // The schema is a compile-time string.
-constexpr std::string_view schema = scrydantic::schema_v<Drawing>;
+constexpr std::string_view schema = schemacpp::schema_v<Drawing>;
 
 // Decoding is strict, and one call reports every issue it finds.
-auto drawing = scrydantic::decode<Drawing>(
+auto drawing = schemacpp::decode<Drawing>(
     R"({"shapes":[{"type":"circle","radius":"big"},{"type":"hex"}]})");
 // drawing.error().message:
 //   $.shapes[0].radius must be a number
 //   $.shapes[1].type must be one of: circle, square
 
 // Encoding writes canonical JSON.
-auto json = scrydantic::encode(Drawing{.shapes = {Circle{1.5}, Square{2}}});
+auto json = schemacpp::encode(Drawing{.shapes = {Circle{1.5}, Square{2}}});
 // json->text:
 //   {"shapes":[{"radius":1.5,"type":"circle"},{"side":2,"type":"square"}]}
 ```
@@ -39,42 +41,62 @@ handler decodes the arguments, calls the function, and encodes the result:
 
 ```cpp
 namespace tools {
-[[= scrydantic::tool{"Add two integers"}]]
+[[= schemacpp::tool{"Add two integers"}]]
 int add(int a, int b) { return a + b; }
 }
 
-auto bound = scrydantic::bind<^^tools>();
+auto bound = schemacpp::bind<^^tools>();
 bound[0].name;                    // "add"
 bound[0].input_schema.text;       // {"additionalProperties":false,"properties":{"a":...
 bound[0].invoke(R"({"a":2,"b":3})")->text;  // "5"
 ```
 
-## What it provides
+## Capabilities
 
-- **Reflected models and containers:** Plain aggregates, enums, optionals,
-  tagged and kind-dispatched `std::variant`, vectors, arrays, sets, tuples,
-  string-keyed maps, protocol `literal` values, recursive models, raw `Json`
-  payloads, and custom `adapter<T>` conversions for non-aggregate domain types.
-- **Compile-time JSON Schema:** Generates canonical `schema_v<T>` strings at
-  compile time, with recursive `$defs` and optional compact reference sharing
-  (`SchemaMode::compact`).
-- **Annotations, validation, and normalization:** Field renaming (`name`,
-  `alias`, `rename_all`), `flatten`, `transparent`, `skip`, `extra`,
-  `skip_null`, `default_on_error`, declarative constraints (`range`, `length`,
-  `items`, `properties`, `multiple_of`), decode-time normalizers, and custom
-  member or class validators.
-- **Strict decoding and structured errors:** Reports structured issues with
-  JSONPath and RFC 6901 JSON Pointer locations, parser positions, optional
-  duplicate-key rejection, scalar/structure coercion, and separate host vs.
-  model-safe diagnostics.
-- **Partial updates and field visitation:** Reflected `patch_t<T>`, `diff`,
-  `apply_patch`, and compile-time/runtime field visitors.
-- **Tool binding and dispatch:** Turn annotated functions, member functions, or
-  plain callables into `BoundTool`s and `ToolSet` registries with typed
-  argument decoding, context suppliers, and result validation.
-- **Standalone C++23 JSON core:** Link `scrydantic::json` and include
-  `<scrydantic/json.hpp>` for parsing, `JsonView` inspection, JSON Pointers,
-  and canonical or pretty formatting without C++26 reflection.
+- **JSON Codec & Validation:** Plain aggregates, scoped enums, `std::optional`,
+  `std::vector`, `std::inplace_vector`, `std::array`, `std::set` /
+  `std::unordered_set`, `std::pair` / `std::tuple`, `std::map` /
+  `std::unordered_map`, recursive models via `std::indirect`, protocol
+  `literal` values, untagged (kind-dispatched) and discriminated/tagged
+  `std::variant` unions (`tag`, `tag_key`, `default_tag`), raw `Json`
+  passthrough, and custom `adapter<T>` conversions. Serde-style attributes
+  (`rename_all` for `camelCase` / `PascalCase` / `kebab-case` /
+  `SCREAMING_SNAKE_CASE`, `name`, `alias`, `flatten`, `transparent` newtype
+  wrappers, `skip`, `extra`, `skip_null` / `emit_null`, `ignore_unknown`,
+  `default_on_error` with fallback logging). Declarative constraints (`range`,
+  `multiple_of`, `length`, `items`, `properties`, `pattern`), decode-time
+  `normalize`, and custom validators (`check<&fn>`, `[[= validator]]`,
+  standalone `validate()`). Canonical JSON encoding (`encode`, `encode_pretty`,
+  `encode_into`, `encode_checked`) and `encode_verbatim`. Multi-error JSONPath
+  and RFC 6901 JSON Pointer diagnostics with optional `DecodeOptions` coercion
+  (`coerce_scalars`, `coerce_structures`, `reject_duplicate_keys`,
+  `validate_defaults`) for query strings, forms, env vars, CLI args, or
+  stringified LLM payloads.
+- **Compile-Time JSON Schema:** `schema_v<T>` and `input_schema_v<Args>` as
+  `constexpr std::string_view`, including `$defs` / `$ref` for recursive types,
+  optional `SchemaMode::compact` reference sharing, `anyOf` / `oneOf`,
+  `default`, `title`, `description`, `format`, `deprecated`, custom keywords
+  (`keyword` / `keyword_string`), and MCP-compatible titled enum schemas.
+- **LLM & MCP Tool Calling:** Bind free functions, namespaces, plain callables
+  (`make_tool`), or stateful class toolboxes (`std::shared_ptr<T>`) with
+  `[[= schemacpp::tool{...}]]`; auto-generated `input_schema` and
+  `output_schema`; `ToolSet` name dispatch; dependency-injected call contexts
+  and refusable `supplier<Param, Context>` extractors (auth, DB handles,
+  `std::stop_token`); automatic result validation; parsed `JsonView` invocation
+  without re-parsing; separate host `message` vs. model-safe `model_message`
+  errors for agent retry loops; plus library-author primitives (`arguments_t`,
+  `apply`, `try_apply`, `describe`, `annotated_functions_of`) for building MCP
+  servers, JSON-RPC handlers, HTTP routes, or CLIs.
+- **Partial Updates, Introspection & JSON Core:** Auto-generated `patch_t<T>`,
+  `diff`, and `apply_patch` for partial updates / HTTP `PATCH` (three-state
+  absent/null/value semantics with transactional validation); compile-time
+  field metadata and visitation (`fields_v`, `keys_v`, `tags_v`,
+  `field_members_v`, `declaration_order_v`, `enumerators_v`, `enumerator_name`,
+  `enumerator_named`, `for_each_field`, `for_each_key_value`,
+  `for_each_change`); concise single `static_assert` compile-time diagnostics;
+  and a standalone C++23 JSON core (`schemacpp::json`, `<schemacpp/json.hpp>`)
+  with a strict parser, `JsonView`, RFC 6901 JSON Pointers, `constexpr`
+  `compact_json`, `is_valid_json`, and canonical or pretty formatting.
 
 **[Read the guide](docs/guide.md)** for full documentation. See
 [`examples/configuration.cpp`](examples/configuration.cpp) for a model and
@@ -93,21 +115,21 @@ With FetchContent:
 ```cmake
 include(FetchContent)
 FetchContent_Declare(
-  scrydantic
-  GIT_REPOSITORY https://github.com/crybo-rybo/scrydantic.git
+  schemacpp
+  GIT_REPOSITORY https://github.com/crybo-rybo/schemacpp.git
   GIT_TAG v0.8.1
 )
-FetchContent_MakeAvailable(scrydantic)
-target_link_libraries(my_app PRIVATE scrydantic::scrydantic)
+FetchContent_MakeAvailable(schemacpp)
+target_link_libraries(my_app PRIVATE schemacpp::schemacpp)
 ```
 
 Or install it (`cmake --install build/dev --prefix <prefix>`) and use
-`find_package(scrydantic 0.8 CONFIG REQUIRED)`.
+`find_package(schemacpp 0.8 CONFIG REQUIRED)`.
 
-The `scrydantic::scrydantic` target turns on C++26 and `-freflection` for you.
-For a C++23 target that only needs JSON, link `scrydantic::json` instead. It
+The `schemacpp::schemacpp` target turns on C++26 and `-freflection` for you.
+For a C++23 target that only needs JSON, link `schemacpp::json` instead. It
 still needs GCC 16.2 or newer, like the rest of the package.
-Scrydantic is pre-1.0, so minor releases may change the API.
+schemacpp is pre-1.0, so minor releases may change the API.
 
 ## Build and test
 

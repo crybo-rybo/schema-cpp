@@ -16,16 +16,16 @@
 #include <memory>
 #include <new>
 #include <optional>
-#include <scrydantic/detail/json_text.hpp>
-#include <scrydantic/error.hpp>
-#include <scrydantic/json.hpp>
+#include <schemacpp/detail/json_text.hpp>
+#include <schemacpp/error.hpp>
+#include <schemacpp/json.hpp>
 #include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
 
-namespace scrydantic::detail::json {
+namespace schemacpp::detail::json {
 
 class Builder {
 public:
@@ -1204,9 +1204,9 @@ std::string quote(const std::string_view text) {
   return output;
 }
 
-} // namespace scrydantic::detail::json
+} // namespace schemacpp::detail::json
 
-namespace scrydantic::detail {
+namespace schemacpp::detail {
 
 std::expected<json_node, json_parse_error>
 json_input::parse(const std::string_view text) & {
@@ -1220,4 +1220,4 @@ json_input::parse(const std::string_view text) & {
   return json_node{&root_};
 }
 
-} // namespace scrydantic::detail
+} // namespace schemacpp::detail

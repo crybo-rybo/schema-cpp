@@ -1,11 +1,11 @@
 #pragma once
 
-#include <scrydantic/codec.hpp>
+#include <schemacpp/codec.hpp>
 #include <string>
 #include <string_view>
 #include <utility>
 
-// An existing application type. Scrydantic cannot construct or reflect
+// An existing application type. schemacpp cannot construct or reflect
 // its representation directly.
 namespace catalog {
 
@@ -20,28 +20,27 @@ private:
   std::string text_;
 };
 
-struct[[= scrydantic::transparent]] IdText {
+struct[[= schemacpp::transparent]] IdText {
   [[
-    = scrydantic::length{.min = 4, .max = 12},
-    = scrydantic::format{"catalog-id"}
+    = schemacpp::length{.min = 4, .max = 12}, = schemacpp::format{"catalog-id"}
   ]] std::string text;
 };
 
 } // namespace catalog
 
-template <> struct scrydantic::adapter<catalog::Id> {
+template <> struct schemacpp::adapter<catalog::Id> {
   using wire_type = catalog::IdText;
 
-  static scrydantic::Result<catalog::Id> from_wire(wire_type wire) {
+  static schemacpp::Result<catalog::Id> from_wire(wire_type wire) {
     if (!wire.text.starts_with("id-")) {
-      return scrydantic::fail("must start with id-", "invalid catalog prefix");
+      return schemacpp::fail("must start with id-", "invalid catalog prefix");
     }
     return catalog::Id::load(std::move(wire.text));
   }
 
-  static scrydantic::Result<wire_type> to_wire(const catalog::Id& value) {
+  static schemacpp::Result<wire_type> to_wire(const catalog::Id& value) {
     if (value.text() == "id-hidden") {
-      return scrydantic::fail("cannot be exported", "private row in the catalog");
+      return schemacpp::fail("cannot be exported", "private row in the catalog");
     }
     return wire_type{value.text()};
   }
@@ -49,6 +48,6 @@ template <> struct scrydantic::adapter<catalog::Id> {
 
 namespace catalog {
 // These functions are defined in different translation units.
-scrydantic::Result<Id> read_id(std::string_view text);
-scrydantic::Result<scrydantic::Json> write_id(const Id& id);
+schemacpp::Result<Id> read_id(std::string_view text);
+schemacpp::Result<schemacpp::Json> write_id(const Id& id);
 } // namespace catalog

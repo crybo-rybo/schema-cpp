@@ -9,7 +9,7 @@
 #include <exception>
 #include <iostream>
 #include <memory>
-#include <scrydantic/scrydantic.hpp>
+#include <schemacpp/schemacpp.hpp>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -23,11 +23,11 @@ enum class Scale : std::uint8_t {
 };
 
 struct Reading {
-  [[= scrydantic::description{"Temperature in degrees"}]] double degrees{};
+  [[= schemacpp::description{"Temperature in degrees"}]] double degrees{};
   Scale scale{Scale::celsius};
 };
 
-[[= scrydantic::tool{"Convert a temperature to the other scale"}]] inline Reading
+[[= schemacpp::tool{"Convert a temperature to the other scale"}]] inline Reading
     convert(Reading reading) {
   if (reading.scale == Scale::celsius) {
     return Reading{.degrees = reading.degrees * 9.0 / 5.0 + 32.0,
@@ -39,7 +39,7 @@ struct Reading {
 
 // A tool with a bug: the mean of no values is 0/0, which is not a number, and
 // JSON cannot hold one. The host finds out when the result does not encode.
-[[= scrydantic::tool{"Average some numbers"}]] inline double
+[[= schemacpp::tool{"Average some numbers"}]] inline double
     mean(std::vector<double> values) {
   double sum = 0.0;
   for (const double value : values) {
@@ -53,18 +53,17 @@ struct Reading {
 // A toolbox: its annotated member functions become tools bound to one object.
 class Notebook {
 public:
-  [[
-    = scrydantic::tool{"Write a note"}, = scrydantic::name{"write_note"}
-  ]] scrydantic::Status write(std::string text) {
+  [[ = schemacpp::tool{"Write a note"},
+     = schemacpp::name{"write_note"} ]] schemacpp::Status write(std::string text) {
     if (text.empty()) {
-      return scrydantic::fail("a note needs text");
+      return schemacpp::fail("a note needs text");
     }
     notes_.push_back(std::move(text));
     return {};
   }
 
   // Throws std::out_of_range for a note that was never written.
-  [[= scrydantic::tool{"Read the note at a position"}]] std::string
+  [[= schemacpp::tool{"Read the note at a position"}]] std::string
       read_note(std::size_t position) const {
     return notes_.at(position);
   }
@@ -77,7 +76,7 @@ namespace {
 
 // What a host publishes for each tool. One that returns no value has no output
 // schema: its `{}` says only that the call succeeded.
-void list(const scrydantic::ToolSet<>& tools) {
+void list(const schemacpp::ToolSet<>& tools) {
   for (const auto& tool : tools.tools()) {
     std::cout << tool.name << ": " << tool.description << '\n'
               << "  takes   " << tool.input_schema.text << '\n'
@@ -88,7 +87,7 @@ void list(const scrydantic::ToolSet<>& tools) {
   }
 }
 
-// How a call ended. Scrydantic returns the first four; the fifth it lets through.
+// How a call ended. schemacpp returns the first four; the fifth it lets through.
 enum class Outcome : std::uint8_t {
   returned,      // The tool's result.
   bad_arguments, // The arguments did not decode. The model can correct them.
@@ -98,7 +97,7 @@ enum class Outcome : std::uint8_t {
 };
 
 // The host's answer to one call, with the text the model is given. It is a
-// reflected value like any other, so Scrydantic writes it too.
+// reflected value like any other, so schemacpp writes it too.
 struct Reply {
   Outcome outcome{};
   std::string text;
@@ -106,10 +105,9 @@ struct Reply {
 
 // Calls the tool the model named. The set is const: a call can change what a
 // tool keeps, such as the notebook's notes, but not the set.
-[[nodiscard]] Reply call(const scrydantic::ToolSet<>& tools,
-                         const std::string_view name,
+[[nodiscard]] Reply call(const schemacpp::ToolSet<>& tools, const std::string_view name,
                          const std::string_view arguments) {
-  scrydantic::Result<scrydantic::Json> result;
+  schemacpp::Result<schemacpp::Json> result;
   try {
     result = tools.invoke(name, arguments);
   } catch (const std::exception& thrown) {
@@ -121,8 +119,8 @@ struct Reply {
   if (result) {
     return {.outcome = Outcome::returned, .text = std::move(result->text)};
   }
-  const scrydantic::Error& error = result.error();
-  using scrydantic::ErrorStage;
+  const schemacpp::Error& error = result.error();
+  using schemacpp::ErrorStage;
   if (error.stage == ErrorStage::arguments) {
     return {.outcome = Outcome::bad_arguments, .text = error.model_message};
   }
@@ -182,8 +180,8 @@ constexpr Exchange exchanges[] = {
 } // namespace
 
 int main() {
-  const auto tools = scrydantic::ToolSet<>::make(
-      scrydantic::bind<^^unit_tools>(), scrydantic::bind(std::make_shared<Notebook>()));
+  const auto tools = schemacpp::ToolSet<>::make(
+      schemacpp::bind<^^unit_tools>(), schemacpp::bind(std::make_shared<Notebook>()));
   if (!tools) {
     std::cerr << tools.error().message << '\n';
     return 1;
@@ -192,14 +190,14 @@ int main() {
   list(*tools);
   bool ok = std::ranges::equal(
       tools->tools(), listed,
-      [](const scrydantic::BoundTool<>& tool, const Listed& expected) {
+      [](const schemacpp::BoundTool<>& tool, const Listed& expected) {
         return tool.name == expected.name &&
                tool.output_schema.has_value() == expected.returns_value;
       });
 
   for (const auto& exchange : exchanges) {
     const auto reply =
-        scrydantic::encode(call(*tools, exchange.name, exchange.arguments));
+        schemacpp::encode(call(*tools, exchange.name, exchange.arguments));
     if (!reply) {
       std::cerr << reply.error().message << '\n';
       return 1;

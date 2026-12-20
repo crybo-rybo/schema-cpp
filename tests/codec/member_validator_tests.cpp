@@ -1,4 +1,4 @@
-// scrydantic::fail() and in-class [[= scrydantic::validator]] member functions:
+// schemacpp::fail() and in-class [[= schemacpp::validator]] member functions:
 // const, static, and explicit-object validators across decode(), validate(),
 // flattened members, variants, and bound tool results.
 
@@ -8,7 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <scrydantic/scrydantic.hpp>
+#include <schemacpp/schemacpp.hpp>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -16,14 +16,14 @@
 
 namespace {
 
-using scrydantic::fail;
-using scrydantic::Status;
+using schemacpp::fail;
+using schemacpp::Status;
 
 struct Interval {
   std::int32_t low{};
   std::int32_t high{};
 
-  [[= scrydantic::validator]] Status ordered() const noexcept {
+  [[= schemacpp::validator]] Status ordered() const noexcept {
     return low <= high ? Status{}
                        : fail("must have low at most high",
                               "interval inverted: " + std::to_string(low) + " > " +
@@ -35,7 +35,7 @@ struct StaticChecked {
   std::int32_t a{};
   std::int32_t b{};
 
-  [[= scrydantic::validator]] static Status sum_positive(const StaticChecked& self) {
+  [[= schemacpp::validator]] static Status sum_positive(const StaticChecked& self) {
     if (self.a + self.b <= 0) {
       return fail("must have a positive sum");
     }
@@ -47,7 +47,7 @@ struct ExplicitChecked {
   std::int32_t width{};
   std::int32_t height{};
 
-  [[= scrydantic::validator]] Status area_bounded(this const ExplicitChecked& self) {
+  [[= schemacpp::validator]] Status area_bounded(this const ExplicitChecked& self) {
     if (self.width * self.height > 100) {
       return fail("area must be at most 100");
     }
@@ -55,11 +55,11 @@ struct ExplicitChecked {
   }
 };
 
-struct[[= scrydantic::tag{"interval"}]] TaggedInterval {
-  [[= scrydantic::flatten]] Interval span;
+struct[[= schemacpp::tag{"interval"}]] TaggedInterval {
+  [[= schemacpp::flatten]] Interval span;
 };
 
-struct[[= scrydantic::tag{"point"}]] TaggedPoint {
+struct[[= schemacpp::tag{"point"}]] TaggedPoint {
   std::int32_t x{};
 };
 
@@ -74,15 +74,15 @@ OrderTracker tracker{};
 struct Chained;
 Status head_check(const Chained& value);
 
-struct[[= scrydantic::check<&head_check>]] Chained {
+struct[[= schemacpp::check<&head_check>]] Chained {
   std::int32_t n{};
 
-  [[= scrydantic::validator]] Status first_member() const {
+  [[= schemacpp::validator]] Status first_member() const {
     tracker.log.emplace_back("first");
     return n >= 10 ? Status{} : fail("must be at least 10");
   }
 
-  [[= scrydantic::validator]] Status second_member() const {
+  [[= schemacpp::validator]] Status second_member() const {
     tracker.log.emplace_back("second");
     return n % 2 == 0 ? Status{} : fail("must be even");
   }
@@ -101,10 +101,10 @@ struct Admin {};
 
 } // namespace
 
-template <> struct scrydantic::supplier<Admin, Session> {
-  static scrydantic::Result<Admin> supply(const Session& session) {
+template <> struct schemacpp::supplier<Admin, Session> {
+  static schemacpp::Result<Admin> supply(const Session& session) {
     if (!session.is_admin) {
-      return scrydantic::fail("admin required", "non-admin session rejected");
+      return schemacpp::fail("admin required", "non-admin session rejected");
     }
     return Admin{};
   }
@@ -112,21 +112,20 @@ template <> struct scrydantic::supplier<Admin, Session> {
 
 namespace fail_tools {
 
-[[= scrydantic::tool{"Read an item"}]] inline scrydantic::Result<std::string>
+[[= schemacpp::tool{"Read an item"}]] inline schemacpp::Result<std::string>
     read_item(std::int32_t id) {
   if (id <= 0) {
-    return scrydantic::fail("id must be positive",
-                            "lookup skipped for non-positive id");
+    return schemacpp::fail("id must be positive", "lookup skipped for non-positive id");
   }
   return "item-" + std::to_string(id);
 }
 
-[[= scrydantic::tool{"Produce an interval"}]] inline Interval
+[[= schemacpp::tool{"Produce an interval"}]] inline Interval
     make_interval(std::int32_t low, std::int32_t high) {
   return Interval{.low = low, .high = high};
 }
 
-[[= scrydantic::tool{"Admin action"}]] inline scrydantic::Status admin_only(Admin) {
+[[= schemacpp::tool{"Admin action"}]] inline schemacpp::Status admin_only(Admin) {
   return {};
 }
 
@@ -137,63 +136,61 @@ namespace {
 // Invalid validator declarations checked via diagnostics.
 struct DuplicateValidator {
   std::int32_t x{};
-  [[ = scrydantic::validator, = scrydantic::validator ]] Status ok() const {
-    return {};
-  }
+  [[ = schemacpp::validator, = schemacpp::validator ]] Status ok() const { return {}; }
 };
 
 struct DeletedValidator {
   std::int32_t x{};
-  [[= scrydantic::validator]] Status ok() const = delete;
+  [[= schemacpp::validator]] Status ok() const = delete;
 };
 
 struct BadStaticValidator {
   std::int32_t x{};
-  [[= scrydantic::validator]] static Status ok(int) { return {}; }
+  [[= schemacpp::validator]] static Status ok(int) { return {}; }
 };
 
 struct BadExplicitValidator {
   std::int32_t x{};
-  [[= scrydantic::validator]] Status ok(this BadExplicitValidator&) { return {}; }
+  [[= schemacpp::validator]] Status ok(this BadExplicitValidator&) { return {}; }
 };
 
 struct NonConstValidator {
   std::int32_t x{};
-  [[= scrydantic::validator]] Status ok() { return {}; }
+  [[= schemacpp::validator]] Status ok() { return {}; }
 };
 
 struct WrongReturnValidator {
   std::int32_t x{};
-  [[= scrydantic::validator]] bool ok() const { return x >= 0; }
+  [[= schemacpp::validator]] bool ok() const { return x >= 0; }
 };
 
 struct TakesArgsValidator {
   std::int32_t x{};
-  [[= scrydantic::validator]] Status ok(int) const { return {}; }
+  [[= schemacpp::validator]] Status ok(int) const { return {}; }
 };
 
 struct RvalueRefValidator {
   std::int32_t x{};
-  [[= scrydantic::validator]] Status ok() const&& { return {}; }
+  [[= schemacpp::validator]] Status ok() const&& { return {}; }
 };
 
 struct PrivateValidator {
   std::int32_t x{};
 
 private:
-  [[= scrydantic::validator]] Status ok() const { return {}; }
+  [[= schemacpp::validator]] Status ok() const { return {}; }
 };
 
 struct ValidatorOnMember {
-  [[= scrydantic::validator]] std::int32_t x{};
+  [[= schemacpp::validator]] std::int32_t x{};
 };
 
-struct[[= scrydantic::validator]] ValidatorOnClass {
+struct[[= schemacpp::validator]] ValidatorOnClass {
   std::int32_t x{};
 };
 
 TEST_CASE("fail() converts directly to Status, Result<T>, and supplier results") {
-  const auto tools = scrydantic::bind<^^fail_tools::read_item>();
+  const auto tools = schemacpp::bind<^^fail_tools::read_item>();
   const auto bad = tools[0].invoke(R"({"id":0})");
   REQUIRE_FALSE(bad);
   CHECK(bad.error().issues.empty());
@@ -204,7 +201,7 @@ TEST_CASE("fail() converts directly to Status, Result<T>, and supplier results")
   REQUIRE(good);
   CHECK(good->text == R"("item-7")");
 
-  const auto admin_tools = scrydantic::bind<^^fail_tools::admin_only, Session>();
+  const auto admin_tools = schemacpp::bind<^^fail_tools::admin_only, Session>();
   const auto denied = admin_tools[0].invoke(Session{.is_admin = false}, "{}");
   REQUIRE_FALSE(denied);
   CHECK(denied.error().model_message == "admin required");
@@ -214,80 +211,80 @@ TEST_CASE("fail() converts directly to Status, Result<T>, and supplier results")
 TEST_CASE(
     "const, static, and explicit-object member validators run on decode and validate") {
   SECTION("const member function") {
-    const auto ok = scrydantic::decode<Interval>(R"({"low":1,"high":5})");
+    const auto ok = schemacpp::decode<Interval>(R"({"low":1,"high":5})");
     REQUIRE(ok);
     CHECK(ok->low == 1);
     CHECK(ok->high == 5);
-    CHECK(scrydantic::validate(*ok).has_value());
+    CHECK(schemacpp::validate(*ok).has_value());
 
-    const auto bad = scrydantic::decode<Interval>(R"({"low":8,"high":2})");
+    const auto bad = schemacpp::decode<Interval>(R"({"low":8,"high":2})");
     REQUIRE_FALSE(bad);
     REQUIRE(bad.error().issues.size() == 1);
-    CHECK(bad.error().issues[0].kind == scrydantic::IssueKind::failed_check);
+    CHECK(bad.error().issues[0].kind == schemacpp::IssueKind::failed_check);
     CHECK(bad.error().model_message == "$ must have low at most high");
     CHECK(bad.error().message == "$ interval inverted: 8 > 2");
 
-    const auto bad_val = scrydantic::validate(Interval{.low = 8, .high = 2});
+    const auto bad_val = schemacpp::validate(Interval{.low = 8, .high = 2});
     REQUIRE_FALSE(bad_val);
     CHECK(bad_val.error().model_message == "$ must have low at most high");
     CHECK(bad_val.error().message == "$ interval inverted: 8 > 2");
   }
 
   SECTION("static member function") {
-    CHECK(scrydantic::decode<StaticChecked>(R"({"a":2,"b":3})").has_value());
-    const auto bad = scrydantic::decode<StaticChecked>(R"({"a":-5,"b":2})");
+    CHECK(schemacpp::decode<StaticChecked>(R"({"a":2,"b":3})").has_value());
+    const auto bad = schemacpp::decode<StaticChecked>(R"({"a":-5,"b":2})");
     REQUIRE_FALSE(bad);
     CHECK(bad.error().model_message == "$ must have a positive sum");
-    CHECK_FALSE(scrydantic::validate(StaticChecked{.a = -1, .b = 0}).has_value());
+    CHECK_FALSE(schemacpp::validate(StaticChecked{.a = -1, .b = 0}).has_value());
   }
 
   SECTION("explicit object member function") {
     CHECK(
-        scrydantic::decode<ExplicitChecked>(R"({"width":10,"height":10})").has_value());
-    const auto bad = scrydantic::decode<ExplicitChecked>(R"({"width":11,"height":10})");
+        schemacpp::decode<ExplicitChecked>(R"({"width":10,"height":10})").has_value());
+    const auto bad = schemacpp::decode<ExplicitChecked>(R"({"width":11,"height":10})");
     REQUIRE_FALSE(bad);
     CHECK(bad.error().model_message == "$ area must be at most 100");
     CHECK_FALSE(
-        scrydantic::validate(ExplicitChecked{.width = 20, .height = 6}).has_value());
+        schemacpp::validate(ExplicitChecked{.width = 20, .height = 6}).has_value());
   }
 }
 
 TEST_CASE(
     "member validators run in order after class check<&fn> and stop at first failure") {
   tracker.log.clear();
-  CHECK_FALSE(scrydantic::decode<Chained>(R"({"n":-1})").has_value());
+  CHECK_FALSE(schemacpp::decode<Chained>(R"({"n":-1})").has_value());
   CHECK(tracker.log == std::vector<std::string>{"head"});
 
   tracker.log.clear();
-  const auto low = scrydantic::decode<Chained>(R"({"n":4})");
+  const auto low = schemacpp::decode<Chained>(R"({"n":4})");
   REQUIRE_FALSE(low);
   CHECK(low.error().model_message == "$ must be at least 10");
   CHECK(tracker.log == std::vector<std::string>{"head", "first"});
 
   tracker.log.clear();
-  const auto odd = scrydantic::decode<Chained>(R"({"n":11})");
+  const auto odd = schemacpp::decode<Chained>(R"({"n":11})");
   REQUIRE_FALSE(odd);
   CHECK(odd.error().model_message == "$ must be even");
   CHECK(tracker.log == std::vector<std::string>{"head", "first", "second"});
 
   tracker.log.clear();
-  CHECK(scrydantic::decode<Chained>(R"({"n":12})").has_value());
+  CHECK(schemacpp::decode<Chained>(R"({"n":12})").has_value());
   CHECK(tracker.log == std::vector<std::string>{"head", "first", "second"});
 }
 
 TEST_CASE(
     "member validators run through flatten, variants, and tool result validation") {
   const auto bad_mark =
-      scrydantic::decode<Mark>(R"({"type":"interval","low":9,"high":2})");
+      schemacpp::decode<Mark>(R"({"type":"interval","low":9,"high":2})");
   REQUIRE_FALSE(bad_mark);
   CHECK(bad_mark.error().model_message == "$ must have low at most high");
 
   const auto good_mark =
-      scrydantic::decode<Mark>(R"({"type":"interval","low":2,"high":9})");
+      schemacpp::decode<Mark>(R"({"type":"interval","low":2,"high":9})");
   REQUIRE(good_mark);
-  CHECK(scrydantic::validate(*good_mark).has_value());
+  CHECK(schemacpp::validate(*good_mark).has_value());
 
-  const auto tools = scrydantic::bind<^^fail_tools::make_interval>();
+  const auto tools = schemacpp::bind<^^fail_tools::make_interval>();
   const auto bad_result = tools[0].invoke(R"({"low":9,"high":2})");
   REQUIRE_FALSE(bad_result);
   CHECK(bad_result.error().issues.empty());
@@ -297,29 +294,29 @@ TEST_CASE(
 
 } // namespace
 
-static_assert(mentions(scrydantic::decodable_diagnostic<DuplicateValidator>(),
-                       "has more than one scrydantic::validator annotation"));
-static_assert(mentions(scrydantic::decodable_diagnostic<DeletedValidator>(),
+static_assert(mentions(schemacpp::decodable_diagnostic<DuplicateValidator>(),
+                       "has more than one schemacpp::validator annotation"));
+static_assert(mentions(schemacpp::decodable_diagnostic<DeletedValidator>(),
                        "is deleted"));
-static_assert(mentions(scrydantic::decodable_diagnostic<BadStaticValidator>(),
-                       "and return scrydantic::Status"));
-static_assert(mentions(scrydantic::decodable_diagnostic<BadExplicitValidator>(),
+static_assert(mentions(schemacpp::decodable_diagnostic<BadStaticValidator>(),
+                       "and return schemacpp::Status"));
+static_assert(mentions(schemacpp::decodable_diagnostic<BadExplicitValidator>(),
                        "must take only `this const"));
-static_assert(mentions(scrydantic::decodable_diagnostic<NonConstValidator>(),
+static_assert(mentions(schemacpp::decodable_diagnostic<NonConstValidator>(),
                        "which must be const-qualified"));
-static_assert(mentions(scrydantic::decodable_diagnostic<WrongReturnValidator>(),
-                       "which must return scrydantic::Status"));
-static_assert(mentions(scrydantic::decodable_diagnostic<TakesArgsValidator>(),
+static_assert(mentions(schemacpp::decodable_diagnostic<WrongReturnValidator>(),
+                       "which must return schemacpp::Status"));
+static_assert(mentions(schemacpp::decodable_diagnostic<TakesArgsValidator>(),
                        "which must take no parameters"));
-static_assert(mentions(scrydantic::decodable_diagnostic<RvalueRefValidator>(),
+static_assert(mentions(schemacpp::decodable_diagnostic<RvalueRefValidator>(),
                        "which must not be &&-qualified"));
-static_assert(mentions(scrydantic::decodable_diagnostic<PrivateValidator>(),
+static_assert(mentions(schemacpp::decodable_diagnostic<PrivateValidator>(),
                        "which is not public"));
-static_assert(mentions(scrydantic::decodable_diagnostic<ValidatorOnMember>(),
-                       "carries scrydantic::validator, which applies to member "
-                       "functions of a class; use scrydantic::check<&fn> on a data "
+static_assert(mentions(schemacpp::decodable_diagnostic<ValidatorOnMember>(),
+                       "carries schemacpp::validator, which applies to member "
+                       "functions of a class; use schemacpp::check<&fn> on a data "
                        "member"));
-static_assert(mentions(scrydantic::decodable_diagnostic<ValidatorOnClass>(),
-                       "carries scrydantic::validator, which applies to member "
-                       "functions of a class; use scrydantic::check<&fn> on the "
+static_assert(mentions(schemacpp::decodable_diagnostic<ValidatorOnClass>(),
+                       "carries schemacpp::validator, which applies to member "
+                       "functions of a class; use schemacpp::check<&fn> on the "
                        "class itself"));

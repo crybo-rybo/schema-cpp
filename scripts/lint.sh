@@ -3,9 +3,9 @@
 # The static checks CI runs, beyond formatting (scripts/format.sh):
 #
 #   - clang-tidy (.clang-tidy) over the C++23 code: the JSON core under
-#     src/json/ and the fuzz harness. The rest of Scrydantic is C++26
+#     src/json/ and the fuzz harness. The rest of schemacpp is C++26
 #     reflection, which no clang release can parse yet; GCC's warnings
-#     (cmake/ScrydanticProjectOptions.cmake) cover it instead.
+#     (cmake/SchemaCppProjectOptions.cmake) cover it instead.
 #   - the include boundaries the library promises, and repository hygiene;
 #   - shellcheck over the scripts;
 #   - scripts/complexity.sh.
@@ -49,29 +49,29 @@ fi
 readonly standard_header='<[a-z_0-9]+>'
 
 # The library depends on the standard library alone: a public header includes
-# only standard headers and other Scrydantic headers.
+# only standard headers and other schemacpp headers.
 if git grep --untracked -nE '#[[:space:]]*include' -- 'include/*.hpp' |
-  grep -vE "#[[:space:]]*include[[:space:]]*(${standard_header}|<scrydantic/[a-z_/]+\.hpp>)"; then
+  grep -vE "#[[:space:]]*include[[:space:]]*(${standard_header}|<schemacpp/[a-z_/]+\.hpp>)"; then
   fail "a public header includes something other than the standard library or" \
-    "a Scrydantic header"
+    "a schemacpp header"
 fi
 
 # The JSON core may include only the standard library, its own headers, and
 # the three public headers that are C++23 like it (src/json/core.hpp).
 if git grep --untracked -nE '#[[:space:]]*include' -- 'src/*.cpp' 'src/*.hpp' |
-  grep -vE "#[[:space:]]*include[[:space:]]*(${standard_header}|\"json/[a-z_]+\.hpp\"|<scrydantic/(error|json|detail/json_text)\.hpp>)"; then
+  grep -vE "#[[:space:]]*include[[:space:]]*(${standard_header}|\"json/[a-z_]+\.hpp\"|<schemacpp/(error|json|detail/json_text)\.hpp>)"; then
   fail "the JSON core includes a header outside its boundary"
 fi
 
 # Examples use the library as a consumer does; tests may add Catch2 and local
 # or core headers ("...").
 if git grep --untracked -nE '#[[:space:]]*include' -- 'examples/*.cpp' |
-  grep -vE "#[[:space:]]*include[[:space:]]*(${standard_header}|<scrydantic/[a-z_/]+\.hpp>)"; then
+  grep -vE "#[[:space:]]*include[[:space:]]*(${standard_header}|<schemacpp/[a-z_/]+\.hpp>)"; then
   fail "an example includes something a consumer of the package could not"
 fi
 if git grep --untracked -nE '#[[:space:]]*include' -- 'tests/*.cpp' 'tests/*.hpp' |
-  grep -vE "#[[:space:]]*include[[:space:]]*(${standard_header}|<scrydantic/[a-z_/]+\.hpp>|<catch2/[a-z_/]+\.hpp>|\"[a-z_/]+\.hpp\")"; then
-  fail "a test includes something other than the standard library, Scrydantic," \
+  grep -vE "#[[:space:]]*include[[:space:]]*(${standard_header}|<schemacpp/[a-z_/]+\.hpp>|<catch2/[a-z_/]+\.hpp>|\"[a-z_/]+\.hpp\")"; then
+  fail "a test includes something other than the standard library, schemacpp," \
     "Catch2, or a local header"
 fi
 

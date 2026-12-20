@@ -4,9 +4,9 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <scrydantic/codec.hpp>
-#include <scrydantic/json.hpp>
-#include <scrydantic/tools.hpp>
+#include <schemacpp/codec.hpp>
+#include <schemacpp/json.hpp>
+#include <schemacpp/tools.hpp>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -15,9 +15,9 @@
 
 namespace compact_schema {
 
-using scrydantic::JsonKind;
-using scrydantic::JsonView;
-using scrydantic::SchemaMode::compact;
+using schemacpp::JsonKind;
+using schemacpp::JsonView;
+using schemacpp::SchemaMode::compact;
 
 struct Leaf {
   std::string text;
@@ -34,38 +34,37 @@ using Level3 = Repeated<Repeated<Level1>>;
 using Level7 = Repeated<Repeated<Repeated<Repeated<Level3>>>>;
 
 // The full inline schema at depth seven exceeds GCC 16.2's default constexpr limit.
-static_assert(scrydantic::schema_v<Level7, compact>.size() < 2000);
-static_assert(scrydantic::schema_v<Leaf, compact> == scrydantic::schema_v<Leaf>);
-static_assert(scrydantic::schema_v<std::vector<Leaf>, compact> ==
-              scrydantic::schema_v<std::vector<Leaf>>);
-static_assert(scrydantic::input_schema_v<Level1, compact> ==
-              scrydantic::schema_v<Level1, compact>);
+static_assert(schemacpp::schema_v<Level7, compact>.size() < 2000);
+static_assert(schemacpp::schema_v<Leaf, compact> == schemacpp::schema_v<Leaf>);
+static_assert(schemacpp::schema_v<std::vector<Leaf>, compact> ==
+              schemacpp::schema_v<std::vector<Leaf>>);
+static_assert(schemacpp::input_schema_v<Level1, compact> ==
+              schemacpp::schema_v<Level1, compact>);
 
-struct[[ = scrydantic::description{"A person"}, = scrydantic::title{"Person"} ]]
-    Person {
-  [[= scrydantic::length{.min = 1}]] std::string name;
+struct[[ = schemacpp::description{"A person"}, = schemacpp::title{"Person"} ]] Person {
+  [[= schemacpp::length{.min = 1}]] std::string name;
   int age{18};
 };
 
 struct Contact {
   [[
-    = scrydantic::name{"contact"},
-    = scrydantic::description{"Emergency contact"}
+    = schemacpp::name{"contact"},
+    = schemacpp::description{"Emergency contact"}
   ]] Person primary;
 };
 
 struct Team {
-  [[= scrydantic::flatten]] Contact details;
-  [[= scrydantic::title{"Captain"}]] std::optional<Person> lead;
-  [[= scrydantic::items{.max = 5}]] std::vector<Person> members;
+  [[= schemacpp::flatten]] Contact details;
+  [[= schemacpp::title{"Captain"}]] std::optional<Person> lead;
+  [[= schemacpp::items{.max = 5}]] std::vector<Person> members;
   std::map<std::string, Person> roles;
   Person reserve{.name = "Ann"};
 };
 
-struct[[= scrydantic::tag{"red"}]] Red {
+struct[[= schemacpp::tag{"red"}]] Red {
   int level;
 };
-struct[[= scrydantic::tag{"blue"}]] Blue {};
+struct[[= schemacpp::tag{"blue"}]] Blue {};
 using Color = std::variant<Red, Blue>;
 
 struct Paint {
@@ -99,17 +98,17 @@ struct Tree {
 };
 
 struct Custom {
-  [[= scrydantic::keyword_string{"$id", "relative"}]] Leaf one;
+  [[= schemacpp::keyword_string{"$id", "relative"}]] Leaf one;
   Leaf two;
 };
 
-struct[[= scrydantic::transparent]] ScopedLeaf {
-  [[= scrydantic::keyword_string{"$id", "scoped"}]] Leaf value;
+struct[[= schemacpp::transparent]] ScopedLeaf {
+  [[= schemacpp::keyword_string{"$id", "scoped"}]] Leaf value;
 };
 
-static_assert(scrydantic::schema_v<Custom, compact> == scrydantic::schema_v<Custom>);
-static_assert(scrydantic::schema_v<Repeated<ScopedLeaf>, compact> ==
-              scrydantic::schema_v<Repeated<ScopedLeaf>>);
+static_assert(schemacpp::schema_v<Custom, compact> == schemacpp::schema_v<Custom>);
+static_assert(schemacpp::schema_v<Repeated<ScopedLeaf>, compact> ==
+              schemacpp::schema_v<Repeated<ScopedLeaf>>);
 
 // Expand only the references the generator writes in the acyclic fixtures here.
 // Merge any sibling metadata before comparing the canonical object bytes.
@@ -129,7 +128,7 @@ static_assert(scrydantic::schema_v<Repeated<ScopedLeaf>, compact> ==
   if (value.kind() != JsonKind::object) {
     return value.to_json().text;
   }
-  std::map<std::string, scrydantic::Json> fields;
+  std::map<std::string, schemacpp::Json> fields;
   const auto add = [&](const JsonView& object) {
     for (std::size_t i = 0; i < object.size(); ++i) {
       const auto key = *object.key_at(i);
@@ -149,7 +148,7 @@ static_assert(scrydantic::schema_v<Repeated<ScopedLeaf>, compact> ==
     add(*target);
   }
   add(value);
-  const auto encoded = scrydantic::encode_verbatim(fields);
+  const auto encoded = schemacpp::encode_verbatim(fields);
   REQUIRE(encoded);
   return encoded->text;
 }
@@ -165,7 +164,7 @@ void check_equivalent(const std::string_view text, const std::string_view inline
 }
 
 template <typename Model> void check_equivalent() {
-  check_equivalent(scrydantic::schema_v<Model, compact>, scrydantic::schema_v<Model>);
+  check_equivalent(schemacpp::schema_v<Model, compact>, schemacpp::schema_v<Model>);
 }
 
 } // namespace compact_schema
@@ -179,15 +178,15 @@ TEST_CASE("compact schemas share repeated and recursive aggregates without chang
   check_equivalent<Defaults>();
   check_equivalent<Paint>();
   check_equivalent<Crates>();
-  CHECK(JsonView::parse(scrydantic::schema_v<Level7, compact>)->find("$defs")->size() ==
+  CHECK(JsonView::parse(schemacpp::schema_v<Level7, compact>)->find("$defs")->size() ==
         7);
-  CHECK(scrydantic::schema_v<Defaults, compact>.contains(
+  CHECK(schemacpp::schema_v<Defaults, compact>.contains(
       R"("default":{"id":3,"text":"Ann"})"));
 
-  constexpr auto root = scrydantic::schema_v<Tree, compact>;
+  constexpr auto root = schemacpp::schema_v<Tree, compact>;
   CHECK(root.contains(R"("children":{"items":{"$ref":"#"})"));
   CHECK(root.contains(R"("first":{"$ref":"#/$defs/0"})"));
-  constexpr auto forest = scrydantic::schema_v<std::vector<Tree>, compact>;
+  constexpr auto forest = schemacpp::schema_v<std::vector<Tree>, compact>;
   CHECK(forest.contains(R"("items":{"$ref":"#/$defs/compact_schema.Tree"})"));
   CHECK(forest.contains(R"("last":{"$ref":"#/$defs/0"})"));
   CHECK(JsonView::parse(forest)->to_json().text == forest);
@@ -204,18 +203,16 @@ struct Session {
 };
 
 struct Roster {
-  [[= scrydantic::tool{"Check both contacts"}]] Contacts
-      check(Contacts contacts) const {
+  [[= schemacpp::tool{"Check both contacts"}]] Contacts check(Contacts contacts) const {
     return contacts;
   }
 
-  [[= scrydantic::tool{"Clear all contacts"}]] scrydantic::Status clear() { return {}; }
+  [[= schemacpp::tool{"Clear all contacts"}]] schemacpp::Status clear() { return {}; }
 };
 
 } // namespace compact_schema
 
-template <>
-struct scrydantic::supplier<compact_schema::Badge, compact_schema::Session> {
+template <> struct schemacpp::supplier<compact_schema::Badge, compact_schema::Session> {
   static compact_schema::Badge supply(const compact_schema::Session& context) {
     return context.badge;
   }
@@ -223,8 +220,8 @@ struct scrydantic::supplier<compact_schema::Badge, compact_schema::Session> {
 
 namespace compact_schema::catalog {
 
-[[= scrydantic::tool{"Set the main contact"}]] inline scrydantic::Result<Contacts>
-    update([[= scrydantic::description{"Main contact"}]] Person first, Person second,
+[[= schemacpp::tool{"Set the main contact"}]] inline schemacpp::Result<Contacts>
+    update([[= schemacpp::description{"Main contact"}]] Person first, Person second,
            Badge badge, bool use_badge = true, bool reverse = false) {
   if (reverse) {
     std::swap(first, second);
@@ -235,8 +232,8 @@ namespace compact_schema::catalog {
   return Contacts{.first = std::move(first), .second = std::move(second)};
 }
 
-[[= scrydantic::tool{"Register a guest"}]] inline void
-    register_guest([[= scrydantic::description{"Guest"}]] Person first, Person second) {
+[[= schemacpp::tool{"Register a guest"}]] inline void
+    register_guest([[= schemacpp::description{"Guest"}]] Person first, Person second) {
   static_cast<void>(first);
   static_cast<void>(second);
 }
@@ -245,11 +242,11 @@ namespace compact_schema::catalog {
 
 TEST_CASE("compact tool schemas are self-contained and preserve parameter facts") {
   using namespace compact_schema;
-  using Args = scrydantic::arguments_t<^^catalog::update, Session>;
-  static constexpr auto standard = scrydantic::describe<^^catalog, Session>();
-  static constexpr auto described = scrydantic::describe<^^catalog, compact, Session>();
-  static_assert(described[0].input_schema == scrydantic::input_schema_v<Args, compact>);
-  static_assert(described[0].output_schema == scrydantic::schema_v<Contacts, compact>);
+  using Args = schemacpp::arguments_t<^^catalog::update, Session>;
+  static constexpr auto standard = schemacpp::describe<^^catalog, Session>();
+  static constexpr auto described = schemacpp::describe<^^catalog, compact, Session>();
+  static_assert(described[0].input_schema == schemacpp::input_schema_v<Args, compact>);
+  static_assert(described[0].output_schema == schemacpp::schema_v<Contacts, compact>);
   static_assert(described[1].output_schema.empty());
   CHECK(described[0].input_schema.contains("Main contact"));
   CHECK(described[1].input_schema.contains("Guest"));
@@ -257,7 +254,7 @@ TEST_CASE("compact tool schemas are self-contained and preserve parameter facts"
   CHECK(described[0].input_schema.contains(
       R"("dependentRequired":{"reverse":["use_badge"]})"));
 
-  const auto tools = scrydantic::bind<^^catalog, compact, Session>();
+  const auto tools = schemacpp::bind<^^catalog, compact, Session>();
   REQUIRE(tools.size() == described.size());
   for (std::size_t i = 0; i < tools.size(); ++i) {
     CAPTURE(i);
@@ -270,7 +267,7 @@ TEST_CASE("compact tool schemas are self-contained and preserve parameter facts"
   CHECK_FALSE(tools[1].output_schema);
 
   const Session session{.badge = {.age = 41}};
-  const auto plain = scrydantic::bind<^^catalog::update, Session>();
+  const auto plain = schemacpp::bind<^^catalog::update, Session>();
   const auto text = R"({"first":{"name":"Ana"},"second":{"name":"Bea"}})";
   const auto result = tools[0].invoke(session, text);
   const auto control = plain[0].invoke(session, text);
@@ -292,24 +289,24 @@ TEST_CASE("compact tool schemas are self-contained and preserve parameter facts"
 
 TEST_CASE("compact toolbox and typed tools infer the same input and output") {
   using namespace compact_schema;
-  static constexpr auto described = scrydantic::describe<Roster, compact>();
+  static constexpr auto described = schemacpp::describe<Roster, compact>();
   static_assert(described[0].input_schema ==
-                scrydantic::input_schema_v<Contacts, compact>);
-  static_assert(described[0].output_schema == scrydantic::schema_v<Contacts, compact>);
+                schemacpp::input_schema_v<Contacts, compact>);
+  static_assert(described[0].output_schema == schemacpp::schema_v<Contacts, compact>);
   static_assert(described[1].output_schema.empty());
-  const auto tools = scrydantic::bind<compact>(std::make_shared<Roster>());
+  const auto tools = schemacpp::bind<compact>(std::make_shared<Roster>());
   REQUIRE(tools.size() == 2);
   REQUIRE(tools[0].output_schema);
   CHECK(tools[0].input_schema.text == described[0].input_schema);
   CHECK(tools[0].output_schema->text == described[0].output_schema);
   CHECK_FALSE(tools[1].output_schema);
 
-  const auto manual = scrydantic::make_tool<Contacts, compact>(
+  const auto manual = schemacpp::make_tool<Contacts, compact>(
       "check", "Check both contacts", [](Contacts contacts) { return contacts; });
   REQUIRE(manual.output_schema);
   CHECK(manual.input_schema.text == described[0].input_schema);
   CHECK(manual.output_schema->text == described[0].output_schema);
-  const auto invalid = scrydantic::make_tool<Contacts, compact>(
+  const auto invalid = schemacpp::make_tool<Contacts, compact>(
       "bad", "Return an invalid result", [](Contacts) { return Contacts{}; });
   const auto failed =
       invalid.invoke(R"({"first":{"name":"Ana"},"second":{"name":"Bea"}})");

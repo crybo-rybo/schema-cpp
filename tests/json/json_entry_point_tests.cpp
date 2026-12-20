@@ -1,5 +1,5 @@
 // What the JSON core accepts, seen from outside it: the public JsonView and the
-// text operations in <scrydantic/detail/json_text.hpp> that the reflected codec
+// text operations in <schemacpp/detail/json_text.hpp> that the reflected codec
 // calls are thin layers over the core's document (src/json/document.hpp), which
 // json_fixture_tests.cpp holds to the golden fixtures. So every entry point must
 // give the document's verdict and write the document's canonical text, checked
@@ -12,17 +12,17 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <limits>
-#include <scrydantic/detail/json_text.hpp>
-#include <scrydantic/error.hpp>
-#include <scrydantic/json.hpp>
+#include <schemacpp/detail/json_text.hpp>
+#include <schemacpp/error.hpp>
+#include <schemacpp/json.hpp>
 #include <string>
 #include <string_view>
 
 namespace {
 
-using scrydantic::JsonView;
-namespace json = scrydantic::detail::json;
-namespace core = scrydantic::detail;
+using schemacpp::JsonView;
+namespace json = schemacpp::detail::json;
+namespace core = schemacpp::detail;
 
 // Every entry point's verdict on `input`, each checked against the document's.
 [[nodiscard]] bool core_accepts(const std::string_view input) {
@@ -30,12 +30,12 @@ namespace core = scrydantic::detail;
   core::json_input scratch;
   const auto borrowed = scratch.parse(input);
   REQUIRE(borrowed.has_value() == document.has_value());
-  const auto viewed = JsonView::parse(scrydantic::Json{.text = std::string{input}});
-  const auto compacted = scrydantic::compact_json(input);
+  const auto viewed = JsonView::parse(schemacpp::Json{.text = std::string{input}});
+  const auto compacted = schemacpp::compact_json(input);
   std::string appended{};
   const bool canonicalized =
       core::append_canonical_json(appended, input) == core::json_validity::valid;
-  REQUIRE(scrydantic::is_valid_json(input) == document.has_value());
+  REQUIRE(schemacpp::is_valid_json(input) == document.has_value());
   REQUIRE(compacted.has_value() == document.has_value());
   REQUIRE((core::check_json(input) == core::json_validity::valid) ==
           document.has_value());
@@ -149,25 +149,25 @@ TEST_CASE("the JSON core bounds malformed non-null-terminated input") {
   // the view's end rather than look for a NUL.
   constexpr std::array input{'{'};
   const auto text = std::string_view{input.data(), input.size()};
-  CHECK_FALSE(scrydantic::is_valid_json(text));
+  CHECK_FALSE(schemacpp::is_valid_json(text));
   CHECK_FALSE(core_accepts(text));
 }
 
 TEST_CASE("the JSON core keeps the last of duplicate object keys") {
   // src/json/document.hpp: the last occurrence wins, at every nesting level.
-  auto document = JsonView::parse(scrydantic::Json{.text = R"({"a":1,"a":2})"});
+  auto document = JsonView::parse(schemacpp::Json{.text = R"({"a":1,"a":2})"});
   REQUIRE(document);
   REQUIRE(document->size() == 1);
   CHECK(document->find("a")->unsigned_integer() == 2U);
 
-  auto nested = JsonView::parse(scrydantic::Json{.text = R"({"o":{"k":1,"k":2}})"});
+  auto nested = JsonView::parse(schemacpp::Json{.text = R"({"o":{"k":1,"k":2}})"});
   REQUIRE(nested);
   REQUIRE(nested->find("o")->size() == 1);
   CHECK(nested->find("o")->find("k")->unsigned_integer() == 2U);
 }
 
 TEST_CASE("duplicate rejection compares decoded keys within each object") {
-  constexpr scrydantic::JsonParseOptions unique{.reject_duplicate_keys = true};
+  constexpr schemacpp::JsonParseOptions unique{.reject_duplicate_keys = true};
   for (const std::string_view text : {
            R"({"count":0,"\u0063ount":2})",
            R"({"z":0,"a":1,"z":2,"a":3,"z":4})",
@@ -178,8 +178,8 @@ TEST_CASE("duplicate rejection compares decoded keys within each object") {
            R"({"\u0000":1,"\u0000":2})",
        }) {
     CAPTURE(text);
-    CHECK(scrydantic::is_valid_json(text));
-    CHECK(scrydantic::compact_json(text) == text);
+    CHECK(schemacpp::is_valid_json(text));
+    CHECK(schemacpp::compact_json(text) == text);
     const auto parsed = JsonView::parse(text);
     REQUIRE(parsed);
     CHECK(parsed->source() == text);
@@ -195,15 +195,15 @@ TEST_CASE("duplicate rejection compares decoded keys within each object") {
 }
 
 TEST_CASE("the first repetition in an object points to its second opening quote") {
-  constexpr scrydantic::JsonParseOptions unique{.reject_duplicate_keys = true};
-  const scrydantic::Json text{.text = " \n"
-                                      R"({"z":1,"a":"é", "\u007a":2,"a":3,"z":4})"};
+  constexpr schemacpp::JsonParseOptions unique{.reject_duplicate_keys = true};
+  const schemacpp::Json text{.text = " \n"
+                                     R"({"z":1,"a":"é", "\u007a":2,"a":3,"z":4})"};
   const auto parsed = JsonView::parse(text);
   REQUIRE(parsed);
   CHECK(parsed->to_json().text == R"({"a":3,"z":4})");
   const auto rejected = JsonView::parse(text, unique);
   REQUIRE_FALSE(rejected);
-  CHECK(rejected.error().location == scrydantic::JsonLocation{19, 2, 17});
+  CHECK(rejected.error().location == schemacpp::JsonLocation{19, 2, 17});
   CHECK(rejected.error().message ==
         R"(JSON text is not valid: duplicate key "z" at line 2, column 17)");
   const auto broken = JsonView::parse(R"({"x":0,"x":1}?)", unique);
@@ -227,20 +227,20 @@ TEST_CASE("every entry point writes the core's canonical text") {
 }
 
 TEST_CASE("canonical numbers are spelled positionally or with an uppercase E") {
-  CHECK(scrydantic::format_json_number(1.0) == "1");
-  CHECK(scrydantic::format_json_number(-0.0) == "-0");
-  CHECK(scrydantic::format_json_number(1234.5) == "1234.5");
-  CHECK(scrydantic::format_json_number(0.0001) == "0.0001");
-  CHECK(scrydantic::format_json_number(1e-7) == "1E-7");
-  CHECK(scrydantic::format_json_number(1e15) == "1000000000000000");
-  CHECK(scrydantic::format_json_number(1e16) == "1E16");
-  CHECK(scrydantic::format_json_number(1.5e300) == "1.5E300");
+  CHECK(schemacpp::format_json_number(1.0) == "1");
+  CHECK(schemacpp::format_json_number(-0.0) == "-0");
+  CHECK(schemacpp::format_json_number(1234.5) == "1234.5");
+  CHECK(schemacpp::format_json_number(0.0001) == "0.0001");
+  CHECK(schemacpp::format_json_number(1e-7) == "1E-7");
+  CHECK(schemacpp::format_json_number(1e15) == "1000000000000000");
+  CHECK(schemacpp::format_json_number(1e16) == "1E16");
+  CHECK(schemacpp::format_json_number(1.5e300) == "1.5E300");
   // JSON has no spelling for a non-finite number.
-  CHECK(scrydantic::format_json_number(std::numeric_limits<double>::infinity()) ==
+  CHECK(schemacpp::format_json_number(std::numeric_limits<double>::infinity()) ==
         "null");
-  CHECK(scrydantic::format_json_number(-std::numeric_limits<double>::infinity()) ==
+  CHECK(schemacpp::format_json_number(-std::numeric_limits<double>::infinity()) ==
         "null");
-  CHECK(scrydantic::format_json_number(std::numeric_limits<double>::quiet_NaN()) ==
+  CHECK(schemacpp::format_json_number(std::numeric_limits<double>::quiet_NaN()) ==
         "null");
 
   // The codec's in-place form appends the same text.
@@ -252,9 +252,9 @@ TEST_CASE("canonical numbers are spelled positionally or with an uppercase E") {
 TEST_CASE("a formatted number is the spelling the canonical writer gives it") {
   for (const double value :
        {0.1, -2.5, 1e21, 123456789.125, 5e-324, 1.7976931348623157e308}) {
-    const auto text = scrydantic::format_json_number(value);
+    const auto text = schemacpp::format_json_number(value);
     INFO(text);
-    const auto parsed = JsonView::parse(scrydantic::Json{.text = text});
+    const auto parsed = JsonView::parse(schemacpp::Json{.text = text});
     REQUIRE(parsed);
     CHECK(parsed->number() == value);
     CHECK(parsed->to_json().text == text);
@@ -269,7 +269,7 @@ TEST_CASE("canonical append keeps keys and strings alive when reading its own bu
         core::json_validity::valid);
   CHECK(output == "prefix" + payload + canonical);
   output = payload;
-  CHECK(core::append_canonical_json(output, output, scrydantic::max_json_depth) ==
+  CHECK(core::append_canonical_json(output, output, schemacpp::max_json_depth) ==
         core::json_validity::too_deep);
   CHECK(output == payload);
 }
@@ -282,7 +282,7 @@ TEST_CASE("appending canonical JSON leaves the output alone on a rejection") {
   CHECK(output == R"(prefix:{"a":[],"b":1})");
   CHECK(core::append_canonical_json(output, R"({"a":1} 2)") == json_validity::invalid);
   CHECK(core::append_canonical_json(output, "") == json_validity::invalid);
-  CHECK(core::append_canonical_json(output, "[[0]]", scrydantic::max_json_depth - 1) ==
+  CHECK(core::append_canonical_json(output, "[[0]]", schemacpp::max_json_depth - 1) ==
         json_validity::too_deep);
   CHECK(output == R"(prefix:{"a":[],"b":1})");
 }
@@ -297,7 +297,7 @@ namespace {
 
 TEST_CASE("text is checked as it stands inside open arrays and objects") {
   using core::json_validity;
-  constexpr auto limit = scrydantic::max_json_depth;
+  constexpr auto limit = schemacpp::max_json_depth;
   CHECK(core::check_json("0", limit) == json_validity::valid);
   CHECK(core::check_json(R"("[")", limit) == json_validity::valid);
   CHECK(core::check_json("[]", limit) == json_validity::too_deep);
@@ -317,12 +317,12 @@ TEST_CASE("text is checked as it stands inside open arrays and objects") {
   }
   // Standing at depth zero is the plain check.
   CHECK(core::check_json(nested_arrays(limit + 1)) == json_validity::too_deep);
-  CHECK_FALSE(scrydantic::is_valid_json(nested_arrays(limit + 1)));
+  CHECK_FALSE(schemacpp::is_valid_json(nested_arrays(limit + 1)));
 }
 
 TEST_CASE("canonical JSON is measured as it is written") {
   using core::json_validity;
-  constexpr auto limit = scrydantic::max_json_depth;
+  constexpr auto limit = schemacpp::max_json_depth;
   for (const std::size_t depth : {0UZ, 1UZ, 17UZ, limit - 1, limit}) {
     CAPTURE(depth);
     std::string output{};
@@ -364,8 +364,7 @@ TEST_CASE("a document knows how deep it nests") {
   CHECK(nesting("{}") == 1);
   CHECK(nesting(R"([1,{"a":[2,[3]],"b":{}},[]])") == 4);
   CHECK(nesting(R"({"a":[[[0]]],"a":0})") == 1);
-  CHECK(nesting(nested_arrays(scrydantic::max_json_depth)) ==
-        scrydantic::max_json_depth);
+  CHECK(nesting(nested_arrays(schemacpp::max_json_depth)) == schemacpp::max_json_depth);
 }
 
 namespace {
@@ -373,7 +372,7 @@ namespace {
 // Whether the parser accepts `bytes` as the content of a string. The bytes are
 // never a quote, a backslash, or a control character here.
 [[nodiscard]] bool parser_accepts_string(const std::string_view bytes) {
-  return scrydantic::is_valid_json('"' + std::string{bytes} + '"');
+  return schemacpp::is_valid_json('"' + std::string{bytes} + '"');
 }
 
 // Every writer of a string must refuse exactly what the parser refuses in one.
@@ -382,7 +381,7 @@ void check_utf8_verdicts(const std::string_view bytes) {
   std::string output{"prefix:"};
   const bool appended = core::append_utf8_json_string(output, bytes);
   if (core::is_utf8(bytes) != accepted || appended != accepted ||
-      output != (accepted ? "prefix:" + scrydantic::escape_json_string(bytes)
+      output != (accepted ? "prefix:" + schemacpp::escape_json_string(bytes)
                           : std::string{"prefix:"})) {
     CAPTURE(bytes, accepted, appended, output);
     FAIL_CHECK("a string writer disagrees with the parser about UTF-8");
@@ -451,7 +450,7 @@ void check_same_value(const JsonView& view, const core::json_node node) {
   CHECK(node.to_json().text == view.to_json().text);
   REQUIRE(node.size() == view.size());
   for (std::size_t index = 0; index < view.size(); ++index) {
-    if (view.kind() == scrydantic::JsonKind::array) {
+    if (view.kind() == schemacpp::JsonKind::array) {
       check_same_value(*view.at(index), node.at(index));
     } else {
       const auto key = *view.key_at(index);
@@ -529,7 +528,7 @@ TEST_CASE("a borrowed node finds no value where its view finds none") {
 TEST_CASE("a borrowed node of an empty view is a null") {
   const core::json_node node{JsonView{}};
   REQUIRE(node);
-  CHECK(node.kind() == scrydantic::JsonKind::null);
+  CHECK(node.kind() == schemacpp::JsonKind::null);
   CHECK_FALSE(node.boolean());
   CHECK_FALSE(node.number());
   CHECK_FALSE(node.string());
@@ -548,6 +547,6 @@ TEST_CASE("a borrowed node outlives the view it came from while another view liv
     const auto outer = document->find("outer").value();
     return core::json_node{outer}.find("inner");
   }();
-  CHECK((node && node.kind() == scrydantic::JsonKind::array && node.size() == 1 &&
+  CHECK((node && node.kind() == schemacpp::JsonKind::array && node.size() == 1 &&
          node.at(0).string() == "kept"));
 }

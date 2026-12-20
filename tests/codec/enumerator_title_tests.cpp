@@ -1,4 +1,4 @@
-// scrydantic::title on an enumerator: oneOf (single value) and items.anyOf
+// schemacpp::title on an enumerator: oneOf (single value) and items.anyOf
 // (sequences), partial titles, renaming, JSON escaping, defaults, optionals,
 // enum-level metadata, compositions (transparent, indirect, map, variant,
 // nested sequences, tools), unchanged codec / enumerator conversions, and
@@ -13,7 +13,7 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <scrydantic/scrydantic.hpp>
+#include <schemacpp/schemacpp.hpp>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -21,14 +21,14 @@
 
 namespace {
 
-using scrydantic::description;
-using scrydantic::IssueKind;
-using scrydantic::keyword;
-using scrydantic::keyword_string;
-using scrydantic::name;
-using scrydantic::rename_all;
-using scrydantic::skip_null;
-using scrydantic::title;
+using schemacpp::description;
+using schemacpp::IssueKind;
+using schemacpp::keyword;
+using schemacpp::keyword_string;
+using schemacpp::name;
+using schemacpp::rename_all;
+using schemacpp::skip_null;
+using schemacpp::title;
 
 // ---- Core Choice example -----------------------------------------------------
 
@@ -53,16 +53,16 @@ constexpr std::string_view option_any_of =
     R"({"anyOf":[{"const":"value1","title":"First option"},)"
     R"({"const":"value2","title":"Second option"}],"type":"string"})";
 
-static_assert(scrydantic::schema_v<Option> == option_one_of);
-static_assert(scrydantic::schema_v<std::vector<Option>> ==
+static_assert(schemacpp::schema_v<Option> == option_one_of);
+static_assert(schemacpp::schema_v<std::vector<Option>> ==
               R"({"items":{"anyOf":[{"const":"value1","title":"First option"},)"
               R"({"const":"value2","title":"Second option"}],"type":"string"},)"
               R"("type":"array"})");
-static_assert(scrydantic::schema_v<std::array<Option, 2>> ==
+static_assert(schemacpp::schema_v<std::array<Option, 2>> ==
               R"({"items":{"anyOf":[{"const":"value1","title":"First option"},)"
               R"({"const":"value2","title":"Second option"}],"type":"string"},)"
               R"("maxItems":2,"minItems":2,"type":"array"})");
-static_assert(scrydantic::schema_v<Choice> ==
+static_assert(schemacpp::schema_v<Choice> ==
               R"({"additionalProperties":false,"properties":{)"
               R"("many":{"items":{"anyOf":[{"const":"value1","title":"First option"},)"
               R"({"const":"value2","title":"Second option"}],"type":"string"},)"
@@ -75,15 +75,15 @@ static_assert(scrydantic::schema_v<Choice> ==
               R"("required":["many","one","pair"],"type":"object"})");
 
 // fields_v carries the exact same schemas as schema_v.
-static_assert(scrydantic::fields_v<Choice>.size() == 3);
-static_assert(scrydantic::fields_v<Choice>[0].key == "many");
-static_assert(scrydantic::fields_v<Choice>[0].schema ==
-              scrydantic::schema_v<std::vector<Option>>);
-static_assert(scrydantic::fields_v<Choice>[1].key == "one");
-static_assert(scrydantic::fields_v<Choice>[1].schema == option_one_of);
-static_assert(scrydantic::fields_v<Choice>[2].key == "pair");
-static_assert(scrydantic::fields_v<Choice>[2].schema ==
-              scrydantic::schema_v<std::array<Option, 2>>);
+static_assert(schemacpp::fields_v<Choice>.size() == 3);
+static_assert(schemacpp::fields_v<Choice>[0].key == "many");
+static_assert(schemacpp::fields_v<Choice>[0].schema ==
+              schemacpp::schema_v<std::vector<Option>>);
+static_assert(schemacpp::fields_v<Choice>[1].key == "one");
+static_assert(schemacpp::fields_v<Choice>[1].schema == option_one_of);
+static_assert(schemacpp::fields_v<Choice>[2].key == "pair");
+static_assert(schemacpp::fields_v<Choice>[2].schema ==
+              schemacpp::schema_v<std::array<Option, 2>>);
 
 // ---- Partially titled & untitled enums ---------------------------------------
 
@@ -98,15 +98,15 @@ enum class Plain : std::uint8_t {
   second,
 };
 
-static_assert(scrydantic::schema_v<Partial> ==
+static_assert(schemacpp::schema_v<Partial> ==
               R"({"oneOf":[{"const":"alpha","title":"Alpha choice"},)"
               R"({"const":"beta"},{"const":"gamma","title":"Gamma choice"}],)"
               R"("type":"string"})");
-static_assert(scrydantic::schema_v<std::vector<Partial>> ==
+static_assert(schemacpp::schema_v<std::vector<Partial>> ==
               R"({"items":{"anyOf":[{"const":"alpha","title":"Alpha choice"},)"
               R"({"const":"beta"},{"const":"gamma","title":"Gamma choice"}],)"
               R"("type":"string"},"type":"array"})");
-static_assert(scrydantic::schema_v<Plain> ==
+static_assert(schemacpp::schema_v<Plain> ==
               R"({"enum":["first","second"],"type":"string"})");
 
 // ---- Renamed enumerators + escaping + user annotations -----------------------
@@ -115,20 +115,20 @@ struct CustomNote {};
 
 constexpr CustomNote custom_note{};
 
-enum class[[= rename_all{scrydantic::kebab_case}]] Priority : std::uint8_t {
+enum class[[= rename_all{schemacpp::kebab_case}]] Priority : std::uint8_t {
   low_priority[[= title{"Low priority"}]],
   high_priority[[ = name{"urgent"}, = title{"Urgent \"now\" \\ \t café"} ]],
   normal_priority[[= custom_note]],
 };
 
 static_assert(
-    scrydantic::schema_v<Priority> ==
+    schemacpp::schema_v<Priority> ==
     "{\"oneOf\":[{\"const\":\"low-priority\",\"title\":\"Low priority\"},"
     "{\"const\":\"urgent\",\"title\":\"Urgent \\\"now\\\" \\\\ \\t caf\xC3\xA9\"},"
     "{\"const\":\"normal-priority\"}],\"type\":\"string\"}");
 
 static_assert(
-    scrydantic::schema_v<std::vector<Priority>> ==
+    schemacpp::schema_v<std::vector<Priority>> ==
     "{\"items\":{\"anyOf\":[{\"const\":\"low-priority\",\"title\":\"Low priority\"},"
     "{\"const\":\"urgent\",\"title\":\"Urgent \\\"now\\\" \\\\ \\t caf\xC3\xA9\"},"
     "{\"const\":\"normal-priority\"}],\"type\":\"string\"},\"type\":\"array\"}");
@@ -136,20 +136,20 @@ static_assert(
 // ---- Optionals, defaults, and enum-level metadata ----------------------------
 
 enum class[[
-  = description{"Available options"}, = title{"Option list"}, = scrydantic::deprecated,
+  = description{"Available options"}, = title{"Option list"}, = schemacpp::deprecated,
   = keyword_string{"x-group", "choices"}
 ]] AnnotatedOption : std::uint8_t {
   first_item[[ = name{"first"}, = title{"First item"} ]],
   second_item[[= title{"Second item"}]],
 };
 
-static_assert(scrydantic::schema_v<AnnotatedOption> ==
+static_assert(schemacpp::schema_v<AnnotatedOption> ==
               R"({"deprecated":true,"description":"Available options",)"
               R"("oneOf":[{"const":"first","title":"First item"},)"
               R"({"const":"second_item","title":"Second item"}],)"
               R"("title":"Option list","type":"string","x-group":"choices"})");
 
-static_assert(scrydantic::schema_v<std::vector<AnnotatedOption>> ==
+static_assert(schemacpp::schema_v<std::vector<AnnotatedOption>> ==
               R"({"items":{"anyOf":[{"const":"first","title":"First item"},)"
               R"({"const":"second_item","title":"Second item"}],)"
               R"("deprecated":true,"description":"Available options",)"
@@ -169,7 +169,7 @@ struct OptionalAndDefaults {
 };
 
 static_assert(
-    scrydantic::schema_v<OptionalAndDefaults> ==
+    schemacpp::schema_v<OptionalAndDefaults> ==
     R"({"additionalProperties":false,"properties":{)"
     R"("defaulted":{"default":"value1","oneOf":[{"const":"value1","title":"First option"},)"
     R"({"const":"value2","title":"Second option"}],"type":"string"},)"
@@ -195,7 +195,7 @@ static_assert(
 
 // ---- Compositions: transparent, indirect, map, variant, nested sequences -----
 
-struct[[ = scrydantic::transparent, = description{"Wrapped option"} ]] WrappedOption {
+struct[[ = schemacpp::transparent, = description{"Wrapped option"} ]] WrappedOption {
   Option value{};
 
   bool operator==(const WrappedOption&) const = default;
@@ -213,35 +213,35 @@ struct Composed {
   std::vector<std::vector<Option>> matrix;
 };
 
-static_assert(scrydantic::schema_v<WrappedOption> ==
+static_assert(schemacpp::schema_v<WrappedOption> ==
               R"({"description":"Wrapped option",)"
               R"("oneOf":[{"const":"value1","title":"First option"},)"
               R"({"const":"value2","title":"Second option"}],"type":"string"})");
-static_assert(scrydantic::schema_v<std::vector<WrappedOption>> ==
+static_assert(schemacpp::schema_v<std::vector<WrappedOption>> ==
               R"({"items":{"anyOf":[{"const":"value1","title":"First option"},)"
               R"({"const":"value2","title":"Second option"}],)"
               R"("description":"Wrapped option","type":"string"},"type":"array"})");
-static_assert(scrydantic::schema_v<std::indirect<Option>> == option_one_of);
-static_assert(scrydantic::schema_v<std::vector<std::indirect<Option>>> ==
-              scrydantic::schema_v<std::vector<Option>>);
-static_assert(scrydantic::schema_v<std::map<std::string, Option>> ==
+static_assert(schemacpp::schema_v<std::indirect<Option>> == option_one_of);
+static_assert(schemacpp::schema_v<std::vector<std::indirect<Option>>> ==
+              schemacpp::schema_v<std::vector<Option>>);
+static_assert(schemacpp::schema_v<std::map<std::string, Option>> ==
               R"({"additionalProperties":{"oneOf":[{"const":"value1",)"
               R"("title":"First option"},{"const":"value2","title":"Second option"}],)"
               R"("type":"string"},"type":"object"})");
-static_assert(scrydantic::schema_v<std::variant<Option, std::int32_t>> ==
+static_assert(schemacpp::schema_v<std::variant<Option, std::int32_t>> ==
               R"({"anyOf":[{"oneOf":[{"const":"value1","title":"First option"},)"
               R"({"const":"value2","title":"Second option"}],"type":"string"},)"
               R"({"type":"integer"}]})");
-static_assert(scrydantic::schema_v<std::vector<std::variant<Option, std::int32_t>>> ==
+static_assert(schemacpp::schema_v<std::vector<std::variant<Option, std::int32_t>>> ==
               R"({"items":{"anyOf":[{"oneOf":[{"const":"value1",)"
               R"("title":"First option"},{"const":"value2","title":"Second option"}],)"
               R"("type":"string"},{"type":"integer"}]},"type":"array"})");
 static_assert(
-    scrydantic::schema_v<std::vector<std::vector<Option>>> ==
+    schemacpp::schema_v<std::vector<std::vector<Option>>> ==
     R"({"items":{"items":{"anyOf":[{"const":"value1","title":"First option"},)"
     R"({"const":"value2","title":"Second option"}],"type":"string"},)"
     R"("type":"array"},"type":"array"})");
-static_assert(scrydantic::SupportedValue<Composed>);
+static_assert(schemacpp::SupportedValue<Composed>);
 
 // ---- Compile-time diagnostics ------------------------------------------------
 
@@ -258,11 +258,11 @@ enum class TitledWithDescription : std::uint8_t {
 };
 
 enum class TitledWithDeprecated : std::uint8_t {
-  first[[ = title{"First"}, = scrydantic::deprecated ]],
+  first[[ = title{"First"}, = schemacpp::deprecated ]],
 };
 
 enum class TitledWithFormat : std::uint8_t {
-  first[[ = title{"First"}, = scrydantic::format{"slug"} ]],
+  first[[ = title{"First"}, = schemacpp::format{"slug"} ]],
 };
 
 enum class TitledWithKeyword : std::uint8_t {
@@ -281,44 +281,44 @@ struct ReservedConstString {
   [[= keyword_string{"const", "a"}]] std::string value;
 };
 
-static_assert(!scrydantic::SupportedValue<TwoTitles>);
-static_assert(!scrydantic::Encodable<TwoTitles>);
-static_assert(!scrydantic::Decodable<TwoTitles>);
-static_assert(mentions(scrydantic::supported_value_diagnostic<TwoTitles>(),
-                       "TwoTitles::first has more than one scrydantic::title "
+static_assert(!schemacpp::SupportedValue<TwoTitles>);
+static_assert(!schemacpp::Encodable<TwoTitles>);
+static_assert(!schemacpp::Decodable<TwoTitles>);
+static_assert(mentions(schemacpp::supported_value_diagnostic<TwoTitles>(),
+                       "TwoTitles::first has more than one schemacpp::title "
                        "annotation"));
-static_assert(mentions(scrydantic::decodable_diagnostic<HoldsTwoTitles>(),
+static_assert(mentions(schemacpp::decodable_diagnostic<HoldsTwoTitles>(),
                        "HoldsTwoTitles::item: {anonymous}::TwoTitles::first has more "
-                       "than one scrydantic::title annotation"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<TitledWithDescription>(),
-                       "carries scrydantic::description, which does not apply to "
-                       "enumerators; an enumerator takes only scrydantic::name and "
-                       "scrydantic::title"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<TitledWithDeprecated>(),
-                       "carries scrydantic::deprecated_t, which does not apply to "
+                       "than one schemacpp::title annotation"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<TitledWithDescription>(),
+                       "carries schemacpp::description, which does not apply to "
+                       "enumerators; an enumerator takes only schemacpp::name and "
+                       "schemacpp::title"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<TitledWithDeprecated>(),
+                       "carries schemacpp::deprecated_t, which does not apply to "
                        "enumerators"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<TitledWithFormat>(),
-                       "carries scrydantic::format, which does not apply to "
+static_assert(mentions(schemacpp::supported_value_diagnostic<TitledWithFormat>(),
+                       "carries schemacpp::format, which does not apply to "
                        "enumerators"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<TitledWithKeyword>(),
-                       "carries scrydantic::keyword, which does not apply to "
+static_assert(mentions(schemacpp::supported_value_diagnostic<TitledWithKeyword>(),
+                       "carries schemacpp::keyword, which does not apply to "
                        "enumerators"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<ReservedOneOf>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<ReservedOneOf>(),
                        "carries a keyword annotation with the key \"oneOf\", which "
-                       "Scrydantic writes itself"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<ReservedConst>(),
+                       "schemacpp writes itself"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<ReservedConst>(),
                        "carries a keyword annotation with the key \"const\", which "
-                       "Scrydantic writes itself"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<ReservedConstString>(),
+                       "schemacpp writes itself"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<ReservedConstString>(),
                        "carries a keyword annotation with the key \"const\", which "
-                       "Scrydantic writes itself"));
+                       "schemacpp writes itself"));
 
 } // namespace
 
 namespace choice_tools {
 
-[[= scrydantic::tool{"Pick options"}]] inline Option pick(Option one,
-                                                          std::vector<Option> many) {
+[[= schemacpp::tool{"Pick options"}]] inline Option pick(Option one,
+                                                         std::vector<Option> many) {
   return many.empty() ? one : many.front();
 }
 
@@ -327,18 +327,18 @@ namespace choice_tools {
 namespace {
 
 TEST_CASE("titled enumerators encode, decode, and convert by JSON name unchanged") {
-  static_assert(scrydantic::enumerators_v<Option> ==
+  static_assert(schemacpp::enumerators_v<Option> ==
                 std::array<std::string_view, 2>{"value1", "value2"});
-  static_assert(scrydantic::enumerator_name(Option::value1) == "value1");
-  static_assert(scrydantic::enumerator_name(Option::value2) == "value2");
-  static_assert(scrydantic::enumerator_named<Option>("value1") == Option::value1);
-  static_assert(!scrydantic::enumerator_named<Option>("First option").has_value());
+  static_assert(schemacpp::enumerator_name(Option::value1) == "value1");
+  static_assert(schemacpp::enumerator_name(Option::value2) == "value2");
+  static_assert(schemacpp::enumerator_named<Option>("value1") == Option::value1);
+  static_assert(!schemacpp::enumerator_named<Option>("First option").has_value());
 
   static_assert(
-      scrydantic::enumerators_v<Priority> ==
+      schemacpp::enumerators_v<Priority> ==
       std::array<std::string_view, 3>{"low-priority", "urgent", "normal-priority"});
-  static_assert(scrydantic::enumerator_name(Priority::high_priority) == "urgent");
-  static_assert(scrydantic::enumerator_named<Priority>("urgent") ==
+  static_assert(schemacpp::enumerator_name(Priority::high_priority) == "urgent");
+  static_assert(schemacpp::enumerator_named<Priority>("urgent") ==
                 Priority::high_priority);
 
   const Choice original{
@@ -346,17 +346,17 @@ TEST_CASE("titled enumerators encode, decode, and convert by JSON name unchanged
       .many = {Option::value2, Option::value1},
       .pair = {Option::value1, Option::value2},
   };
-  const auto encoded = scrydantic::encode(original);
+  const auto encoded = schemacpp::encode(original);
   REQUIRE(encoded);
   CHECK(encoded->text ==
         R"({"many":["value2","value1"],"one":"value1","pair":["value1","value2"]})");
 
-  const auto decoded = scrydantic::decode<Choice>(*encoded);
+  const auto decoded = schemacpp::decode<Choice>(*encoded);
   REQUIRE(decoded);
   CHECK(*decoded == original);
 
   // Title text is schema-only: decoding rejects it as an unknown enumerator.
-  const auto bad = scrydantic::decode<Choice>(
+  const auto bad = schemacpp::decode<Choice>(
       R"({"many":["Second option"],"one":"First option","pair":["value1","value2"]})");
   REQUIRE_FALSE(bad);
   REQUIRE(bad.error().issues.size() == 2);
@@ -368,19 +368,19 @@ TEST_CASE("titled enumerators encode, decode, and convert by JSON name unchanged
 
 TEST_CASE("titled enumerator schemas are valid canonical JSON") {
   for (const std::string_view schema :
-       {scrydantic::schema_v<Option>, scrydantic::schema_v<Choice>,
-        scrydantic::schema_v<Partial>, scrydantic::schema_v<Priority>,
-        scrydantic::schema_v<AnnotatedOption>,
-        scrydantic::schema_v<OptionalAndDefaults>, scrydantic::schema_v<Composed>}) {
+       {schemacpp::schema_v<Option>, schemacpp::schema_v<Choice>,
+        schemacpp::schema_v<Partial>, schemacpp::schema_v<Priority>,
+        schemacpp::schema_v<AnnotatedOption>, schemacpp::schema_v<OptionalAndDefaults>,
+        schemacpp::schema_v<Composed>}) {
     CAPTURE(schema);
-    const auto parsed = scrydantic::JsonView::parse(schema);
+    const auto parsed = schemacpp::JsonView::parse(schema);
     REQUIRE(parsed);
     CHECK(parsed->to_json().text == schema);
   }
 }
 
 TEST_CASE("titled enumerators work in tool parameter and output schemas") {
-  const auto tools = scrydantic::bind<^^choice_tools>();
+  const auto tools = schemacpp::bind<^^choice_tools>();
   REQUIRE(tools.size() == 1);
   CHECK(tools[0].input_schema.text ==
         R"({"additionalProperties":false,"properties":{)"
@@ -398,10 +398,10 @@ TEST_CASE("titled enumerators work in tool parameter and output schemas") {
 
 TEST_CASE("transparent wrapper over a titled enum round-trips cleanly") {
   const WrappedOption wrapped{.value = Option::value2};
-  const auto encoded = scrydantic::encode(wrapped);
+  const auto encoded = schemacpp::encode(wrapped);
   REQUIRE(encoded);
   CHECK(encoded->text == R"("value2")");
-  const auto decoded = scrydantic::decode<WrappedOption>(*encoded);
+  const auto decoded = schemacpp::decode<WrappedOption>(*encoded);
   REQUIRE(decoded);
   CHECK(*decoded == wrapped);
 }

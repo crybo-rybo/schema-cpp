@@ -1,5 +1,5 @@
-// A variant's tag under a key of the alternatives' choosing (scrydantic::tag_key),
-// and the alternative that an object without the key is (scrydantic::default_tag):
+// A variant's tag under a key of the alternatives' choosing (schemacpp::tag_key),
+// and the alternative that an object without the key is (schemacpp::default_tag):
 // their schemas, what encoding writes, how decoding selects and what it reports,
 // where such a variant can stand in a model and a tool, the variants on "type"
 // that neither annotation changes, and every use the compiler rejects, with its
@@ -14,7 +14,7 @@
 #include <map>
 #include <meta>
 #include <optional>
-#include <scrydantic/scrydantic.hpp>
+#include <schemacpp/schemacpp.hpp>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -23,22 +23,22 @@
 
 namespace {
 
-using scrydantic::DecodeOptions;
-using scrydantic::Json;
+using schemacpp::DecodeOptions;
+using schemacpp::Json;
 
 // A request for input, told apart by "mode". The format had the form alone
 // before it had the key, so an object without the key is a form. The guide's
 // Variants paragraph shows these types, their schema, and what they encode and
 // decode as, which the tests below hold it to.
 struct[[
-  = scrydantic::tag{"form"}, = scrydantic::tag_key{"mode"}, = scrydantic::default_tag
+  = schemacpp::tag{"form"}, = schemacpp::tag_key{"mode"}, = schemacpp::default_tag
 ]] FormRequest {
   std::string message;
 
   bool operator==(const FormRequest&) const = default;
 };
 
-struct[[ = scrydantic::tag{"url"}, = scrydantic::tag_key{"mode"} ]] UrlRequest {
+struct[[ = schemacpp::tag{"url"}, = schemacpp::tag_key{"mode"} ]] UrlRequest {
   std::string message;
   std::string url;
 
@@ -50,14 +50,14 @@ using InputRequest = std::variant<FormRequest, UrlRequest>;
 // Resources told apart by "kind", every one of which must say which it is. The
 // key sorts before every member of the one and after every member of the other,
 // and "type" is a member like any other.
-struct[[ = scrydantic::tag{"Pod"}, = scrydantic::tag_key{"kind"} ]] Pod {
+struct[[ = schemacpp::tag{"Pod"}, = schemacpp::tag_key{"kind"} ]] Pod {
   std::string name;
   std::string type;
 
   bool operator==(const Pod&) const = default;
 };
 
-struct[[ = scrydantic::tag{"Job"}, = scrydantic::tag_key{"kind"} ]] Job {
+struct[[ = schemacpp::tag{"Job"}, = schemacpp::tag_key{"kind"} ]] Job {
   std::int32_t attempts{};
 
   bool operator==(const Job&) const = default;
@@ -66,13 +66,13 @@ struct[[ = scrydantic::tag{"Job"}, = scrydantic::tag_key{"kind"} ]] Job {
 using Resource = std::variant<Pod, Job>;
 
 // Alternatives on "type", one of which an object without it is.
-struct[[ = scrydantic::tag{"text"}, = scrydantic::default_tag ]] Text {
+struct[[ = schemacpp::tag{"text"}, = schemacpp::default_tag ]] Text {
   std::string text;
 
   bool operator==(const Text&) const = default;
 };
 
-struct[[= scrydantic::tag{"image"}]] Image {
+struct[[= schemacpp::tag{"image"}]] Image {
   std::string source;
 
   bool operator==(const Image&) const = default;
@@ -81,13 +81,13 @@ struct[[= scrydantic::tag{"image"}]] Image {
 using Content = std::variant<Text, Image>;
 
 // Alternatives on "type" that carry neither annotation.
-struct[[= scrydantic::tag{"circle"}]] Circle {
+struct[[= schemacpp::tag{"circle"}]] Circle {
   double radius{};
 
   bool operator==(const Circle&) const = default;
 };
 
-struct[[= scrydantic::tag{"square"}]] Square {
+struct[[= schemacpp::tag{"square"}]] Square {
   double side{};
 
   bool operator==(const Square&) const = default;
@@ -117,12 +117,12 @@ struct Defaults {
 
 // An alternative that reads members it does not declare.
 struct[[
-  = scrydantic::tag{"open"}, = scrydantic::tag_key{"op"}, = scrydantic::ignore_unknown
+  = schemacpp::tag{"open"}, = schemacpp::tag_key{"op"}, = schemacpp::ignore_unknown
 ]] Open {
   std::string path;
 };
 
-struct[[ = scrydantic::tag{"close"}, = scrydantic::tag_key{"op"} ]] Close {
+struct[[ = schemacpp::tag{"close"}, = schemacpp::tag_key{"op"} ]] Close {
   bool force{};
 };
 
@@ -130,12 +130,12 @@ using Operation = std::variant<Open, Close>;
 
 // A member inside an alternative that a constraint holds.
 struct[[
-  = scrydantic::tag{"retry"}, = scrydantic::tag_key{"action"}, = scrydantic::default_tag
+  = schemacpp::tag{"retry"}, = schemacpp::tag_key{"action"}, = schemacpp::default_tag
 ]] Retry {
-  [[= scrydantic::range{.min = 1, .max = 5}]] std::int32_t times{1};
+  [[= schemacpp::range{.min = 1, .max = 5}]] std::int32_t times{1};
 };
 
-struct[[ = scrydantic::tag{"abort"}, = scrydantic::tag_key{"action"} ]] Abort {
+struct[[ = schemacpp::tag{"abort"}, = schemacpp::tag_key{"action"} ]] Abort {
   std::string reason;
 };
 
@@ -145,14 +145,14 @@ struct Policy {
 
 // A rename_all spells the members' keys, and leaves the tag's key as written.
 struct[[
-  = scrydantic::tag{"done"}, = scrydantic::tag_key{"result_type"},
-  = scrydantic::rename_all{scrydantic::camel_case}
+  = schemacpp::tag{"done"}, = schemacpp::tag_key{"result_type"},
+  = schemacpp::rename_all{schemacpp::camel_case}
 ]] Done {
   std::string final_text;
 };
 
 // A tag key that is not UTF-8.
-struct[[ = scrydantic::tag{"plain"}, = scrydantic::tag_key{"k\xff"} ]] ByteKeyed {
+struct[[ = schemacpp::tag{"plain"}, = schemacpp::tag_key{"k\xff"} ]] ByteKeyed {
   std::int32_t value{};
 };
 
@@ -167,14 +167,14 @@ struct Leaf;
 using Node = std::variant<Leaf, Group>;
 
 struct[[
-  = scrydantic::tag{"leaf"}, = scrydantic::tag_key{"node"}, = scrydantic::default_tag
+  = schemacpp::tag{"leaf"}, = schemacpp::tag_key{"node"}, = schemacpp::default_tag
 ]] Leaf {
   std::int32_t value{};
 
   bool operator==(const Leaf&) const = default;
 };
 
-struct[[ = scrydantic::tag{"group"}, = scrydantic::tag_key{"node"} ]] Group {
+struct[[ = schemacpp::tag{"group"}, = schemacpp::tag_key{"node"} ]] Group {
   std::vector<Node> children;
 
   bool operator==(const Group&) const = default;
@@ -184,7 +184,7 @@ struct[[ = scrydantic::tag{"group"}, = scrydantic::tag_key{"node"} ]] Group {
 
 namespace tag_key_tools {
 
-[[= scrydantic::tool{"Ask the user for input"}]] inline std::string
+[[= schemacpp::tool{"Ask the user for input"}]] inline std::string
     ask(InputRequest request) {
   if (const auto* const url = std::get_if<UrlRequest>(&request)) {
     return "open " + url->url;
@@ -192,7 +192,7 @@ namespace tag_key_tools {
   return "ask " + std::get<FormRequest>(request).message;
 }
 
-[[= scrydantic::tool{"The resource that replaces this one"}]] inline Resource
+[[= schemacpp::tool{"The resource that replaces this one"}]] inline Resource
     replace(Resource resource) {
   if (const auto* const job = std::get_if<Job>(&resource)) {
     return Job{.attempts = job->attempts + 1};
@@ -206,138 +206,138 @@ namespace {
 
 // ---- Families and metadata ---------------------------------------------------
 
-static_assert(scrydantic::SupportedValue<InputRequest>);
-static_assert(scrydantic::Encodable<InputRequest>);
-static_assert(scrydantic::Decodable<InputRequest>);
-static_assert(scrydantic::SupportedValue<Resource>);
-static_assert(scrydantic::SupportedValue<Content>);
-static_assert(scrydantic::SupportedValue<Prompt>);
-static_assert(scrydantic::SupportedValue<Reply>);
-static_assert(scrydantic::SupportedValue<Session>);
-static_assert(scrydantic::SupportedValue<tag_keys::Node>);
+static_assert(schemacpp::SupportedValue<InputRequest>);
+static_assert(schemacpp::Encodable<InputRequest>);
+static_assert(schemacpp::Decodable<InputRequest>);
+static_assert(schemacpp::SupportedValue<Resource>);
+static_assert(schemacpp::SupportedValue<Content>);
+static_assert(schemacpp::SupportedValue<Prompt>);
+static_assert(schemacpp::SupportedValue<Reply>);
+static_assert(schemacpp::SupportedValue<Session>);
+static_assert(schemacpp::SupportedValue<tag_keys::Node>);
 // Outside a variant neither annotation has an effect, as the tag has none.
-static_assert(scrydantic::SupportedValue<FormRequest>);
+static_assert(schemacpp::SupportedValue<FormRequest>);
 static_assert(
-    scrydantic::schema_v<FormRequest> ==
+    schemacpp::schema_v<FormRequest> ==
     R"({"additionalProperties":false,"properties":{"message":{"type":"string"}},"required":["message"],"type":"object"})");
 
 // tags_v lists the tags, whatever key they are written under and whichever
 // alternative an object without the key is.
-static_assert(scrydantic::tags_v<InputRequest>.size() == 2);
-static_assert(scrydantic::tags_v<InputRequest>[0] == "form");
-static_assert(scrydantic::tags_v<InputRequest>[1] == "url");
-static_assert(scrydantic::tags_v<Resource>[0] == "Pod");
-static_assert(scrydantic::tags_v<Content>[1] == "image");
+static_assert(schemacpp::tags_v<InputRequest>.size() == 2);
+static_assert(schemacpp::tags_v<InputRequest>[0] == "form");
+static_assert(schemacpp::tags_v<InputRequest>[1] == "url");
+static_assert(schemacpp::tags_v<Resource>[0] == "Pod");
+static_assert(schemacpp::tags_v<Content>[1] == "image");
 // The tag's key is no member, so keys_v does not list it.
-static_assert(scrydantic::keys_v<UrlRequest>.size() == 2);
+static_assert(schemacpp::keys_v<UrlRequest>.size() == 2);
 
 // ---- Rejected at compile time ------------------------------------------------
 
-struct[[ = scrydantic::tag{"a"}, = scrydantic::tag_key{"kind"} ]] KindA {
+struct[[ = schemacpp::tag{"a"}, = schemacpp::tag_key{"kind"} ]] KindA {
   bool flag{};
 };
 
-struct[[ = scrydantic::tag{"b"}, = scrydantic::tag_key{"mode"} ]] ModeB {
+struct[[ = schemacpp::tag{"b"}, = schemacpp::tag_key{"mode"} ]] ModeB {
   bool flag{};
 };
 
-struct[[= scrydantic::tag{"c"}]] TypeC {
+struct[[= schemacpp::tag{"c"}]] TypeC {
   bool flag{};
 };
 
 // The tagged alternatives of one variant name one key.
 static_assert(mentions(
-    scrydantic::supported_value_diagnostic<std::variant<KindA, ModeB>>(),
+    schemacpp::supported_value_diagnostic<std::variant<KindA, ModeB>>(),
     "KindA and {anonymous}::ModeB that carry their "
     "tags under the keys \"kind\" and \"mode\"; the tagged alternatives of one "
-    "variant name one scrydantic::tag_key"));
+    "variant name one schemacpp::tag_key"));
 // One that names no key names "type".
 static_assert(
-    mentions(scrydantic::encodable_diagnostic<std::variant<TypeC, KindA>>(),
+    mentions(schemacpp::encodable_diagnostic<std::variant<TypeC, KindA>>(),
              "TypeC and {anonymous}::KindA that carry their tags under the keys "
              "\"type\" and \"kind\""));
-static_assert(mentions(
-    scrydantic::decodable_diagnostic<std::variant<std::string, KindA, TypeC>>(),
-    "KindA and {anonymous}::TypeC that carry their tags under the keys "
-    "\"kind\" and \"type\""));
+static_assert(
+    mentions(schemacpp::decodable_diagnostic<std::variant<std::string, KindA, TypeC>>(),
+             "KindA and {anonymous}::TypeC that carry their tags under the keys "
+             "\"kind\" and \"type\""));
 
-struct[[ = scrydantic::tag{"first"}, = scrydantic::default_tag ]] FirstDefault {
+struct[[ = schemacpp::tag{"first"}, = schemacpp::default_tag ]] FirstDefault {
   bool flag{};
 };
 
-struct[[ = scrydantic::tag{"second"}, = scrydantic::default_tag ]] SecondDefault {
+struct[[ = schemacpp::tag{"second"}, = schemacpp::default_tag ]] SecondDefault {
   bool flag{};
 };
 
 // An object without the tag is one alternative.
 static_assert(mentions(
-    scrydantic::supported_value_diagnostic<std::variant<FirstDefault, SecondDefault>>(),
+    schemacpp::supported_value_diagnostic<std::variant<FirstDefault, SecondDefault>>(),
     "FirstDefault and {anonymous}::SecondDefault that both carry "
-    "scrydantic::default_tag; an object without the tag is one alternative"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<
+    "schemacpp::default_tag; an object without the tag is one alternative"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<
                            std::variant<FirstDefault, TypeC, SecondDefault>>(),
                        "FirstDefault and {anonymous}::SecondDefault that both "
-                       "carry scrydantic::default_tag"));
+                       "carry schemacpp::default_tag"));
 
 // Each annotation says something of the class's tag.
-struct[[= scrydantic::tag_key{"kind"}]] Keyed {
+struct[[= schemacpp::tag_key{"kind"}]] Keyed {
   bool flag{};
 };
 
-struct[[= scrydantic::default_tag]] Defaulted {
+struct[[= schemacpp::default_tag]] Defaulted {
   bool flag{};
 };
 
 struct[[
-  = scrydantic::tag{"twice"}, = scrydantic::tag_key{"kind"},
-  = scrydantic::tag_key{"mode"}
+  = schemacpp::tag{"twice"}, = schemacpp::tag_key{"kind"},
+  = schemacpp::tag_key{"mode"}
 ]] TwiceKeyed {
   bool flag{};
 };
 
-static_assert(mentions(scrydantic::supported_value_diagnostic<Keyed>(),
-                       "Keyed carries scrydantic::tag_key without a scrydantic::tag, "
+static_assert(mentions(schemacpp::supported_value_diagnostic<Keyed>(),
+                       "Keyed carries schemacpp::tag_key without a schemacpp::tag, "
                        "whose key it names"));
 static_assert(
-    mentions(scrydantic::supported_value_diagnostic<std::variant<std::string, Keyed>>(),
-             "Keyed carries scrydantic::tag_key without a scrydantic::tag"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<Defaulted>(),
-                       "Defaulted carries scrydantic::default_tag without a "
-                       "scrydantic::tag, which it makes the tag of an object that "
+    mentions(schemacpp::supported_value_diagnostic<std::variant<std::string, Keyed>>(),
+             "Keyed carries schemacpp::tag_key without a schemacpp::tag"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<Defaulted>(),
+                       "Defaulted carries schemacpp::default_tag without a "
+                       "schemacpp::tag, which it makes the tag of an object that "
                        "has none"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<TwiceKeyed>(),
-                       "TwiceKeyed has more than one scrydantic::tag_key annotation"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<TwiceKeyed>(),
+                       "TwiceKeyed has more than one schemacpp::tag_key annotation"));
 
 // Both apply to the class, not to a member of it.
 struct KeyedMember {
-  [[= scrydantic::tag_key{"kind"}]] Shape shape;
+  [[= schemacpp::tag_key{"kind"}]] Shape shape;
 };
 
 struct DefaultedMember {
-  [[= scrydantic::default_tag]] Shape shape;
+  [[= schemacpp::default_tag]] Shape shape;
 };
 
-static_assert(mentions(scrydantic::supported_value_diagnostic<KeyedMember>(),
-                       "KeyedMember::shape: carries scrydantic::tag, tag_key, "
+static_assert(mentions(schemacpp::supported_value_diagnostic<KeyedMember>(),
+                       "KeyedMember::shape: carries schemacpp::tag, tag_key, "
                        "default_tag, or ignore_unknown, which apply to class types"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<DefaultedMember>(),
-                       "DefaultedMember::shape: carries scrydantic::tag, tag_key, "
+static_assert(mentions(schemacpp::supported_value_diagnostic<DefaultedMember>(),
+                       "DefaultedMember::shape: carries schemacpp::tag, tag_key, "
                        "default_tag, or ignore_unknown, which apply to class types"));
 
 // No member of an alternative has the key that carries its tag: one it
 // declares, one a name gives it, one a rename_all derives, or one that a
 // flattened member brings.
-struct[[ = scrydantic::tag{"direct"}, = scrydantic::tag_key{"mode"} ]] Direct {
+struct[[ = schemacpp::tag{"direct"}, = schemacpp::tag_key{"mode"} ]] Direct {
   std::string mode;
 };
 
-struct[[ = scrydantic::tag{"named"}, = scrydantic::tag_key{"mode"} ]] Named {
-  [[= scrydantic::name{"mode"}]] std::string how;
+struct[[ = schemacpp::tag{"named"}, = schemacpp::tag_key{"mode"} ]] Named {
+  [[= schemacpp::name{"mode"}]] std::string how;
 };
 
 struct[[
-  = scrydantic::tag{"renamed"}, = scrydantic::tag_key{"resultType"},
-  = scrydantic::rename_all{scrydantic::camel_case}
+  = schemacpp::tag{"renamed"}, = schemacpp::tag_key{"resultType"},
+  = schemacpp::rename_all{schemacpp::camel_case}
 ]] Renamed {
   std::string result_type;
 };
@@ -346,28 +346,28 @@ struct Mode {
   std::string mode;
 };
 
-struct[[ = scrydantic::tag{"flat"}, = scrydantic::tag_key{"mode"} ]] Flat {
-  [[= scrydantic::flatten]] Mode inner;
+struct[[ = schemacpp::tag{"flat"}, = schemacpp::tag_key{"mode"} ]] Flat {
+  [[= schemacpp::flatten]] Mode inner;
 };
 
-static_assert(mentions(scrydantic::supported_value_diagnostic<std::variant<Direct>>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<std::variant<Direct>>(),
                        "Direct::mode: has the JSON key \"mode\", which carries the "
                        "variant's tag"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<std::variant<Named>>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<std::variant<Named>>(),
                        "Named::how: has the JSON key \"mode\", which carries the "
                        "variant's tag"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<std::variant<Renamed>>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<std::variant<Renamed>>(),
                        "Renamed::result_type: has the JSON key \"resultType\", which "
                        "carries the variant's tag"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<std::variant<Flat>>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<std::variant<Flat>>(),
                        "Flat::inner.mode: has the JSON key \"mode\", which carries "
                        "the variant's tag"));
 // Under another key, "type" is an alternative's own to use, as Pod does; and
 // the alternative on "type" still may not.
-struct[[= scrydantic::tag{"typed"}]] Typed {
+struct[[= schemacpp::tag{"typed"}]] Typed {
   std::string type;
 };
-static_assert(mentions(scrydantic::supported_value_diagnostic<std::variant<Typed>>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<std::variant<Typed>>(),
                        "Typed::type: has the JSON key \"type\", which carries the "
                        "variant's tag"));
 
@@ -379,13 +379,13 @@ using Lines = std::vector<std::string>;
 template <typename Type>
 [[nodiscard]] Lines rejection(const std::string_view text,
                               const DecodeOptions& options = {}) {
-  const auto decoded = scrydantic::decode<Type>(text, options);
+  const auto decoded = schemacpp::decode<Type>(text, options);
   REQUIRE_FALSE(decoded);
   Lines lines{};
   for (const auto& issue : decoded.error().issues) {
-    const std::string_view kind = scrydantic::enumerator_name(issue.kind);
+    const std::string_view kind = schemacpp::enumerator_name(issue.kind);
     lines.push_back(std::string{kind.empty() ? "an undeclared enumerator" : kind} +
-                    " " + scrydantic::json_path(issue.path) + " " + issue.reason);
+                    " " + schemacpp::json_path(issue.path) + " " + issue.reason);
   }
   return lines;
 }
@@ -393,13 +393,13 @@ template <typename Type>
 // The value that `text` decodes as, which must succeed.
 template <typename Type> [[nodiscard]] Type decoded(const std::string_view text) {
   CAPTURE(text);
-  auto value = scrydantic::decode<Type>(text);
+  auto value = schemacpp::decode<Type>(text);
   REQUIRE(value);
   return std::move(*value);
 }
 
 template <typename Type> [[nodiscard]] std::string encoded(const Type& value) {
-  const auto json = scrydantic::encode(value);
+  const auto json = schemacpp::encode(value);
   REQUIRE(json);
   return json->text;
 }
@@ -432,8 +432,8 @@ constexpr std::string_view job_schema =
 // ---- The key -----------------------------------------------------------------
 
 TEST_CASE("a tagged variant carries its tag under the key its alternatives name") {
-  CHECK(scrydantic::schema_v<InputRequest> == any_of(form_schema, url_schema));
-  CHECK(scrydantic::schema_v<Resource> == any_of(pod_schema, job_schema));
+  CHECK(schemacpp::schema_v<InputRequest> == any_of(form_schema, url_schema));
+  CHECK(schemacpp::schema_v<Resource> == any_of(pod_schema, job_schema));
 
   // The tag is written at its key's place among the members' keys.
   CHECK(encoded(InputRequest{FormRequest{.message = "Name?"}}) ==
@@ -507,7 +507,7 @@ TEST_CASE("an object without the key is the alternative that carries default_tag
         Lines{"unknown_tag $.mode must be one of: form, url"});
   CHECK(rejection<InputRequest>(R"({"message":"hi","mode":null})") ==
         Lines{"unknown_tag $.mode must be one of: form, url"});
-  const auto fax = scrydantic::decode<InputRequest>(R"({"message":"hi","mode":"fax"})");
+  const auto fax = schemacpp::decode<InputRequest>(R"({"message":"hi","mode":"fax"})");
   REQUIRE_FALSE(fax);
   CHECK(fax.error().model_message == "$.mode must be one of: form, url");
 
@@ -523,7 +523,7 @@ TEST_CASE("an object without the key is the alternative that carries default_tag
 
 TEST_CASE("default_tag selects an alternative on \"type\" as on any key") {
   CHECK(
-      scrydantic::schema_v<Content> ==
+      schemacpp::schema_v<Content> ==
       any_of(
           R"({"additionalProperties":false,"properties":{"text":{"type":"string"},"type":{"enum":["text"],"type":"string"}},"required":["text"],"type":"object"})",
           R"({"additionalProperties":false,"properties":{"source":{"type":"string"},"type":{"enum":["image"],"type":"string"}},"required":["source","type"],"type":"object"})"));
@@ -539,7 +539,7 @@ TEST_CASE("default_tag selects an alternative on \"type\" as on any key") {
 
 TEST_CASE("a variant on \"type\" without either annotation is unchanged") {
   CHECK(
-      scrydantic::schema_v<Shape> ==
+      schemacpp::schema_v<Shape> ==
       any_of(
           R"({"additionalProperties":false,"properties":{"radius":{"default":0,"type":"number"},"type":{"enum":["circle"],"type":"string"}},"required":["type"],"type":"object"})",
           R"({"additionalProperties":false,"properties":{"side":{"default":0,"type":"number"},"type":{"enum":["square"],"type":"string"}},"required":["type"],"type":"object"})"));
@@ -558,7 +558,7 @@ TEST_CASE("a variant on \"type\" without either annotation is unchanged") {
 // ---- Beside other kinds ------------------------------------------------------
 
 TEST_CASE("the tagged group of a variant told apart by kind follows the same rules") {
-  CHECK(scrydantic::schema_v<Prompt> ==
+  CHECK(schemacpp::schema_v<Prompt> ==
         any_of(R"({"type":"null"})", R"({"type":"string"})", form_schema, url_schema));
   CHECK(decoded<Prompt>("null").index() == 0);
   CHECK(decoded<Prompt>(R"("mode")").index() == 1);
@@ -572,7 +572,7 @@ TEST_CASE("the tagged group of a variant told apart by kind follows the same rul
         Lines{"wrong_type $ must be null, a string, or an object"});
 
   // A variant's only aggregate that carries a tag is read by it too.
-  CHECK(scrydantic::schema_v<Reply> == any_of(R"({"type":"integer"})", form_schema));
+  CHECK(schemacpp::schema_v<Reply> == any_of(R"({"type":"integer"})", form_schema));
   CHECK(decoded<Reply>(R"({"message":"hi"})").index() == 1);
   CHECK(encoded(Reply{FormRequest{.message = "hi"}}) ==
         R"({"message":"hi","mode":"form"})");
@@ -610,15 +610,15 @@ TEST_CASE("a variant on another key nests in a vector, an optional, and a map") 
               "Job",
               "unknown_tag $.notes.n.type must be one of: text, image"});
 
-  CHECK(mentions(scrydantic::schema_v<Session>,
+  CHECK(mentions(schemacpp::schema_v<Session>,
                  R"("owner":{"anyOf":[)" + std::string{pod_schema} + "," +
                      std::string{job_schema} + R"(,{"type":"null"}]})"));
 }
 
 TEST_CASE("a schema states a member's default with the tag under its key") {
-  CHECK(mentions(scrydantic::schema_v<Defaults>,
+  CHECK(mentions(schemacpp::schema_v<Defaults>,
                  R"(],"default":{"message":"Name?","mode":"form"}})"));
-  CHECK(mentions(scrydantic::schema_v<Defaults>,
+  CHECK(mentions(schemacpp::schema_v<Defaults>,
                  R"(],"default":{"attempts":3,"kind":"Job"}})"));
   CHECK(
       encoded(decoded<Defaults>("{}")) ==
@@ -631,7 +631,7 @@ TEST_CASE(
   using tag_keys::Leaf;
   using tag_keys::Node;
   CHECK(
-      scrydantic::schema_v<Node> ==
+      schemacpp::schema_v<Node> ==
       R"({"$defs":{"tag_keys.Group":{"additionalProperties":false,"properties":{"children":{"items":{"anyOf":[{"additionalProperties":false,"properties":{"node":{"enum":["leaf"],"type":"string"},"value":{"default":0,"type":"integer"}},"required":[],"type":"object"},{"$ref":"#/$defs/tag_keys.Group"}]},"type":"array"},"node":{"enum":["group"],"type":"string"}},"required":["children","node"],"type":"object"}},"anyOf":[{"additionalProperties":false,"properties":{"node":{"enum":["leaf"],"type":"string"},"value":{"default":0,"type":"integer"}},"required":[],"type":"object"},{"$ref":"#/$defs/tag_keys.Group"}]})");
   const Node tree{Group{.children = {Leaf{.value = 1}, Group{.children = {Leaf{}}}}}};
   const std::string_view text =
@@ -654,7 +654,7 @@ TEST_CASE(
 TEST_CASE("a string that spells an object is read by the key as the object is") {
   const DecodeOptions spelled{.coerce_structures = true};
   const auto form =
-      scrydantic::decode<InputRequest>(R"("{\"message\":\"hi\"}")", spelled);
+      schemacpp::decode<InputRequest>(R"("{\"message\":\"hi\"}")", spelled);
   REQUIRE(form);
   CHECK(*form == InputRequest{FormRequest{.message = "hi"}});
   CHECK(
@@ -663,8 +663,8 @@ TEST_CASE("a string that spells an object is read by the key as the object is") 
 }
 
 TEST_CASE("validate() checks the alternative held, whatever its tag's key") {
-  CHECK(scrydantic::validate(Policy{.on_failure = Retry{.times = 3}}));
-  const auto status = scrydantic::validate(Policy{.on_failure = Retry{.times = 9}});
+  CHECK(schemacpp::validate(Policy{.on_failure = Retry{.times = 3}}));
+  const auto status = schemacpp::validate(Policy{.on_failure = Retry{.times = 9}});
   REQUIRE_FALSE(status);
   CHECK(status.error().model_message == "$.on_failure.times must be at most 5");
   // The value an object without the key decodes to is checked like any other.
@@ -675,7 +675,7 @@ TEST_CASE("validate() checks the alternative held, whatever its tag's key") {
 }
 
 TEST_CASE("a tag key that is not UTF-8 is refused when it would be written") {
-  const auto refused = scrydantic::encode(std::variant<ByteKeyed>{ByteKeyed{}});
+  const auto refused = schemacpp::encode(std::variant<ByteKeyed>{ByteKeyed{}});
   REQUIRE_FALSE(refused);
   CHECK(refused.error().message ==
         "the value holds a string that is not valid UTF-8, so it cannot be JSON");
@@ -686,13 +686,13 @@ TEST_CASE("a tag key that is not UTF-8 is refused when it would be written") {
 // ---- Tools -------------------------------------------------------------------
 
 TEST_CASE("a tool takes a variant on another key as a parameter and returns one") {
-  const auto tools = scrydantic::bind<^^tag_key_tools>();
+  const auto tools = schemacpp::bind<^^tag_key_tools>();
   REQUIRE(tools.size() == 2);
 
   CHECK(tools[0].name == "ask");
   CHECK(tools[0].input_schema.text ==
         R"({"additionalProperties":false,"properties":{"request":)" +
-            std::string{scrydantic::schema_v<InputRequest>} +
+            std::string{schemacpp::schema_v<InputRequest>} +
             R"(},"required":["request"],"type":"object"})");
   const auto url = tools[0].invoke(
       Json{.text = R"({"request":{"message":"m","mode":"url","url":"https://e"}})"});
@@ -708,7 +708,7 @@ TEST_CASE("a tool takes a variant on another key as a parameter and returns one"
 
   CHECK(tools[1].name == "replace");
   REQUIRE(tools[1].output_schema.has_value());
-  CHECK(tools[1].output_schema->text == scrydantic::schema_v<Resource>);
+  CHECK(tools[1].output_schema->text == schemacpp::schema_v<Resource>);
   const auto job =
       tools[1].invoke(Json{.text = R"({"resource":{"attempts":1,"kind":"Job"}})"});
   REQUIRE(job);
@@ -720,7 +720,7 @@ TEST_CASE("a tool takes a variant on another key as a parameter and returns one"
 }
 
 TEST_CASE("a typed handler takes an aggregate that holds such a variant") {
-  const auto count = scrydantic::bind_handler<Session>(
+  const auto count = schemacpp::bind_handler<Session>(
       [](const Session& session) { return session.requests.size(); });
   const auto result = count(Json{
       .text =
@@ -729,23 +729,23 @@ TEST_CASE("a typed handler takes an aggregate that holds such a variant") {
   CHECK(result->text == "2");
 }
 
-struct[[ = scrydantic::tag{"zz"}, = scrydantic::default_tag ]] TagZ {};
-struct[[= scrydantic::tag{"fa"}]] TagF {};
-struct[[= scrydantic::tag{"ab"}]] TagA {};
-struct[[= scrydantic::tag{"ga"}]] TagG {};
-struct[[= scrydantic::tag{"da"}]] TagD {};
-struct[[= scrydantic::tag{"ca"}]] TagC {};
-struct[[= scrydantic::tag{"ea"}]] TagE {};
-struct[[= scrydantic::tag{"ia"}]] TagI {};
-struct[[= scrydantic::tag{"ba"}]] TagB {};
-struct[[= scrydantic::tag{"ha"}]] TagH {};
-struct[[= scrydantic::tag{"ja"}]] TagJ {};
-struct[[= scrydantic::tag{"ka"}]] TagK {};
-struct[[= scrydantic::tag{"la"}]] TagL {};
-struct[[= scrydantic::tag{"ma"}]] TagM {};
-struct[[= scrydantic::tag{"na"}]] TagN {};
-struct[[= scrydantic::tag{"oa"}]] TagO {};
-struct[[= scrydantic::tag{"pa"}]] TagP {};
+struct[[ = schemacpp::tag{"zz"}, = schemacpp::default_tag ]] TagZ {};
+struct[[= schemacpp::tag{"fa"}]] TagF {};
+struct[[= schemacpp::tag{"ab"}]] TagA {};
+struct[[= schemacpp::tag{"ga"}]] TagG {};
+struct[[= schemacpp::tag{"da"}]] TagD {};
+struct[[= schemacpp::tag{"ca"}]] TagC {};
+struct[[= schemacpp::tag{"ea"}]] TagE {};
+struct[[= schemacpp::tag{"ia"}]] TagI {};
+struct[[= schemacpp::tag{"ba"}]] TagB {};
+struct[[= schemacpp::tag{"ha"}]] TagH {};
+struct[[= schemacpp::tag{"ja"}]] TagJ {};
+struct[[= schemacpp::tag{"ka"}]] TagK {};
+struct[[= schemacpp::tag{"la"}]] TagL {};
+struct[[= schemacpp::tag{"ma"}]] TagM {};
+struct[[= schemacpp::tag{"na"}]] TagN {};
+struct[[= schemacpp::tag{"oa"}]] TagO {};
+struct[[= schemacpp::tag{"pa"}]] TagP {};
 
 TEST_CASE("large tagged variant lookup handles mixed alternatives and default tag") {
   using Item = std::variant<TagZ, TagF, TagA, TagG, int, TagD, TagC, TagE, TagI, TagB,
@@ -755,14 +755,14 @@ TEST_CASE("large tagged variant lookup handles mixed alternatives and default ta
   for (std::size_t i = 0; i < names.size(); ++i) {
     const auto json =
         i == 4 ? std::string{"42"} : "{\"type\":\"" + std::string{names[i]} + "\"}";
-    const auto decoded = scrydantic::decode<Item>(json);
+    const auto decoded = schemacpp::decode<Item>(json);
     REQUIRE(decoded);
     CHECK(decoded->index() == i);
   }
-  const auto plain = scrydantic::decode<Item>("{}");
+  const auto plain = schemacpp::decode<Item>("{}");
   REQUIRE(plain);
   CHECK(std::holds_alternative<TagZ>(*plain));
-  const auto rejected = scrydantic::decode<Item>(R"({"type":"za"})");
+  const auto rejected = schemacpp::decode<Item>(R"({"type":"za"})");
   REQUIRE_FALSE(rejected);
   CHECK(rejected.error().message == "$.type must be one of: zz, fa, ab, ga, da, ca, "
                                     "ea, ia, ba, ha, ja, ka, la, ma, na, oa, pa");

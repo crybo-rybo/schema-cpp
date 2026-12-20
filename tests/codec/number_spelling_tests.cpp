@@ -10,8 +10,8 @@
 #include <cstdint>
 #include <limits>
 #include <random>
-#include <scrydantic/detail/json_number.hpp>
-#include <scrydantic/json.hpp>
+#include <schemacpp/detail/json_number.hpp>
+#include <schemacpp/json.hpp>
 #include <string>
 #include <vector>
 
@@ -19,7 +19,7 @@ namespace {
 
 [[nodiscard]] constexpr std::string spelled(const double value) {
   std::string text{};
-  scrydantic::detail::append_canonical_double(text, value);
+  schemacpp::detail::append_canonical_double(text, value);
   return text;
 }
 
@@ -65,8 +65,8 @@ namespace {
 
 } // namespace
 
-static_assert(scrydantic::detail::decimal(0) == "0");
-static_assert(scrydantic::detail::decimal(18446744073709551615U) ==
+static_assert(schemacpp::detail::decimal(0) == "0");
+static_assert(schemacpp::detail::decimal(18446744073709551615U) ==
               "18446744073709551615");
 
 static_assert(spelled(0.1) == "0.1");
@@ -85,7 +85,7 @@ static_assert(spelled(-0.0) == "-0");
 TEST_CASE("doubles are spelled at compile time as the canonical writer spells them") {
   std::size_t mismatches = 0;
   for (const double value : spelling_cases()) {
-    const auto canonical = scrydantic::format_json_number(value);
+    const auto canonical = schemacpp::format_json_number(value);
     if (spelled(value) != canonical && ++mismatches <= 5) {
       UNSCOPED_INFO(canonical << " was spelled " << spelled(value));
     }

@@ -13,12 +13,12 @@
 #include <limits>
 #include <memory>
 #include <optional>
-#include <scrydantic/annotations.hpp>
-#include <scrydantic/codec.hpp>
-#include <scrydantic/detail/json_number.hpp>
-#include <scrydantic/diagnostics.hpp>
-#include <scrydantic/error.hpp>
-#include <scrydantic/json.hpp>
+#include <schemacpp/annotations.hpp>
+#include <schemacpp/codec.hpp>
+#include <schemacpp/detail/json_number.hpp>
+#include <schemacpp/diagnostics.hpp>
+#include <schemacpp/error.hpp>
+#include <schemacpp/json.hpp>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -26,11 +26,11 @@
 
 namespace {
 
-using scrydantic::items;
-using scrydantic::length;
-using scrydantic::multiple_of;
-using scrydantic::pattern;
-using scrydantic::range;
+using schemacpp::items;
+using schemacpp::length;
+using schemacpp::multiple_of;
+using schemacpp::pattern;
+using schemacpp::range;
 
 // ---- Constrained types -------------------------------------------------------
 
@@ -93,8 +93,8 @@ struct Lists {
   [[= items{.max = 1}]] std::inplace_vector<std::string, 2> single;
 };
 
-struct[[= scrydantic::skip_null]] Optionals {
-  [[ = scrydantic::description{"Percent"},
+struct[[= schemacpp::skip_null]] Optionals {
+  [[ = schemacpp::description{"Percent"},
      = range{.min = 0, .max = 100} ]] std::optional<std::int32_t>
       percent;
   [[= items{.min = 1, .max = 3}]] std::optional<std::inplace_vector<std::uint16_t, 2>>
@@ -111,11 +111,11 @@ struct Table {
   Row header;
 };
 
-struct[[= scrydantic::tag{"circle"}]] Disc {
+struct[[= schemacpp::tag{"circle"}]] Disc {
   [[= range{.exclusive_min = 0.0}]] double radius{};
 };
 
-struct[[= scrydantic::tag{"label"}]] Label {
+struct[[= schemacpp::tag{"label"}]] Label {
   [[= length{.min = 1}]] std::string text;
 };
 
@@ -132,7 +132,7 @@ struct Counter {
 
 // A renamed member is bounded, and reported, under its wire name.
 struct Budget {
-  [[ = scrydantic::name{"max_tokens"},
+  [[ = schemacpp::name{"max_tokens"},
      = range{.min = 1, .max = 4096} ]] std::uint32_t limit{};
 };
 
@@ -140,27 +140,27 @@ struct Many {
   std::vector<Row> rows;
 };
 
-using scrydantic::IssueKind;
+using schemacpp::IssueKind;
 
 // A double as a schema spells a bound, which the encoder spells the same way.
 [[nodiscard]] constexpr std::string spelled(const double value) {
   std::string text{};
-  scrydantic::detail::append_canonical_double(text, value);
+  schemacpp::detail::append_canonical_double(text, value);
   return text;
 }
 
 template <typename Type>
-[[nodiscard]] scrydantic::Result<Type> decode_text(const std::string_view text) {
-  return scrydantic::decode<Type>(scrydantic::Json{.text = std::string{text}});
+[[nodiscard]] schemacpp::Result<Type> decode_text(const std::string_view text) {
+  return schemacpp::decode<Type>(schemacpp::Json{.text = std::string{text}});
 }
 
 // Each issue as `kind path reason`, so a failed comparison shows all three.
-[[nodiscard]] std::vector<std::string> issue_lines(const scrydantic::Error& error) {
+[[nodiscard]] std::vector<std::string> issue_lines(const schemacpp::Error& error) {
   std::vector<std::string> lines{};
   for (const auto& issue : error.issues) {
-    const std::string_view kind = scrydantic::enumerator_name(issue.kind);
+    const std::string_view kind = schemacpp::enumerator_name(issue.kind);
     lines.push_back(std::string{kind.empty() ? "an undeclared enumerator" : kind} +
-                    " " + scrydantic::json_path(issue.path) + " " + issue.reason);
+                    " " + schemacpp::json_path(issue.path) + " " + issue.reason);
   }
   return lines;
 }
@@ -182,7 +182,7 @@ template <typename Type>
 // An integer emits only the range's bounds, except that an unsigned integer
 // emits "minimum":0 when no lower bound is set.
 static_assert(
-    scrydantic::schema_v<Ages> ==
+    schemacpp::schema_v<Ages> ==
     R"({"additionalProperties":false,"properties":{)"
     R"("at_least":{"default":0,"minimum":1,"type":"integer"},)"
     R"("at_most":{"default":0,"maximum":10,"type":"integer"},)"
@@ -195,7 +195,7 @@ static_assert(
 // "minimum":0 when no lower bound is written, and replace it when min or
 // exclusive_min is written (never emitting both minimum and exclusiveMinimum).
 static_assert(
-    scrydantic::schema_v<OneSidedIntegerBounds> ==
+    schemacpp::schema_v<OneSidedIntegerBounds> ==
     R"({"additionalProperties":false,"properties":{)"
     R"("signed_emax":{"exclusiveMaximum":10,"type":"integer"},)"
     R"("signed_emin":{"exclusiveMinimum":0,"type":"integer"},)"
@@ -212,7 +212,7 @@ static_assert(
 // A floating-point bound is spelled as the encoder spells the double, a float
 // bound as the double it is, and a whole bound of an integer as an integer.
 static_assert(
-    scrydantic::schema_v<Shares> ==
+    schemacpp::schema_v<Shares> ==
     R"({"additionalProperties":false,"properties":{)"
     R"("celsius":{"default":0,"minimum":-273.15,"type":"number"},)"
     R"("share":{"default":0,"exclusiveMinimum":0,"maximum":1,"type":"number"},)"
@@ -222,7 +222,7 @@ static_assert(
     R"("required":[],"type":"object"})");
 
 static_assert(
-    scrydantic::schema_v<Steps> ==
+    schemacpp::schema_v<Steps> ==
     R"({"additionalProperties":false,"properties":{)"
     R"("both":{"default":0,"maximum":20,"minimum":0,"multipleOf":3,"type":"integer"},)"
     R"("five":{"default":0,"multipleOf":5,"type":"integer"},)"
@@ -231,7 +231,7 @@ static_assert(
 
 // A pattern is written as a JSON string, escapes and all.
 static_assert(
-    scrydantic::schema_v<Texts> ==
+    schemacpp::schema_v<Texts> ==
     R"({"additionalProperties":false,"properties":{)"
     R"("at_least_two":{"minLength":2,"type":"string"},)"
     R"("at_most_one":{"maxLength":1,"type":"string"},)"
@@ -241,7 +241,7 @@ static_assert(
     R"("required":["at_least_two","at_most_one","digits","short_name","slug"],)"
     R"("type":"object"})");
 
-static_assert(scrydantic::schema_v<Lists> ==
+static_assert(schemacpp::schema_v<Lists> ==
               R"({"additionalProperties":false,"properties":{)"
               R"("pair":{"items":{"type":"integer"},)"
               R"("maxItems":2,"minItems":1,"type":"array"},)"
@@ -250,7 +250,7 @@ static_assert(scrydantic::schema_v<Lists> ==
 
 // An optional's constraints bound its engaged value, so they go inside anyOf and
 // null stays allowed; a description stays beside anyOf.
-static_assert(scrydantic::schema_v<Optionals> ==
+static_assert(schemacpp::schema_v<Optionals> ==
               R"({"additionalProperties":false,"properties":{)"
               R"("code":{"anyOf":[{"minLength":2,"type":"string"},{"type":"null"}]},)"
               R"("flags":{"anyOf":[{"items":{"minimum":0,"type":"integer"},)"
@@ -261,7 +261,7 @@ static_assert(scrydantic::schema_v<Optionals> ==
               R"("required":[],"type":"object"})");
 
 static_assert(
-    scrydantic::schema_v<Mark> ==
+    schemacpp::schema_v<Mark> ==
     R"({"anyOf":[{"additionalProperties":false,"properties":{)"
     R"("radius":{"default":0,"exclusiveMinimum":0,"type":"number"},)"
     R"("type":{"enum":["circle"],"type":"string"}},"required":["type"],"type":"object"},)"
@@ -476,7 +476,7 @@ TEST_CASE("item counts bound vectors") {
 
 TEST_CASE("inplace_vector checks capacity before decoding any elements") {
   using Empty = std::inplace_vector<int, 0>;
-  static_assert(scrydantic::schema_v<Empty> ==
+  static_assert(schemacpp::schema_v<Empty> ==
                 R"({"items":{"type":"integer"},"maxItems":0,"type":"array"})");
   CHECK(decode_text<Empty>("[]"));
   CHECK(rejection<Empty>("[1]") ==
@@ -487,11 +487,11 @@ TEST_CASE("inplace_vector checks capacity before decoding any elements") {
         std::vector<std::string>{"out_of_range $.flags[1] must be at least 0"});
 
   using Flags = std::variant<int, std::inplace_vector<bool, 2>>;
-  auto full = scrydantic::decode<Flags>(
+  auto full = schemacpp::decode<Flags>(
       R"("[\"true\",false]")", {.coerce_scalars = true, .coerce_structures = true});
   REQUIRE(full);
-  CHECK(scrydantic::encode(*full)->text == "[true,false]");
-  const auto invalid = scrydantic::validate(std::inplace_vector<Row, 2>{{1}, {-1}});
+  CHECK(schemacpp::encode(*full)->text == "[true,false]");
+  const auto invalid = schemacpp::validate(std::inplace_vector<Row, 2>{{1}, {-1}});
   REQUIRE_FALSE(invalid);
   CHECK(invalid.error().message == "$[1].age must be at least 0");
 }
@@ -530,16 +530,15 @@ TEST_CASE("constraint issues sit among other issues in visiting order") {
 
 TEST_CASE("constraint issues count toward max_issues") {
   std::string text{R"({"rows":[)"};
-  for (std::size_t index = 0; index <= scrydantic::max_issues; ++index) {
+  for (std::size_t index = 0; index <= schemacpp::max_issues; ++index) {
     text.append(index == 0 ? "" : ",").append(R"({"age":-1})");
   }
   text.append("]}");
   const auto decoded = decode_text<Many>(text);
   REQUIRE_FALSE(decoded);
-  CHECK(decoded.error().issues.size() == scrydantic::max_issues);
-  CHECK(
-      decoded.error().issues.back().path ==
-      std::vector<scrydantic::PathSegment>{"rows", scrydantic::max_issues - 1, "age"});
+  CHECK(decoded.error().issues.size() == schemacpp::max_issues);
+  CHECK(decoded.error().issues.back().path ==
+        std::vector<schemacpp::PathSegment>{"rows", schemacpp::max_issues - 1, "age"});
   CHECK(decoded.error().message.ends_with(
       "$.rows[63].age must be at least 0\n"
       "further issues past the first 64 were not reported"));
@@ -556,18 +555,18 @@ TEST_CASE("constraints check decoded input, not the program's own values") {
   // Encoding writes the program's values as they are, verbatim or canonical.
   constexpr std::string_view written =
       R"({"at_least":0,"at_most":0,"exclusive":0,"inclusive":1000,"mixed":0})";
-  CHECK(scrydantic::encode(Ages{.inclusive = 1000})->text == written);
-  CHECK(scrydantic::encode_verbatim(Ages{.inclusive = 1000})->text == written);
+  CHECK(schemacpp::encode(Ages{.inclusive = 1000})->text == written);
+  CHECK(schemacpp::encode_verbatim(Ages{.inclusive = 1000})->text == written);
 }
 
 // The wire names of constrained types are the codec's own.
-static_assert(scrydantic::keys_v<Budget>.size() == 1 &&
-              scrydantic::keys_v<Budget>[0] == "max_tokens");
-static_assert(scrydantic::tags_v<Mark>.size() == 2 &&
-              scrydantic::tags_v<Mark>[0] == "circle" &&
-              scrydantic::tags_v<Mark>[1] == "label");
+static_assert(schemacpp::keys_v<Budget>.size() == 1 &&
+              schemacpp::keys_v<Budget>[0] == "max_tokens");
+static_assert(schemacpp::tags_v<Mark>.size() == 2 &&
+              schemacpp::tags_v<Mark>[0] == "circle" &&
+              schemacpp::tags_v<Mark>[1] == "label");
 static_assert(
-    scrydantic::schema_v<Budget> ==
+    schemacpp::schema_v<Budget> ==
     R"({"additionalProperties":false,"properties":{"max_tokens":)"
     R"({"default":0,"maximum":4096,"minimum":1,"type":"integer"}},"required":[],)"
     R"("type":"object"})");
@@ -576,9 +575,9 @@ TEST_CASE("a renamed member's constraint issue is at its wire name") {
   const auto decoded = decode_text<Budget>(R"({"max_tokens":0})");
   REQUIRE_FALSE(decoded);
   CHECK(decoded.error().issues ==
-        std::vector<scrydantic::Issue>{{.kind = IssueKind::violated_constraint,
-                                        .path = {"max_tokens"},
-                                        .reason = "must be at least 1"}});
+        std::vector<schemacpp::Issue>{{.kind = IssueKind::violated_constraint,
+                                       .path = {"max_tokens"},
+                                       .reason = "must be at least 1"}});
   CHECK(decoded.error().model_message == "$.max_tokens must be at least 1");
   const auto largest = decode_text<Budget>(R"({"max_tokens":4096})");
   REQUIRE(largest);
@@ -613,7 +612,7 @@ struct Book {
 } // namespace constrained
 
 // The keywords go to the owned value's schema, inside an optional's anyOf.
-static_assert(scrydantic::schema_v<constrained::Boxed> ==
+static_assert(schemacpp::schema_v<constrained::Boxed> ==
               R"({"additionalProperties":false,"properties":{)"
               R"("code":{"anyOf":[{"minLength":2,"type":"string"},{"type":"null"}]},)"
               R"("gain":{"exclusiveMaximum":2.5,"type":"number"},)"
@@ -622,7 +621,7 @@ static_assert(scrydantic::schema_v<constrained::Boxed> ==
 
 // An item bound sits beside "items", whatever its element's schema: here the
 // root's own "#".
-static_assert(scrydantic::schema_v<constrained::Outline> ==
+static_assert(schemacpp::schema_v<constrained::Outline> ==
               R"({"additionalProperties":false,"properties":{)"
               R"("children":{"items":{"$ref":"#"},"maxItems":2,"type":"array"},)"
               R"("title":{"minLength":1,"type":"string"}},)"
@@ -630,7 +629,7 @@ static_assert(scrydantic::schema_v<constrained::Outline> ==
 
 // As a definition, the type carries the same keywords.
 static_assert(
-    scrydantic::schema_v<constrained::Book> ==
+    schemacpp::schema_v<constrained::Book> ==
     R"({"$defs":{"constrained.Outline":{"additionalProperties":false,"properties":{)"
     R"("children":{"items":{"$ref":"#/$defs/constrained.Outline"},"maxItems":2,)"
     R"("type":"array"},"title":{"minLength":1,"type":"string"}},)"
@@ -795,133 +794,126 @@ struct HoldsCrossed {
 };
 
 struct Envelope {
-  [[= length{.max = 64}]] scrydantic::Json payload;
+  [[= length{.max = 64}]] schemacpp::Json payload;
 };
 
 } // namespace
 
-static_assert(mentions(scrydantic::supported_value_diagnostic<MisappliedLength>(),
-                       "MisappliedLength::count: carries scrydantic::length, which "
+static_assert(mentions(schemacpp::supported_value_diagnostic<MisappliedLength>(),
+                       "MisappliedLength::count: carries schemacpp::length, which "
                        "applies to std::string members, not to int"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<MisappliedRange>(),
+                       "MisappliedRange::name: carries schemacpp::range, which applies "
+                       "to integer and floating-point members, not to std::optional<"));
 static_assert(
-    mentions(scrydantic::supported_value_diagnostic<MisappliedRange>(),
-             "MisappliedRange::name: carries scrydantic::range, which applies "
-             "to integer and floating-point members, not to std::optional<"));
-static_assert(
-    mentions(scrydantic::supported_value_diagnostic<MisappliedIndirect>(),
-             "MisappliedIndirect::count: carries scrydantic::length, which applies "
+    mentions(schemacpp::supported_value_diagnostic<MisappliedIndirect>(),
+             "MisappliedIndirect::count: carries schemacpp::length, which applies "
              "to std::string members, not to std::optional<std::indirect<int"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<FixedItems>(),
-                       "FixedItems::flags: carries scrydantic::items, which does not "
+static_assert(mentions(schemacpp::supported_value_diagnostic<FixedItems>(),
+                       "FixedItems::flags: carries schemacpp::items, which does not "
                        "apply to std::array<bool, 2>, whose size is fixed"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<TooManyItems>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<TooManyItems>(),
                        "min, 3, exceeds the capacity, 2"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<Crossed>(),
-                       "Crossed::value: carries a scrydantic::range whose min, 5, "
+static_assert(mentions(schemacpp::supported_value_diagnostic<Crossed>(),
+                       "Crossed::value: carries a schemacpp::range whose min, 5, "
                        "exceeds its max, 4"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<CrossedExclusive>(),
-                       "CrossedExclusive::value: carries a scrydantic::range whose "
+static_assert(mentions(schemacpp::supported_value_diagnostic<CrossedExclusive>(),
+                       "CrossedExclusive::value: carries a schemacpp::range whose "
                        "exclusive_min, 0.5, exceeds its max, 0.25"));
-static_assert(
-    mentions(scrydantic::supported_value_diagnostic<EmptyIntegers>(),
-             "EmptyIntegers::value: carries a scrydantic::range that no value "
-             "of int satisfies"));
-static_assert(
-    mentions(scrydantic::supported_value_diagnostic<EmptyPoint>(),
-             "EmptyPoint::value: carries a scrydantic::range that no value of "
-             "double satisfies"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<EmptyEdge>(),
-                       "EmptyEdge::value: carries a scrydantic::range that no value of "
+static_assert(mentions(schemacpp::supported_value_diagnostic<EmptyIntegers>(),
+                       "EmptyIntegers::value: carries a schemacpp::range that no value "
+                       "of int satisfies"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<EmptyPoint>(),
+                       "EmptyPoint::value: carries a schemacpp::range that no value of "
+                       "double satisfies"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<EmptyEdge>(),
+                       "EmptyEdge::value: carries a schemacpp::range that no value of "
                        "short unsigned int satisfies"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<EmptyDoubles>(),
-                       "EmptyDoubles::value: carries a scrydantic::range that no value "
+static_assert(mentions(schemacpp::supported_value_diagnostic<EmptyDoubles>(),
+                       "EmptyDoubles::value: carries a schemacpp::range that no value "
                        "of double satisfies"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<NegativeUnsigned>(),
+                       "NegativeUnsigned::value: carries a schemacpp::range whose min, "
+                       "-1, is outside the range of unsigned int"));
 static_assert(
-    mentions(scrydantic::supported_value_diagnostic<NegativeUnsigned>(),
-             "NegativeUnsigned::value: carries a scrydantic::range whose min, "
-             "-1, is outside the range of unsigned int"));
-static_assert(
-    mentions(scrydantic::supported_value_diagnostic<TooWide>(),
-             "TooWide::value: carries a scrydantic::range whose max, 32768, is "
+    mentions(schemacpp::supported_value_diagnostic<TooWide>(),
+             "TooWide::value: carries a schemacpp::range whose max, 32768, is "
              "outside the range of short int"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<Fractional>(),
-                       "Fractional::value: carries a scrydantic::range whose max, 1.5, "
+static_assert(mentions(schemacpp::supported_value_diagnostic<Fractional>(),
+                       "Fractional::value: carries a schemacpp::range whose max, 1.5, "
                        "is not an integer"));
 static_assert(
-    mentions(scrydantic::supported_value_diagnostic<NotAFloat>(),
-             "NotAFloat::value: carries a scrydantic::range whose max, 0.1, is "
+    mentions(schemacpp::supported_value_diagnostic<NotAFloat>(),
+             "NotAFloat::value: carries a schemacpp::range whose max, 0.1, is "
              "not exactly a float"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<NotADouble>(),
-                       "NotADouble::value: carries a scrydantic::range whose max, "
+static_assert(mentions(schemacpp::supported_value_diagnostic<NotADouble>(),
+                       "NotADouble::value: carries a schemacpp::range whose max, "
                        "9007199254740993, is not exactly a double"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<Infinite>(),
-                       "Infinite::value: carries a scrydantic::range whose max, "
+static_assert(mentions(schemacpp::supported_value_diagnostic<Infinite>(),
+                       "Infinite::value: carries a schemacpp::range whose max, "
                        "infinity, is not finite"));
 static_assert(
-    mentions(scrydantic::supported_value_diagnostic<Unbounded>(),
-             "Unbounded::value: carries a scrydantic::range that sets no bound"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<DoubleLower>(),
-                       "DoubleLower::value: carries a scrydantic::range that sets both "
+    mentions(schemacpp::supported_value_diagnostic<Unbounded>(),
+             "Unbounded::value: carries a schemacpp::range that sets no bound"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<DoubleLower>(),
+                       "DoubleLower::value: carries a schemacpp::range that sets both "
                        "min and exclusive_min"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<ZeroFactor>(),
-                       "ZeroFactor::value: carries a scrydantic::multiple_of whose "
+static_assert(mentions(schemacpp::supported_value_diagnostic<ZeroFactor>(),
+                       "ZeroFactor::value: carries a schemacpp::multiple_of whose "
                        "value, 0, is not positive"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<NegativeFactor>(),
-                       "NegativeFactor::value: carries a scrydantic::multiple_of whose "
+static_assert(mentions(schemacpp::supported_value_diagnostic<NegativeFactor>(),
+                       "NegativeFactor::value: carries a schemacpp::multiple_of whose "
                        "value, -0.5, is not positive"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<DecimalFactor>(),
-                       "DecimalFactor::value: carries a scrydantic::multiple_of whose "
+static_assert(mentions(schemacpp::supported_value_diagnostic<DecimalFactor>(),
+                       "DecimalFactor::value: carries a schemacpp::multiple_of whose "
                        "value, 0.1, is not exactly that decimal in binary"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<FractionalFactor>(),
-                       "FractionalFactor::value: carries a scrydantic::multiple_of "
+static_assert(mentions(schemacpp::supported_value_diagnostic<FractionalFactor>(),
+                       "FractionalFactor::value: carries a schemacpp::multiple_of "
                        "whose value, 0.5, is not an integer"));
-static_assert(
-    mentions(scrydantic::supported_value_diagnostic<NoFactor>(),
-             "NoFactor::value: carries a scrydantic::multiple_of that sets no "
-             "value"));
-static_assert(
-    mentions(scrydantic::supported_value_diagnostic<CrossedLength>(),
-             "CrossedLength::text: carries a scrydantic::length whose min, 5, "
-             "exceeds its max, 4"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<UnboundedItems>(),
-                       "UnboundedItems::values: carries a scrydantic::items that sets "
-                       "no bound"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<TwoRanges>(),
-                       "TwoRanges::value: has more than one scrydantic::range "
-                       "annotation"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<TwoPatterns>(),
-                       "TwoPatterns::text: has more than one scrydantic::pattern "
-                       "annotation"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<RangedClass>(),
-                       "RangedClass carries scrydantic::range, which applies to data "
-                       "members"));
-static_assert(
-    mentions(scrydantic::supported_value_diagnostic<HoldsCrossed>(),
-             "HoldsCrossed::values[].value: carries a scrydantic::range whose "
-             "min, 5, exceeds its max, 4"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<Envelope>(),
-                       "Envelope::payload: carries scrydantic::length, which applies "
-                       "to std::string members, not to scrydantic::Json"));
-// Every family checks constraints, encoding included, though it does not apply them.
-static_assert(mentions(scrydantic::encodable_diagnostic<Crossed>(),
-                       "does not satisfy scrydantic::Encodable: "));
-static_assert(mentions(scrydantic::encodable_diagnostic<Crossed>(),
-                       "Crossed::value: carries a scrydantic::range whose min, 5, "
+static_assert(mentions(schemacpp::supported_value_diagnostic<NoFactor>(),
+                       "NoFactor::value: carries a schemacpp::multiple_of that sets no "
+                       "value"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<CrossedLength>(),
+                       "CrossedLength::text: carries a schemacpp::length whose min, 5, "
                        "exceeds its max, 4"));
-static_assert(!scrydantic::Decodable<Crossed>);
+static_assert(mentions(schemacpp::supported_value_diagnostic<UnboundedItems>(),
+                       "UnboundedItems::values: carries a schemacpp::items that sets "
+                       "no bound"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<TwoRanges>(),
+                       "TwoRanges::value: has more than one schemacpp::range "
+                       "annotation"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<TwoPatterns>(),
+                       "TwoPatterns::text: has more than one schemacpp::pattern "
+                       "annotation"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<RangedClass>(),
+                       "RangedClass carries schemacpp::range, which applies to data "
+                       "members"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<HoldsCrossed>(),
+                       "HoldsCrossed::values[].value: carries a schemacpp::range whose "
+                       "min, 5, exceeds its max, 4"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<Envelope>(),
+                       "Envelope::payload: carries schemacpp::length, which applies "
+                       "to std::string members, not to schemacpp::Json"));
+// Every family checks constraints, encoding included, though it does not apply them.
+static_assert(mentions(schemacpp::encodable_diagnostic<Crossed>(),
+                       "does not satisfy schemacpp::Encodable: "));
+static_assert(mentions(schemacpp::encodable_diagnostic<Crossed>(),
+                       "Crossed::value: carries a schemacpp::range whose min, 5, "
+                       "exceeds its max, 4"));
+static_assert(!schemacpp::Decodable<Crossed>);
 // Each family's public diagnostic gives the constraint's problem as its concept
 // rejects it, and none for the constrained types these tests decode.
-static_assert(!scrydantic::Encodable<Crossed>);
+static_assert(!schemacpp::Encodable<Crossed>);
 static_assert(
-    mentions(scrydantic::decodable_diagnostic<Crossed>(),
-             "does not satisfy scrydantic::Decodable: {anonymous}::Crossed::value: "
-             "carries a scrydantic::range whose min, 5, exceeds its max, 4"));
-static_assert(!scrydantic::ToolArguments<Crossed>);
+    mentions(schemacpp::decodable_diagnostic<Crossed>(),
+             "does not satisfy schemacpp::Decodable: {anonymous}::Crossed::value: "
+             "carries a schemacpp::range whose min, 5, exceeds its max, 4"));
+static_assert(!schemacpp::ToolArguments<Crossed>);
 static_assert(
-    mentions(scrydantic::tool_arguments_diagnostic<Crossed>(),
-             "does not satisfy scrydantic::ToolArguments: {anonymous}::Crossed::value: "
-             "carries a scrydantic::range whose min, 5, exceeds its max, 4"));
-static_assert(scrydantic::Decodable<Budget> &&
-              scrydantic::decodable_diagnostic<Budget>().empty());
-static_assert(scrydantic::ToolArguments<Budget> &&
-              scrydantic::tool_arguments_diagnostic<Budget>().empty());
+    mentions(schemacpp::tool_arguments_diagnostic<Crossed>(),
+             "does not satisfy schemacpp::ToolArguments: {anonymous}::Crossed::value: "
+             "carries a schemacpp::range whose min, 5, exceeds its max, 4"));
+static_assert(schemacpp::Decodable<Budget> &&
+              schemacpp::decodable_diagnostic<Budget>().empty());
+static_assert(schemacpp::ToolArguments<Budget> &&
+              schemacpp::tool_arguments_diagnostic<Budget>().empty());

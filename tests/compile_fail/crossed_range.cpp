@@ -1,12 +1,12 @@
-// EXPECT: does not satisfy scrydantic::Decodable: Volume::level:
+// EXPECT: does not satisfy schemacpp::Decodable: Volume::level:
 #include <cstdint>
-#include <scrydantic/codec.hpp>
+#include <schemacpp/codec.hpp>
 
 // A minimum above the maximum admits nothing.
 struct Volume {
-  [[= scrydantic::range{.min = 10, .max = 1}]] std::int32_t level{};
+  [[= schemacpp::range{.min = 10, .max = 1}]] std::int32_t level{};
 };
 
-scrydantic::Result<Volume> decode_volume(const scrydantic::Json& json) {
-  return scrydantic::decode<Volume>(json);
+schemacpp::Result<Volume> decode_volume(const schemacpp::Json& json) {
+  return schemacpp::decode<Volume>(json);
 }

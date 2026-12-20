@@ -9,7 +9,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
-#include <scrydantic/scrydantic.hpp>
+#include <schemacpp/schemacpp.hpp>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -26,7 +26,7 @@ struct Reading {
   std::optional<std::string> label;
 };
 
-[[= scrydantic::tool{"Get the forecast for a city"}]] inline Reading
+[[= schemacpp::tool{"Get the forecast for a city"}]] inline Reading
     forecast(std::string city, std::int32_t days) {
   return Reading{.degrees = static_cast<double>(days),
                  .unit = Unit::celsius,
@@ -56,72 +56,70 @@ struct Ticket {
   std::string title;
 };
 
-[[= scrydantic::tool{"Count"}]] inline std::int32_t count() { return 3; }
+[[= schemacpp::tool{"Count"}]] inline std::int32_t count() { return 3; }
 
-[[= scrydantic::tool{"Look a title up"}]] inline scrydantic::Result<Ticket>
+[[= schemacpp::tool{"Look a title up"}]] inline schemacpp::Result<Ticket>
     look_up(std::int32_t id) {
   if (id == 0) {
-    return std::unexpected(scrydantic::tool_error("no ticket has id 0"));
+    return std::unexpected(schemacpp::tool_error("no ticket has id 0"));
   }
   return Ticket{.title = "Fix the lamp"};
 }
 
-[[= scrydantic::tool{"Do something"}]] inline void act() {}
+[[= schemacpp::tool{"Do something"}]] inline void act() {}
 
-[[= scrydantic::tool{"Try something"}]] inline scrydantic::Status attempt() {
-  return {};
-}
+[[= schemacpp::tool{"Try something"}]] inline schemacpp::Status attempt() { return {}; }
 
-[[= scrydantic::tool{"List a folder"}]] inline Folder list(std::string name) {
+[[= schemacpp::tool{"List a folder"}]] inline Folder list(std::string name) {
   return Folder{.folders = {}, .name = std::move(name)};
 }
 
-[[= scrydantic::tool{"Mount a drive"}]] inline scrydantic::Result<Drive> mount() {
+[[= schemacpp::tool{"Mount a drive"}]] inline schemacpp::Result<Drive> mount() {
   return Drive{.root = Folder{.folders = {}, .name = "/"}};
 }
 
-[[= scrydantic::tool{"Return a document"}]] inline scrydantic::Json document() {
-  return scrydantic::Json{.text = "[1, 2]"};
+[[= schemacpp::tool{"Return a document"}]] inline schemacpp::Json document() {
+  return schemacpp::Json{.text = "[1, 2]"};
 }
 
-[[= scrydantic::tool{
-    "Return a document, or refuse"}]] inline scrydantic::Result<scrydantic::Json>
+[[= schemacpp::tool{
+    "Return a document, or refuse"}]] inline schemacpp::Result<schemacpp::Json>
     fetched() {
-  return scrydantic::Json{.text = "null"};
+  return schemacpp::Json{.text = "null"};
 }
 
-[[= scrydantic::tool{
+[[= schemacpp::tool{
     "Return a title, if there is one"}]] inline std::optional<std::string>
     title() {
   return std::nullopt;
 }
 
 // The schema is of the value, whatever cv-qualifiers the return type carries.
-[[= scrydantic::tool{"Return a constant ticket"}]] inline const Ticket fixed() {
+[[= schemacpp::tool{"Return a constant ticket"}]] inline const Ticket fixed() {
   return Ticket{.title = "Fixed"};
 }
 
-[[= scrydantic::tool{
-    "Return a ticket for the caller"}]] inline scrydantic::Result<const Ticket>
+[[= schemacpp::tool{
+    "Return a ticket for the caller"}]] inline schemacpp::Result<const Ticket>
     mine(const Caller& caller) {
   return Ticket{.title = caller.user};
 }
 
 class Desk {
 public:
-  [[= scrydantic::tool{"Open a ticket"}]] Ticket open(std::string title) {
+  [[= schemacpp::tool{"Open a ticket"}]] Ticket open(std::string title) {
     ++opened_;
     return Ticket{.title = std::move(title)};
   }
 
-  [[= scrydantic::tool{"Close every ticket"}]] void close_all() { opened_ = 0; }
+  [[= schemacpp::tool{"Close every ticket"}]] void close_all() { opened_ = 0; }
 
-  [[= scrydantic::tool{"Count the caller's tickets"}]] scrydantic::Result<std::int64_t>
+  [[= schemacpp::tool{"Count the caller's tickets"}]] schemacpp::Result<std::int64_t>
       count(const Caller&) const {
     return opened_;
   }
 
-  [[= scrydantic::tool{"Check the desk is open"}]] static scrydantic::Status check() {
+  [[= schemacpp::tool{"Check the desk is open"}]] static schemacpp::Status check() {
     return {};
   }
 
@@ -137,30 +135,30 @@ inline constexpr std::string_view ticket_schema =
 
 namespace {
 
-[[nodiscard]] scrydantic::Json arguments(std::string text) {
-  return scrydantic::Json{.text = std::move(text)};
+[[nodiscard]] schemacpp::Json arguments(std::string text) {
+  return schemacpp::Json{.text = std::move(text)};
 }
 
 // The text of a bound tool's output schema, or "none" when it has none: no
 // schema is the word, so the two cannot be confused.
 template <typename Context>
-[[nodiscard]] std::string output_of(const scrydantic::BoundTool<Context>& tool) {
+[[nodiscard]] std::string output_of(const schemacpp::BoundTool<Context>& tool) {
   return tool.output_schema ? tool.output_schema->text : std::string{"none"};
 }
 
 } // namespace
 
 // The descriptor's schema is a constant: the very text of schema_v.
-static_assert(scrydantic::describe<^^weather>()[0].output_schema ==
-              scrydantic::schema_v<weather::Reading>);
-static_assert(scrydantic::describe<^^weather::forecast>()[0].output_schema ==
-              scrydantic::schema_v<weather::Reading>);
+static_assert(schemacpp::describe<^^weather>()[0].output_schema ==
+              schemacpp::schema_v<weather::Reading>);
+static_assert(schemacpp::describe<^^weather::forecast>()[0].output_schema ==
+              schemacpp::schema_v<weather::Reading>);
 
 TEST_CASE("a bound tool carries the schema of what it returns") {
-  const auto tools = scrydantic::bind<^^weather>();
+  const auto tools = schemacpp::bind<^^weather>();
   REQUIRE(tools.size() == 1);
   REQUIRE(tools[0].output_schema.has_value());
-  CHECK(tools[0].output_schema->text == scrydantic::schema_v<weather::Reading>);
+  CHECK(tools[0].output_schema->text == schemacpp::schema_v<weather::Reading>);
   CHECK(
       tools[0].output_schema->text ==
       R"({"additionalProperties":false,"properties":{"degrees":{"type":"number"},)"
@@ -172,17 +170,17 @@ TEST_CASE("a bound tool carries the schema of what it returns") {
   const auto reading = tools[0].invoke(arguments(R"({"city":"Oslo","days":2})"));
   REQUIRE(reading);
   CHECK(reading->text == R"({"degrees":2,"label":"Oslo","unit":"celsius"})");
-  CHECK(scrydantic::decode<weather::Reading>(*reading));
+  CHECK(schemacpp::decode<weather::Reading>(*reading));
 }
 
 TEST_CASE("an output schema is of the value a function returns, alone or in a Result") {
   using result_tools::Caller;
-  const auto tools = scrydantic::bind<^^result_tools, Caller>();
+  const auto tools = schemacpp::bind<^^result_tools, Caller>();
   REQUIRE(tools.size() == 11);
 
   SECTION("a value") {
     CHECK(tools[0].name == "count");
-    CHECK(output_of(tools[0]) == scrydantic::schema_v<std::int32_t>);
+    CHECK(output_of(tools[0]) == schemacpp::schema_v<std::int32_t>);
     CHECK(output_of(tools[0]) == R"({"type":"integer"})");
   }
   SECTION("a Result of a value") {
@@ -202,13 +200,13 @@ TEST_CASE("an output schema is of the value a function returns, alone or in a Re
   }
   SECTION("a recursive result") {
     CHECK(tools[4].name == "list");
-    CHECK(output_of(tools[4]) == scrydantic::schema_v<result_tools::Folder>);
+    CHECK(output_of(tools[4]) == schemacpp::schema_v<result_tools::Folder>);
     CHECK(output_of(tools[4]) ==
           R"({"additionalProperties":false,"properties":{"folders":{"items":{)"
           R"("$ref":"#"},"type":"array"},"name":{"type":"string"}},)"
           R"("required":["folders","name"],"type":"object"})");
     CHECK(tools[5].name == "mount");
-    CHECK(output_of(tools[5]) == scrydantic::schema_v<result_tools::Drive>);
+    CHECK(output_of(tools[5]) == schemacpp::schema_v<result_tools::Drive>);
     CHECK(output_of(tools[5]) ==
           R"({"$defs":{"result_tools.Folder":{"additionalProperties":false,)"
           R"("properties":{"folders":{"items":{"$ref":"#/$defs/result_tools.Folder"},)"
@@ -238,7 +236,7 @@ TEST_CASE("an output schema is of the value a function returns, alone or in a Re
 
 TEST_CASE("a context is no part of a tool's output schema") {
   using result_tools::Caller;
-  const auto tools = scrydantic::bind<^^result_tools::mine, Caller>();
+  const auto tools = schemacpp::bind<^^result_tools::mine, Caller>();
   REQUIRE(tools.size() == 1);
   CHECK(output_of(tools[0]) == result_tools::ticket_schema);
   CHECK(
@@ -253,7 +251,7 @@ TEST_CASE("a context is no part of a tool's output schema") {
 TEST_CASE("a toolbox's member tools carry their output schemas") {
   using result_tools::Caller;
   using result_tools::Desk;
-  const auto tools = scrydantic::bind<Caller>(std::make_shared<Desk>());
+  const auto tools = schemacpp::bind<Caller>(std::make_shared<Desk>());
   REQUIRE(tools.size() == 4);
 
   CHECK(tools[0].name == "open");
@@ -261,43 +259,42 @@ TEST_CASE("a toolbox's member tools carry their output schemas") {
   CHECK(tools[1].name == "close_all");
   CHECK(output_of(tools[1]) == "none");
   CHECK(tools[2].name == "count");
-  CHECK(output_of(tools[2]) == scrydantic::schema_v<std::int64_t>);
+  CHECK(output_of(tools[2]) == schemacpp::schema_v<std::int64_t>);
   CHECK(tools[3].name == "check");
   CHECK(output_of(tools[3]) == "none");
 
   // A toolbox bound without a context has the same results.
-  const auto plain = scrydantic::bind(std::make_shared<Desk>());
+  const auto plain = schemacpp::bind(std::make_shared<Desk>());
   REQUIRE(plain.size() == 4);
   CHECK(output_of(plain[0]) == result_tools::ticket_schema);
-  CHECK(output_of(plain[2]) == scrydantic::schema_v<std::int64_t>);
+  CHECK(output_of(plain[2]) == schemacpp::schema_v<std::int64_t>);
 }
 
 TEST_CASE("descriptors hold the output schemas that binding gives the tools") {
   using result_tools::Caller;
   using result_tools::Desk;
 
-  static constexpr auto described = scrydantic::describe<^^result_tools, Caller>();
+  static constexpr auto described = schemacpp::describe<^^result_tools, Caller>();
   static_assert(described.size() == 11);
-  static_assert(described[0].output_schema == scrydantic::schema_v<std::int32_t>);
+  static_assert(described[0].output_schema == schemacpp::schema_v<std::int32_t>);
   static_assert(described[1].output_schema == result_tools::ticket_schema);
   // Empty when the tool returns no value.
   static_assert(described[2].output_schema.empty());
   static_assert(described[3].output_schema.empty());
   static_assert(described[4].output_schema ==
-                scrydantic::schema_v<result_tools::Folder>);
-  static_assert(described[5].output_schema ==
-                scrydantic::schema_v<result_tools::Drive>);
+                schemacpp::schema_v<result_tools::Folder>);
+  static_assert(described[5].output_schema == schemacpp::schema_v<result_tools::Drive>);
   static_assert(described[6].output_schema == "{}");
   static_assert(described[10].output_schema == result_tools::ticket_schema);
 
-  static constexpr auto desk = scrydantic::describe<Desk, Caller>();
+  static constexpr auto desk = schemacpp::describe<Desk, Caller>();
   static_assert(desk.size() == 4);
   static_assert(desk[0].output_schema == result_tools::ticket_schema);
   static_assert(desk[1].output_schema.empty());
-  static_assert(desk[2].output_schema == scrydantic::schema_v<std::int64_t>);
+  static_assert(desk[2].output_schema == schemacpp::schema_v<std::int64_t>);
   static_assert(desk[3].output_schema.empty());
 
-  const auto bound = scrydantic::bind<^^result_tools, Caller>();
+  const auto bound = schemacpp::bind<^^result_tools, Caller>();
   REQUIRE(bound.size() == described.size());
   for (std::size_t index = 0; index < described.size(); ++index) {
     INFO(described[index].name);
@@ -310,8 +307,8 @@ TEST_CASE("descriptors hold the output schemas that binding gives the tools") {
 }
 
 TEST_CASE("a tool set hands output schemas through unchanged") {
-  auto made = scrydantic::ToolSet<result_tools::Caller>::make(
-      scrydantic::bind<^^result_tools, result_tools::Caller>());
+  auto made = schemacpp::ToolSet<result_tools::Caller>::make(
+      schemacpp::bind<^^result_tools, result_tools::Caller>());
   REQUIRE(made);
 
   const auto* const look_up = made->find("look_up");
@@ -332,25 +329,25 @@ TEST_CASE("a tool built by hand may leave its output schema empty or supply one"
   using result_tools::Ticket;
   auto next_id = std::make_shared<std::atomic<std::int64_t>>(1);
 
-  std::vector<scrydantic::BoundTool<>> tools{};
+  std::vector<schemacpp::BoundTool<>> tools{};
   // bind_handler() returns the handler alone, so the host fills in the rest.
-  tools.push_back(scrydantic::BoundTool<>{
+  tools.push_back(schemacpp::BoundTool<>{
       .name = "open_ticket",
       .description = "Open a ticket",
       .input_schema =
-          scrydantic::Json{.text = std::string{scrydantic::input_schema_v<Ticket>}},
+          schemacpp::Json{.text = std::string{schemacpp::input_schema_v<Ticket>}},
       .output_schema =
-          scrydantic::Json{.text = std::string{scrydantic::schema_v<std::int64_t>}},
-      .invoke = scrydantic::bind_handler<Ticket>(
+          schemacpp::Json{.text = std::string{schemacpp::schema_v<std::int64_t>}},
+      .invoke = schemacpp::bind_handler<Ticket>(
           [next_id](Ticket) { return next_id->fetch_add(1); }),
   });
-  tools.push_back(scrydantic::BoundTool<>{
+  tools.push_back(schemacpp::BoundTool<>{
       .name = "peek_ticket",
-      .invoke = scrydantic::bind_handler<Ticket>(
+      .invoke = schemacpp::bind_handler<Ticket>(
           [next_id](Ticket) { return next_id->load(); }),
   });
 
-  const auto set = scrydantic::ToolSet<>::make(std::move(tools));
+  const auto set = schemacpp::ToolSet<>::make(std::move(tools));
   REQUIRE(set);
   CHECK(output_of(*set->find("open_ticket")) == R"({"type":"integer"})");
   CHECK_FALSE(set->find("peek_ticket")->output_schema.has_value());

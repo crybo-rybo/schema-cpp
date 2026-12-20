@@ -1,9 +1,9 @@
-// EXPECT: Borrowed does not satisfy scrydantic::SupportedValue: Borrowed::text
-#include <scrydantic/codec.hpp>
+// EXPECT: Borrowed does not satisfy schemacpp::SupportedValue: Borrowed::text
+#include <schemacpp/codec.hpp>
 #include <string_view>
 
 struct Borrowed {
   std::string_view text;
 };
 
-using Update = scrydantic::patch_t<Borrowed>;
+using Update = schemacpp::patch_t<Borrowed>;

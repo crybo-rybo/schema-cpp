@@ -1,20 +1,20 @@
 // compact_json(): the grammar it reads, which is the parser's, and the text it
 // writes, which is the input without the whitespace between tokens. The same
-// function reads every scrydantic::keyword value at compile time.
+// function reads every schemacpp::keyword value at compile time.
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <optional>
-#include <scrydantic/json.hpp>
+#include <schemacpp/json.hpp>
 #include <string>
 #include <string_view>
 
 namespace {
 
-using scrydantic::compact_json;
-using scrydantic::is_valid_json;
-using scrydantic::JsonView;
-using scrydantic::max_json_depth;
+using schemacpp::compact_json;
+using schemacpp::is_valid_json;
+using schemacpp::JsonView;
+using schemacpp::max_json_depth;
 
 // What compact_json() makes of text that is one JSON value.
 constexpr bool compacts_to(const std::string_view input,

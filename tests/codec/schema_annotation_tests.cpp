@@ -9,7 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <scrydantic/scrydantic.hpp>
+#include <schemacpp/schemacpp.hpp>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -20,98 +20,98 @@ namespace {
 constexpr std::string_view address_summary = "A postal address";
 
 struct[[
-  = scrydantic::description_of<address_summary>(),
-  = scrydantic::title{"Postal address"}
+  = schemacpp::description_of<address_summary>(),
+  = schemacpp::title{"Postal address"}
 ]] Address {
   std::string city;
 };
 
-struct[[= scrydantic::description{"A node in a comment tree"}]] TreeNode {
+struct[[= schemacpp::description{"A node in a comment tree"}]] TreeNode {
   std::string body;
   std::vector<TreeNode> replies;
 };
 
 enum class[[
-  = scrydantic::description{"Temperature unit"},
-  = scrydantic::title{"Unit"}
+  = schemacpp::description{"Temperature unit"},
+  = schemacpp::title{"Unit"}
 ]] Unit : std::uint8_t {
   celsius,
   fahrenheit,
 };
 
 enum class[[
-  = scrydantic::deprecated,
-  = scrydantic::keyword_string{"x-since", "0.1"}
+  = schemacpp::deprecated,
+  = schemacpp::keyword_string{"x-since", "0.1"}
 ]] LegacyMode : std::uint8_t {
   basic,
   verbose,
 };
 
-struct[[= scrydantic::deprecated]] LegacyHeader {
-  [[ = scrydantic::format{"date-time"},
-     = scrydantic::description{"Timestamp"} ]] std::string sent_at;
-  [[= scrydantic::deprecated]] std::optional<std::string> token;
-  [[= scrydantic::format{"uri"}]] std::optional<std::indirect<std::string>> homepage;
+struct[[= schemacpp::deprecated]] LegacyHeader {
+  [[ = schemacpp::format{"date-time"},
+     = schemacpp::description{"Timestamp"} ]] std::string sent_at;
+  [[= schemacpp::deprecated]] std::optional<std::string> token;
+  [[= schemacpp::format{"uri"}]] std::optional<std::indirect<std::string>> homepage;
 };
 
 struct Order {
   Address shipping;
-  [[= scrydantic::description{"Where to send the invoice"}]] Address billing;
+  [[= schemacpp::description{"Where to send the invoice"}]] Address billing;
   std::optional<Address> backup;
   Unit unit;
-  [[= scrydantic::description{"Display unit"}]] Unit display_unit;
+  [[= schemacpp::description{"Display unit"}]] Unit display_unit;
   LegacyMode mode;
 };
 
-struct[[= scrydantic::description{"Duplicate"}]][[= scrydantic::description{"Again"}]]
+struct[[= schemacpp::description{"Duplicate"}]][[= schemacpp::description{"Again"}]]
     DoubleDescribedClass {
   int x{};
 };
 
-enum class[[= scrydantic::description{"First"}]]
-          [[= scrydantic::description{"Second"}]] DoubleDescribedEnum : std::uint8_t {
+enum class[[= schemacpp::description{"First"}]]
+          [[= schemacpp::description{"Second"}]] DoubleDescribedEnum : std::uint8_t {
             a,
           };
 
 struct DoubleFormat {
-  [[ = scrydantic::format{"date"}, = scrydantic::format{"date-time"} ]] std::string ts;
+  [[ = schemacpp::format{"date"}, = schemacpp::format{"date-time"} ]] std::string ts;
 };
 
 struct DoubleDeprecated {
-  [[ = scrydantic::deprecated, = scrydantic::deprecated ]] std::string old_field;
+  [[ = schemacpp::deprecated, = schemacpp::deprecated ]] std::string old_field;
 };
 
 struct InvalidDescription {
-  [[= scrydantic::description{"\xff"}]] int value;
+  [[= schemacpp::description{"\xff"}]] int value;
 };
 
 // Schema-only failures must not poison the cached codec checks.
-static_assert(scrydantic::Encodable<InvalidDescription>);
-static_assert(scrydantic::Decodable<InvalidDescription>);
-static_assert(mentions(scrydantic::supported_value_diagnostic<InvalidDescription>(),
-                       "value: scrydantic::description contains invalid UTF-8"));
+static_assert(schemacpp::Encodable<InvalidDescription>);
+static_assert(schemacpp::Decodable<InvalidDescription>);
+static_assert(mentions(schemacpp::supported_value_diagnostic<InvalidDescription>(),
+                       "value: schemacpp::description contains invalid UTF-8"));
 
 // An input key that is not UTF-8 can never match. Encoding never writes it.
 struct InvalidAlias {
-  [[= scrydantic::alias{"\xff"}]] int value;
+  [[= schemacpp::alias{"\xff"}]] int value;
 };
-static_assert(!scrydantic::Decodable<InvalidAlias>);
-static_assert(scrydantic::Encodable<InvalidAlias>);
-static_assert(mentions(scrydantic::decodable_diagnostic<InvalidAlias>(),
-                       "value: scrydantic::alias contains invalid UTF-8"));
+static_assert(!schemacpp::Decodable<InvalidAlias>);
+static_assert(schemacpp::Encodable<InvalidAlias>);
+static_assert(mentions(schemacpp::decodable_diagnostic<InvalidAlias>(),
+                       "value: schemacpp::alias contains invalid UTF-8"));
 
 struct DoubleDescribedMember {
-  [[= scrydantic::description{"First description"}]]
-      [[= scrydantic::description{"Duplicate description"}]] int value{};
+  [[= schemacpp::description{"First description"}]]
+      [[= schemacpp::description{"Duplicate description"}]] int value{};
 };
 
 } // namespace
 
 namespace format_tools {
 
-[[= scrydantic::tool{"Schedule a reminder"}]] inline std::string remind(
-    [[= scrydantic::format{"date-time"}]] std::string when,
-    [[= scrydantic::deprecated]] std::optional<std::string> channel = std::nullopt) {
+[[= schemacpp::tool{"Schedule a reminder"}]] inline std::string remind(
+    [[= schemacpp::format{"date-time"}]] std::string when,
+    [[= schemacpp::deprecated]] std::optional<std::string> channel = std::nullopt) {
   return channel ? when + ":" + *channel : when;
 }
 
@@ -120,20 +120,20 @@ namespace format_tools {
 namespace {
 
 TEST_CASE("classes and scoped enums emit their own descriptions and metadata") {
-  CHECK(scrydantic::schema_v<Address> ==
+  CHECK(schemacpp::schema_v<Address> ==
         R"({"additionalProperties":false,"description":"A postal address",)"
         R"("properties":{"city":{"type":"string"}},"required":["city"],)"
         R"("title":"Postal address","type":"object"})");
 
-  CHECK(scrydantic::schema_v<Unit> ==
+  CHECK(schemacpp::schema_v<Unit> ==
         R"({"description":"Temperature unit","enum":["celsius","fahrenheit"],)"
         R"("title":"Unit","type":"string"})");
 
-  CHECK(scrydantic::schema_v<LegacyMode> ==
+  CHECK(schemacpp::schema_v<LegacyMode> ==
         R"({"deprecated":true,"enum":["basic","verbose"],"type":"string",)"
         R"("x-since":"0.1"})");
 
-  CHECK(scrydantic::schema_v<TreeNode> ==
+  CHECK(schemacpp::schema_v<TreeNode> ==
         R"({"additionalProperties":false,"description":"A node in a comment tree",)"
         R"("properties":{"body":{"type":"string"},)"
         R"("replies":{"items":{"$ref":"#"},"type":"array"}},)"
@@ -141,7 +141,7 @@ TEST_CASE("classes and scoped enums emit their own descriptions and metadata") {
 }
 
 TEST_CASE("member descriptions override class and enum descriptions") {
-  CHECK(scrydantic::schema_v<Order> ==
+  CHECK(schemacpp::schema_v<Order> ==
         R"({"additionalProperties":false,"properties":{)"
         R"("backup":{"anyOf":[)"
         R"({"additionalProperties":false,"description":"A postal address",)"
@@ -165,7 +165,7 @@ TEST_CASE("member descriptions override class and enum descriptions") {
 }
 
 TEST_CASE("format and deprecated emit schema keywords and do not restrict decoding") {
-  CHECK(scrydantic::schema_v<LegacyHeader> ==
+  CHECK(schemacpp::schema_v<LegacyHeader> ==
         R"({"additionalProperties":false,"deprecated":true,"properties":{)"
         R"("homepage":{"anyOf":[{"format":"uri","type":"string"},{"type":"null"}]},)"
         R"("sent_at":{"description":"Timestamp","format":"date-time","type":"string"},)"
@@ -173,7 +173,7 @@ TEST_CASE("format and deprecated emit schema keywords and do not restrict decodi
         R"("required":["homepage","sent_at","token"],"type":"object"})");
 
   // Schema-only: non-date text and deprecated fields still decode and encode.
-  const auto decoded = scrydantic::decode<LegacyHeader>(
+  const auto decoded = schemacpp::decode<LegacyHeader>(
       R"({"homepage":"not a uri","sent_at":"yesterday","token":"abc"})");
   REQUIRE(decoded);
   CHECK(decoded->sent_at == "yesterday");
@@ -183,7 +183,7 @@ TEST_CASE("format and deprecated emit schema keywords and do not restrict decodi
 }
 
 TEST_CASE("format and deprecated work on tool parameters") {
-  const auto tools = scrydantic::bind<^^format_tools>();
+  const auto tools = schemacpp::bind<^^format_tools>();
   REQUIRE(tools.size() == 1);
   CHECK(tools[0].input_schema.text ==
         R"({"additionalProperties":false,"properties":{)"
@@ -198,15 +198,15 @@ TEST_CASE("format and deprecated work on tool parameters") {
 
 } // namespace
 
-static_assert(mentions(scrydantic::supported_value_diagnostic<DoubleDescribedMember>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<DoubleDescribedMember>(),
                        "a reflected member may have at most one "
-                       "scrydantic::description annotation"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<DoubleDescribedClass>(),
-                       "has more than one scrydantic::description annotation"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<DoubleDescribedEnum>(),
-                       "has more than one scrydantic::description annotation"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<DoubleFormat>(),
+                       "schemacpp::description annotation"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<DoubleDescribedClass>(),
+                       "has more than one schemacpp::description annotation"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<DoubleDescribedEnum>(),
+                       "has more than one schemacpp::description annotation"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<DoubleFormat>(),
                        "has more than one keyword annotation with the key \"format\""));
 static_assert(
-    mentions(scrydantic::supported_value_diagnostic<DoubleDeprecated>(),
+    mentions(schemacpp::supported_value_diagnostic<DoubleDeprecated>(),
              "has more than one keyword annotation with the key \"deprecated\""));

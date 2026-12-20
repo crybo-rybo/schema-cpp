@@ -1,5 +1,5 @@
-// EXPECT: scrydantic::literal requires UTF-8 text
-#include <scrydantic/codec.hpp>
+// EXPECT: schemacpp::literal requires UTF-8 text
+#include <schemacpp/codec.hpp>
 
-using Invalid = scrydantic::literal<"\xff">;
-static_assert(!scrydantic::schema_v<Invalid>.empty());
+using Invalid = schemacpp::literal<"\xff">;
+static_assert(!schemacpp::schema_v<Invalid>.empty());

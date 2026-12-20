@@ -7,7 +7,7 @@
 #include <catch2/matchers/catch_matchers_exception.hpp>
 #include <cstdint>
 #include <memory>
-#include <scrydantic/scrydantic.hpp>
+#include <schemacpp/schemacpp.hpp>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -28,20 +28,20 @@ struct Fault {
   std::int32_t code{};
 };
 
-// A host's call context. Scrydantic only passes it through.
+// A host's call context. schemacpp only passes it through.
 struct Operator {
   std::string name{};
 };
 
-[[nodiscard]] scrydantic::Json json(std::string text) {
-  return scrydantic::Json{.text = std::move(text)};
+[[nodiscard]] schemacpp::Json json(std::string text) {
+  return schemacpp::Json{.text = std::move(text)};
 }
 
 } // namespace
 
 namespace press_tools {
 
-[[= scrydantic::tool{"Print some sheets"}]] inline std::int32_t
+[[= schemacpp::tool{"Print some sheets"}]] inline std::int32_t
     print(std::int32_t sheets) {
   if (sheets > 3) {
     throw Jam{"jammed at sheet 4"};
@@ -49,8 +49,7 @@ namespace press_tools {
   return sheets;
 }
 
-[[= scrydantic::tool{"Cut a sheet"}]] inline scrydantic::Status
-    cut(std::int32_t sheet) {
+[[= schemacpp::tool{"Cut a sheet"}]] inline schemacpp::Status cut(std::int32_t sheet) {
   if (sheet < 0) {
     throw Fault{.code = sheet};
   }
@@ -61,8 +60,8 @@ namespace press_tools {
 
 namespace staffed_tools {
 
-[[= scrydantic::tool{"Sign the run off"}]] inline std::string sign(const Operator& by,
-                                                                   bool clean) {
+[[= schemacpp::tool{"Sign the run off"}]] inline std::string sign(const Operator& by,
+                                                                  bool clean) {
   if (!clean) {
     throw Jam{by.name + " will not sign a spoiled run"};
   }
@@ -76,7 +75,7 @@ namespace {
 // A toolbox whose tool throws after changing it.
 class Tray {
 public:
-  [[= scrydantic::tool{"Take sheets from the tray"}]] std::int32_t
+  [[= schemacpp::tool{"Take sheets from the tray"}]] std::int32_t
       take(std::int32_t sheets) {
     if (sheets > left_) {
       left_ = 0;
@@ -93,7 +92,7 @@ private:
 };
 
 // A validator that breaks the rule that it reports by returning.
-inline scrydantic::Status stocked(const std::string& colour) {
+inline schemacpp::Status stocked(const std::string& colour) {
   if (colour == "gold") {
     throw Jam{"no gold ink was ever stocked"};
   }
@@ -101,7 +100,7 @@ inline scrydantic::Status stocked(const std::string& colour) {
 }
 
 struct Ink {
-  [[= scrydantic::check<&stocked>]] std::string colour;
+  [[= schemacpp::check<&stocked>]] std::string colour;
 };
 
 // The argument object of a typed handler.
@@ -113,14 +112,14 @@ struct Sheets {
 
 namespace ink_tools {
 
-[[= scrydantic::tool{"Load an ink"}]] inline std::string load(Ink ink) {
+[[= schemacpp::tool{"Load an ink"}]] inline std::string load(Ink ink) {
   return ink.colour;
 }
 
 } // namespace ink_tools
 
 TEST_CASE("an exception from a function tool leaves its handler as thrown") {
-  const auto tools = scrydantic::bind<^^press_tools>();
+  const auto tools = schemacpp::bind<^^press_tools>();
   REQUIRE(tools.size() == 2);
 
   CHECK_THROWS_MATCHES(tools[0].invoke(json(R"({"sheets":4})")), Jam,
@@ -139,7 +138,7 @@ TEST_CASE("an exception from a function tool leaves its handler as thrown") {
 
 TEST_CASE("an exception from a toolbox member leaves its handler as thrown") {
   const auto tray = std::make_shared<Tray>();
-  const auto tools = scrydantic::bind(tray);
+  const auto tools = schemacpp::bind(tray);
   REQUIRE(tools.size() == 1);
 
   CHECK(tools[0].invoke(json(R"({"sheets":2})")).value().text == "3");
@@ -151,7 +150,7 @@ TEST_CASE("an exception from a toolbox member leaves its handler as thrown") {
 }
 
 TEST_CASE("an exception from a typed handler's callable leaves it as thrown") {
-  const auto fold = scrydantic::bind_handler<Sheets>([](Sheets given) {
+  const auto fold = schemacpp::bind_handler<Sheets>([](Sheets given) {
     if (given.sheets > 3) {
       throw Jam{"too thick to fold"};
     }
@@ -164,7 +163,7 @@ TEST_CASE("an exception from a typed handler's callable leaves it as thrown") {
 }
 
 TEST_CASE("an exception from a validator of the arguments leaves the handler") {
-  const auto tools = scrydantic::bind<^^ink_tools>();
+  const auto tools = schemacpp::bind<^^ink_tools>();
   REQUIRE(tools.size() == 1);
 
   CHECK_THROWS_MATCHES(tools[0].invoke(json(R"({"colour":"gold"})")), Jam,
@@ -173,12 +172,12 @@ TEST_CASE("an exception from a validator of the arguments leaves the handler") {
 }
 
 TEST_CASE("a tool set's invoke lets a tool's exception through as thrown") {
-  auto bound = scrydantic::bind<^^press_tools>();
+  auto bound = schemacpp::bind<^^press_tools>();
   const auto tray = std::make_shared<Tray>();
-  for (auto& tool : scrydantic::bind(tray)) {
+  for (auto& tool : schemacpp::bind(tray)) {
     bound.push_back(std::move(tool));
   }
-  const auto set = scrydantic::ToolSet<>::make(std::move(bound));
+  const auto set = schemacpp::ToolSet<>::make(std::move(bound));
   REQUIRE(set);
 
   CHECK_THROWS_MATCHES(set->invoke("print", json(R"({"sheets":4})")), Jam,
@@ -197,8 +196,8 @@ TEST_CASE("a tool set's invoke lets a tool's exception through as thrown") {
 }
 
 TEST_CASE("a tool set with a context lets a tool's exception through as thrown") {
-  const auto set = scrydantic::ToolSet<Operator>::make(
-      scrydantic::bind<^^staffed_tools, Operator>());
+  const auto set =
+      schemacpp::ToolSet<Operator>::make(schemacpp::bind<^^staffed_tools, Operator>());
   REQUIRE(set);
   const Operator ada{.name = "ada"};
 

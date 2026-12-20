@@ -1,5 +1,5 @@
 // EXPECT: Palette is not an enum, so it has no enumerator names
-#include <scrydantic/codec.hpp>
+#include <schemacpp/codec.hpp>
 
 // enumerator_name() names an enum's enumerators. A non-enum value has no
 // enumerator name.
@@ -9,4 +9,4 @@ struct Palette {
   Color accent{};
 };
 
-static_assert(scrydantic::enumerator_name(Palette{}).empty());
+static_assert(schemacpp::enumerator_name(Palette{}).empty());

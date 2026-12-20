@@ -7,9 +7,9 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
-#include <scrydantic/codec.hpp>
-#include <scrydantic/error.hpp>
-#include <scrydantic/json.hpp>
+#include <schemacpp/codec.hpp>
+#include <schemacpp/error.hpp>
+#include <schemacpp/json.hpp>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -34,7 +34,7 @@ struct Reading {
 template <typename Type>
 [[nodiscard]] std::string rejection(const std::string_view text) {
   const auto decoded =
-      scrydantic::decode<Type>(scrydantic::Json{.text = std::string{text}});
+      schemacpp::decode<Type>(schemacpp::Json{.text = std::string{text}});
   if (decoded) {
     return "accepted";
   }
@@ -44,7 +44,7 @@ template <typename Type>
 
 template <typename Type>
 [[nodiscard]] std::optional<Type> decoded(const std::string_view text) {
-  auto value = scrydantic::decode<Type>(scrydantic::Json{.text = std::string{text}});
+  auto value = schemacpp::decode<Type>(schemacpp::Json{.text = std::string{text}});
   if (!value) {
     return std::nullopt;
   }
@@ -54,8 +54,8 @@ template <typename Type>
 // The failure text for encoding `value`, or "accepted". Encoding describes the
 // program's own value, so a failure carries nothing for a model.
 template <typename Type> [[nodiscard]] std::string encode_rejection(const Type& value) {
-  const auto encoded = scrydantic::encode(value);
-  const auto verbatim = scrydantic::encode_verbatim(value);
+  const auto encoded = schemacpp::encode(value);
+  const auto verbatim = schemacpp::encode_verbatim(value);
   REQUIRE(encoded.has_value() == verbatim.has_value());
   if (encoded) {
     return "accepted";
@@ -72,10 +72,10 @@ TEST_CASE("signed integers decode exactly to their bounds") {
   CHECK(decoded<std::int16_t>("32767") == std::int16_t{32767});
   CHECK(rejection<std::int16_t>("-32769") == "$ must be at least -32768");
   CHECK(rejection<std::int16_t>("32768") == "$ must be at most 32767");
-  const auto int16_over = scrydantic::decode<std::int16_t>("32768");
+  const auto int16_over = schemacpp::decode<std::int16_t>("32768");
   REQUIRE_FALSE(int16_over);
   REQUIRE(int16_over.error().issues.size() == 1);
-  CHECK(int16_over.error().issues[0].kind == scrydantic::IssueKind::out_of_range);
+  CHECK(int16_over.error().issues[0].kind == schemacpp::IssueKind::out_of_range);
 
   CHECK(decoded<std::int32_t>("-2147483648") ==
         std::numeric_limits<std::int32_t>::min());
@@ -110,10 +110,10 @@ TEST_CASE("unsigned integers decode exactly to their bounds and reject a sign") 
   CHECK(decoded<std::uint16_t>("65535") == std::uint16_t{65535});
   CHECK(rejection<std::uint16_t>("65536") == "$ must be at most 65535");
   CHECK(rejection<std::uint16_t>("-1") == "$ must be at least 0");
-  const auto uint16_over = scrydantic::decode<std::uint16_t>("65536");
+  const auto uint16_over = schemacpp::decode<std::uint16_t>("65536");
   REQUIRE_FALSE(uint16_over);
   REQUIRE(uint16_over.error().issues.size() == 1);
-  CHECK(uint16_over.error().issues[0].kind == scrydantic::IssueKind::out_of_range);
+  CHECK(uint16_over.error().issues[0].kind == schemacpp::IssueKind::out_of_range);
 
   // The schema leaves the type's limits out, so the issue names them.
   CHECK(rejection<std::uint64_t>("-1") == "$ must be at least 0");
@@ -198,14 +198,14 @@ TEST_CASE("a float's range ends at its largest and smallest values") {
   for (const float largest :
        {std::numeric_limits<float>::max(), std::numeric_limits<float>::lowest()}) {
     CAPTURE(largest);
-    const auto canonical = scrydantic::encode(largest);
-    const auto verbatim = scrydantic::encode_verbatim(largest);
+    const auto canonical = schemacpp::encode(largest);
+    const auto verbatim = schemacpp::encode_verbatim(largest);
     REQUIRE(canonical);
     REQUIRE(verbatim);
     CHECK(decoded<float>(canonical->text) == largest);
     CHECK(decoded<float>(verbatim->text) == largest);
   }
-  CHECK(scrydantic::encode(std::numeric_limits<float>::max())->text == "3.4028235E38");
+  CHECK(schemacpp::encode(std::numeric_limits<float>::max())->text == "3.4028235E38");
   CHECK(decoded<float>("3.4028235e38") == std::numeric_limits<float>::max());
   CHECK(decoded<float>("-3.4028235e38") == std::numeric_limits<float>::lowest());
   CHECK(decoded<float>("3.4028235677973362e38") == std::numeric_limits<float>::max());
@@ -266,22 +266,22 @@ TEST_CASE("encoding rejects an enumeration value with no enumerator") {
         "$ is not a declared enumerator value");
   CHECK(encode_rejection(Reading{.unit = undeclared}) ==
         "$.unit is not a declared enumerator value");
-  CHECK(scrydantic::encode(Unit::fahrenheit)->text == R"("fahrenheit")");
+  CHECK(schemacpp::encode(Unit::fahrenheit)->text == R"("fahrenheit")");
 }
 
 TEST_CASE("encode() spells numbers canonically") {
-  CHECK(scrydantic::encode(0.1)->text == "0.1");
-  CHECK(scrydantic::encode(1.0)->text == "1");
-  CHECK(scrydantic::encode(1e20)->text == "1E20");
-  CHECK(scrydantic::encode(1e-7)->text == "1E-7");
+  CHECK(schemacpp::encode(0.1)->text == "0.1");
+  CHECK(schemacpp::encode(1.0)->text == "1");
+  CHECK(schemacpp::encode(1e20)->text == "1E20");
+  CHECK(schemacpp::encode(1e-7)->text == "1E-7");
   // Canonical text keeps negative zero's sign.
-  CHECK(scrydantic::encode(-0.0)->text == "-0");
+  CHECK(schemacpp::encode(-0.0)->text == "-0");
   // A float is spelled as the float it is, not as the double it widens to.
-  CHECK(scrydantic::encode(0.7F)->text == "0.7");
-  CHECK(scrydantic::encode(std::int16_t{-32768})->text == "-32768");
-  CHECK(scrydantic::encode(std::numeric_limits<std::uint64_t>::max())->text ==
+  CHECK(schemacpp::encode(0.7F)->text == "0.7");
+  CHECK(schemacpp::encode(std::int16_t{-32768})->text == "-32768");
+  CHECK(schemacpp::encode(std::numeric_limits<std::uint64_t>::max())->text ==
         "18446744073709551615");
-  CHECK(scrydantic::encode(std::numeric_limits<std::int64_t>::min())->text ==
+  CHECK(schemacpp::encode(std::numeric_limits<std::int64_t>::min())->text ==
         "-9223372036854775808");
 }
 
@@ -289,21 +289,21 @@ TEST_CASE("encode() keeps the digits of a wide whole double that format_json_num
           "respells") {
   // Below 2^53 the two agree; above it, encode() keeps std::to_chars' plain digits
   // when they fit a 64-bit integer, and the text reads back as an integer kind.
-  CHECK(scrydantic::encode(9007199254740991.0)->text ==
-        scrydantic::format_json_number(9007199254740991.0));
+  CHECK(schemacpp::encode(9007199254740991.0)->text ==
+        schemacpp::format_json_number(9007199254740991.0));
 
   constexpr double wide = 123456789012345680.0;
-  const auto encoded = scrydantic::encode(wide);
+  const auto encoded = schemacpp::encode(wide);
   REQUIRE(encoded);
   CHECK(encoded->text == "123456789012345680");
-  CHECK(scrydantic::format_json_number(wide) == "1.2345678901234568E17");
+  CHECK(schemacpp::format_json_number(wide) == "1.2345678901234568E17");
 
-  const auto from_encode = scrydantic::JsonView::parse(*encoded);
+  const auto from_encode = schemacpp::JsonView::parse(*encoded);
   REQUIRE(from_encode);
-  CHECK(from_encode->kind() == scrydantic::JsonKind::unsigned_integer);
+  CHECK(from_encode->kind() == schemacpp::JsonKind::unsigned_integer);
   const auto from_format =
-      scrydantic::JsonView::parse(scrydantic::Json{.text = "1.2345678901234568E17"});
+      schemacpp::JsonView::parse(schemacpp::Json{.text = "1.2345678901234568E17"});
   REQUIRE(from_format);
-  CHECK(from_format->kind() == scrydantic::JsonKind::number);
+  CHECK(from_format->kind() == schemacpp::JsonKind::number);
   CHECK(from_format->number() == wide);
 }

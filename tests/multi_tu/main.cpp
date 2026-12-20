@@ -1,7 +1,7 @@
 // A binding generates code from the declarations its translation unit can see.
 // Two units that see different declarations under one name must each bind what
 // they see, whichever order their object files are linked in, so this executable
-// is built once per link order. It links Scrydantic alone.
+// is built once per link order. It links schemacpp alone.
 
 #include "domain.hpp"
 #include "inventory.hpp"
@@ -27,7 +27,7 @@ std::int32_t padded(std::int32_t count, std::int32_t pad) { return count + pad; 
 namespace {
 
 [[nodiscard]] std::vector<std::string>
-names_of(const std::vector<scrydantic::BoundTool<>>& tools) {
+names_of(const std::vector<schemacpp::BoundTool<>>& tools) {
   std::vector<std::string> names{};
   for (const auto& tool : tools) {
     names.push_back(tool.name);
@@ -37,7 +37,7 @@ names_of(const std::vector<scrydantic::BoundTool<>>& tools) {
 
 // Whether `tools` is echo alone, as one unit declared it: its description, its
 // parameter name in the schema, and a handler that decodes that name.
-[[nodiscard]] bool is_echo(std::vector<scrydantic::BoundTool<>> tools,
+[[nodiscard]] bool is_echo(std::vector<schemacpp::BoundTool<>> tools,
                            const std::string& description,
                            const std::string& parameter) {
   if (tools.size() != 1 || tools.front().name != "echo" ||
@@ -48,7 +48,7 @@ names_of(const std::vector<scrydantic::BoundTool<>>& tools) {
                                parameter + R"(":{"type":"integer"}},"required":[")" +
                                parameter + R"("],"type":"object"})";
   const auto echoed =
-      tools.front().invoke(scrydantic::Json{.text = "{\"" + parameter + "\":7}"});
+      tools.front().invoke(schemacpp::Json{.text = "{\"" + parameter + "\":7}"});
   return tools.front().input_schema.text == expected_schema && echoed &&
          echoed->text == "7";
 }
@@ -69,7 +69,7 @@ names_of(const std::vector<scrydantic::BoundTool<>>& tools) {
 // Whether a binding of capped, a tool or one made by hand, is capped as one
 // unit declared it: `cap` is in the schema, a call at the cap goes through, and
 // one past it does not.
-[[nodiscard]] bool is_capped(const std::vector<scrydantic::BoundTool<>>& tools,
+[[nodiscard]] bool is_capped(const std::vector<schemacpp::BoundTool<>>& tools,
                              HandBound (*const bind)(std::string_view),
                              const std::int32_t cap) {
   const auto arguments = [](const std::int32_t count) {
@@ -84,8 +84,8 @@ names_of(const std::vector<scrydantic::BoundTool<>>& tools) {
     return false;
   }
   const auto& invoke = tools.front().invoke;
-  const auto within = invoke(scrydantic::Json{.text = arguments(cap)});
-  const auto past = invoke(scrydantic::Json{.text = arguments(cap + 1)});
+  const auto within = invoke(schemacpp::Json{.text = arguments(cap)});
+  const auto past = invoke(schemacpp::Json{.text = arguments(cap + 1)});
   return within && within->text == std::to_string(cap) && !past &&
          bind(arguments(cap)).result == cap && !bind(arguments(cap + 1)).result;
 }
@@ -93,7 +93,7 @@ names_of(const std::vector<scrydantic::BoundTool<>>& tools) {
 // Whether a binding of padded, a tool or one made by hand, is as one unit
 // declared it: `pad` is required unless that unit gave it a default argument,
 // and a call that leaves it out goes through with that default, or not at all.
-[[nodiscard]] bool is_padded(const std::vector<scrydantic::BoundTool<>>& tools,
+[[nodiscard]] bool is_padded(const std::vector<schemacpp::BoundTool<>>& tools,
                              HandBound (*const bind)(std::string_view),
                              const bool defaulted) {
   const std::string integer = R"({"type":"integer"})";
@@ -106,8 +106,8 @@ names_of(const std::vector<scrydantic::BoundTool<>>& tools) {
     return false;
   }
   const auto& invoke = tools.front().invoke;
-  const auto both = invoke(scrydantic::Json{.text = R"({"count":1,"pad":1})"});
-  const auto one = invoke(scrydantic::Json{.text = R"({"count":1})"});
+  const auto both = invoke(schemacpp::Json{.text = R"({"count":1,"pad":1})"});
+  const auto one = invoke(schemacpp::Json{.text = R"({"count":1})"});
   if (!both || both->text != "2" || bind(R"({"count":1,"pad":1})").result != 2) {
     return false;
   }
@@ -115,7 +115,7 @@ names_of(const std::vector<scrydantic::BoundTool<>>& tools) {
   return defaulted ? one && one->text == "4" && by_hand == 4 : !one && !by_hand;
 }
 
-bool is_catalog(const std::vector<scrydantic::BoundTool<>>& tools,
+bool is_catalog(const std::vector<schemacpp::BoundTool<>>& tools,
                 const std::string_view title, const bool deprecated) {
   return tools.size() == 1 && tools.front().title == title &&
          tools.front().deprecated == deprecated;

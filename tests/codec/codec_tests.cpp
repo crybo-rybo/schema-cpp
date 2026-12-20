@@ -18,12 +18,12 @@
 #include <mutex>
 #include <optional>
 #include <random>
-#include <scrydantic/annotations.hpp>
-#include <scrydantic/codec.hpp>
-#include <scrydantic/diagnostics.hpp>
-#include <scrydantic/error.hpp>
-#include <scrydantic/json.hpp>
-#include <scrydantic/tools.hpp>
+#include <schemacpp/annotations.hpp>
+#include <schemacpp/codec.hpp>
+#include <schemacpp/diagnostics.hpp>
+#include <schemacpp/error.hpp>
+#include <schemacpp/json.hpp>
+#include <schemacpp/tools.hpp>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -35,13 +35,13 @@ namespace {
 
 // ---- Tagged variants ---------------------------------------------------------
 
-struct[[= scrydantic::tag{"circle"}]] Circle {
+struct[[= schemacpp::tag{"circle"}]] Circle {
   double radius{};
 };
 
 // "height" sorts before the "type" tag key and "width" after it, so the tag lands
 // between them.
-struct[[= scrydantic::tag{"rectangle"}]] Rectangle {
+struct[[= schemacpp::tag{"rectangle"}]] Rectangle {
   double height{};
   double width{};
 };
@@ -49,14 +49,14 @@ struct[[= scrydantic::tag{"rectangle"}]] Rectangle {
 using Shape = std::variant<Circle, Rectangle>;
 
 struct Drawing {
-  [[= scrydantic::description{"Shapes to draw"}]] std::vector<Shape> shapes;
+  [[= schemacpp::description{"Shapes to draw"}]] std::vector<Shape> shapes;
   std::optional<Shape> highlight = std::nullopt;
 };
 
 // Alternatives with no members, and one whose only key sorts after the tag.
-struct[[= scrydantic::tag{"empty"}]] EmptyAlternative {};
+struct[[= schemacpp::tag{"empty"}]] EmptyAlternative {};
 
-struct[[= scrydantic::tag{"late"}]] LateAlternative {
+struct[[= schemacpp::tag{"late"}]] LateAlternative {
   int zulu{};
 };
 
@@ -65,33 +65,32 @@ using Edge = std::variant<EmptyAlternative, LateAlternative>;
 // ---- Keys and null policy ----------------------------------------------------
 
 struct Renamed {
-  [[= scrydantic::name{"max_tokens"}]] std::uint32_t limit{};
+  [[= schemacpp::name{"max_tokens"}]] std::uint32_t limit{};
   // One bracket may hold several annotations, each introduced by its own `=`.
   [[
-    = scrydantic::name{"a_first"},
-    = scrydantic::description{"Sorted by its key"}
+    = schemacpp::name{"a_first"}, = schemacpp::description{"Sorted by its key"}
   ]] std::string zed;
 };
 
-struct[[= scrydantic::skip_null]] Sparse {
+struct[[= schemacpp::skip_null]] Sparse {
   std::optional<int> absent;
-  [[= scrydantic::emit_null]] std::optional<int> explicit_null;
+  [[= schemacpp::emit_null]] std::optional<int> explicit_null;
   std::optional<int> initialized = 3;
   int plain{};
 };
 
 struct MemberSkip {
-  [[= scrydantic::skip_null]] std::optional<std::string> note;
+  [[= schemacpp::skip_null]] std::optional<std::string> note;
   std::optional<std::string> other;
 };
 
 // ---- Lenient decoding --------------------------------------------------------
 
-struct[[= scrydantic::ignore_unknown]] LenientInner {
+struct[[= schemacpp::ignore_unknown]] LenientInner {
   int kept{};
 };
 
-struct[[= scrydantic::ignore_unknown]] LenientEvent {
+struct[[= schemacpp::ignore_unknown]] LenientEvent {
   LenientInner inner;
   std::string kind;
 };
@@ -100,11 +99,11 @@ struct StrictHolder {
   LenientInner inner;
 };
 
-struct[[= scrydantic::tag{"delta"}]][[= scrydantic::ignore_unknown]] LenientDelta {
+struct[[= schemacpp::tag{"delta"}]][[= schemacpp::ignore_unknown]] LenientDelta {
   std::string text;
 };
 
-struct[[= scrydantic::tag{"stop"}]] StrictStop {};
+struct[[= schemacpp::tag{"stop"}]] StrictStop {};
 
 using StreamEvent = std::variant<LenientDelta, StrictStop>;
 
@@ -112,11 +111,11 @@ using StreamEvent = std::variant<LenientDelta, StrictStop>;
 
 struct BorrowedTool {
   std::string_view description{};
-  scrydantic::Json input_schema{};
+  schemacpp::Json input_schema{};
   std::string_view name{};
 };
 
-struct[[= scrydantic::skip_null]] BorrowedRequest {
+struct[[= schemacpp::skip_null]] BorrowedRequest {
   std::optional<std::uint32_t> max_tokens{};
   std::string_view model{};
   bool stream{true};
@@ -131,19 +130,19 @@ enum class Role {
   assistant,
 };
 
-struct[[= scrydantic::tag{"text"}]] DocText {
+struct[[= schemacpp::tag{"text"}]] DocText {
   std::string text;
 };
 
-struct[[= scrydantic::tag{"tool_call"}]] DocToolCall {
-  scrydantic::Json arguments;
+struct[[= schemacpp::tag{"tool_call"}]] DocToolCall {
+  schemacpp::Json arguments;
   std::string id;
   std::string name;
 };
 
-struct[[= scrydantic::tag{"tool_result"}]] DocToolResult {
+struct[[= schemacpp::tag{"tool_result"}]] DocToolResult {
   bool is_error{};
-  scrydantic::Json result;
+  schemacpp::Json result;
   std::string tool_call_id;
 };
 
@@ -167,7 +166,7 @@ struct ConstView {
 };
 
 struct Payload {
-  scrydantic::Json body;
+  schemacpp::Json body;
 };
 
 // Rejected shapes, checked through the diagnostics the entry points print.
@@ -175,25 +174,25 @@ struct Unannotated {
   int value{};
 };
 
-struct[[= scrydantic::tag{"left"}]] Left {
+struct[[= schemacpp::tag{"left"}]] Left {
   int value{};
 };
 
-struct[[= scrydantic::tag{"left"}]] AlsoLeft {
+struct[[= schemacpp::tag{"left"}]] AlsoLeft {
   int other{};
 };
 
-struct[[= scrydantic::tag{"typed"}]] TypedAlternative {
-  [[= scrydantic::name{"type"}]] std::string kind;
+struct[[= schemacpp::tag{"typed"}]] TypedAlternative {
+  [[= schemacpp::name{"type"}]] std::string kind;
 };
 
 struct Colliding {
-  [[= scrydantic::name{"key"}]] int first{};
-  [[= scrydantic::name{"key"}]] int second{};
+  [[= schemacpp::name{"key"}]] int first{};
+  [[= schemacpp::name{"key"}]] int second{};
 };
 
 struct MisplacedSkip {
-  [[= scrydantic::skip_null]] int value{};
+  [[= schemacpp::skip_null]] int value{};
 };
 
 struct HoldsView {
@@ -226,7 +225,7 @@ struct Words {
   std::vector<std::uint16_t> words;
 };
 
-struct[[= scrydantic::tag{"bad"}]] BadAlternative {
+struct[[= schemacpp::tag{"bad"}]] BadAlternative {
   char letter{};
 };
 
@@ -239,7 +238,7 @@ struct Base {
 };
 
 struct Derived : Base {
-  [[= scrydantic::range{.min = 0}]] int count{};
+  [[= schemacpp::range{.min = 0}]] int count{};
 };
 
 enum UnscopedEnum {
@@ -252,62 +251,62 @@ struct Palette {
 };
 
 template <typename Type>
-[[nodiscard]] scrydantic::Result<Type> decode_text(const std::string_view text) {
-  return scrydantic::decode<Type>(scrydantic::Json{.text = std::string{text}});
+[[nodiscard]] schemacpp::Result<Type> decode_text(const std::string_view text) {
+  return schemacpp::decode<Type>(schemacpp::Json{.text = std::string{text}});
 }
 
 } // namespace
 
 // ---- Family membership -------------------------------------------------------
 
-static_assert(scrydantic::SupportedValue<Shape>);
-static_assert(scrydantic::SupportedValue<Drawing>);
-static_assert(scrydantic::ToolArguments<Drawing>);
-static_assert(scrydantic::SupportedValue<Edge>);
-static_assert(scrydantic::SupportedValue<Renamed>);
-static_assert(scrydantic::SupportedValue<Sparse>);
-static_assert(scrydantic::SupportedValue<StreamEvent>);
-static_assert(!scrydantic::ToolArguments<Shape>);
+static_assert(schemacpp::SupportedValue<Shape>);
+static_assert(schemacpp::SupportedValue<Drawing>);
+static_assert(schemacpp::ToolArguments<Drawing>);
+static_assert(schemacpp::SupportedValue<Edge>);
+static_assert(schemacpp::SupportedValue<Renamed>);
+static_assert(schemacpp::SupportedValue<Sparse>);
+static_assert(schemacpp::SupportedValue<StreamEvent>);
+static_assert(!schemacpp::ToolArguments<Shape>);
 
-static_assert(scrydantic::Encodable<BorrowedRequest>);
-static_assert(!scrydantic::Decodable<BorrowedRequest>);
-static_assert(!scrydantic::SupportedValue<BorrowedRequest>);
+static_assert(schemacpp::Encodable<BorrowedRequest>);
+static_assert(!schemacpp::Decodable<BorrowedRequest>);
+static_assert(!schemacpp::SupportedValue<BorrowedRequest>);
 
-static_assert(scrydantic::Encodable<Document>);
-static_assert(scrydantic::Decodable<Document>);
-static_assert(scrydantic::SupportedValue<Document>);
-static_assert(scrydantic::ToolArguments<Document>);
+static_assert(schemacpp::Encodable<Document>);
+static_assert(schemacpp::Decodable<Document>);
+static_assert(schemacpp::SupportedValue<Document>);
+static_assert(schemacpp::ToolArguments<Document>);
 
-static_assert(scrydantic::Encodable<ConstView>);
-static_assert(!scrydantic::Decodable<ConstView>);
-static_assert(scrydantic::Decodable<Payload>);
-static_assert(scrydantic::Encodable<scrydantic::Json>);
-static_assert(scrydantic::Decodable<std::optional<scrydantic::Json>>);
-static_assert(scrydantic::SupportedValue<scrydantic::Json>);
-static_assert(scrydantic::Encodable<std::string_view>);
-static_assert(!scrydantic::Decodable<std::string_view>);
+static_assert(schemacpp::Encodable<ConstView>);
+static_assert(!schemacpp::Decodable<ConstView>);
+static_assert(schemacpp::Decodable<Payload>);
+static_assert(schemacpp::Encodable<schemacpp::Json>);
+static_assert(schemacpp::Decodable<std::optional<schemacpp::Json>>);
+static_assert(schemacpp::SupportedValue<schemacpp::Json>);
+static_assert(schemacpp::Encodable<std::string_view>);
+static_assert(!schemacpp::Decodable<std::string_view>);
 
 // decode<T>() produces a value, so its target is a cv-unqualified object type, and
 // the concept agrees with the entry point's check.
-static_assert(!scrydantic::Decodable<const Payload>);
-static_assert(!scrydantic::Decodable<volatile Payload>);
-static_assert(!scrydantic::Decodable<Payload&>);
-static_assert(!scrydantic::Decodable<const Payload&>);
-static_assert(!scrydantic::Decodable<Payload&&>);
+static_assert(!schemacpp::Decodable<const Payload>);
+static_assert(!schemacpp::Decodable<volatile Payload>);
+static_assert(!schemacpp::Decodable<Payload&>);
+static_assert(!schemacpp::Decodable<const Payload&>);
+static_assert(!schemacpp::Decodable<Payload&&>);
 
 namespace constrained {
 
 // A wrapper constrained on the concept, as the concepts' documentation suggests,
 // never reaches decode<T>() with a target decode<T>() rejects.
 template <typename Type>
-  requires scrydantic::Decodable<Type>
-scrydantic::Result<Type> decode_checked(const scrydantic::Json& json) {
-  return scrydantic::decode<Type>(json);
+  requires schemacpp::Decodable<Type>
+schemacpp::Result<Type> decode_checked(const schemacpp::Json& json) {
+  return schemacpp::decode<Type>(json);
 }
 
 template <typename Type>
 concept checked_decodable =
-    requires(const scrydantic::Json& json) { decode_checked<Type>(json); };
+    requires(const schemacpp::Json& json) { decode_checked<Type>(json); };
 
 static_assert(checked_decodable<Payload>);
 static_assert(!checked_decodable<const Payload>);
@@ -315,90 +314,90 @@ static_assert(!checked_decodable<Payload&>);
 
 } // namespace constrained
 
-static_assert(!scrydantic::SupportedValue<std::variant<Unannotated, Left>>);
-static_assert(!scrydantic::SupportedValue<std::variant<Left, int*>>);
-static_assert(!scrydantic::SupportedValue<std::variant<Left, AlsoLeft>>);
-static_assert(!scrydantic::SupportedValue<std::variant<TypedAlternative>>);
-static_assert(!scrydantic::SupportedValue<Colliding>);
-static_assert(!scrydantic::SupportedValue<MisplacedSkip>);
+static_assert(!schemacpp::SupportedValue<std::variant<Unannotated, Left>>);
+static_assert(!schemacpp::SupportedValue<std::variant<Left, int*>>);
+static_assert(!schemacpp::SupportedValue<std::variant<Left, AlsoLeft>>);
+static_assert(!schemacpp::SupportedValue<std::variant<TypedAlternative>>);
+static_assert(!schemacpp::SupportedValue<Colliding>);
+static_assert(!schemacpp::SupportedValue<MisplacedSkip>);
 // A tagged class outside a variant, and a type key outside one, are ordinary.
-static_assert(scrydantic::SupportedValue<Left>);
-static_assert(scrydantic::SupportedValue<TypedAlternative>);
+static_assert(schemacpp::SupportedValue<Left>);
+static_assert(schemacpp::SupportedValue<TypedAlternative>);
 
 // ---- Diagnostics -------------------------------------------------------------
 
-static_assert(mentions(scrydantic::supported_value_diagnostic<Outer>(),
-                       "does not satisfy scrydantic::SupportedValue: "));
-static_assert(mentions(scrydantic::supported_value_diagnostic<Outer>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<Outer>(),
+                       "does not satisfy schemacpp::SupportedValue: "));
+static_assert(mentions(schemacpp::supported_value_diagnostic<Outer>(),
                        "Outer::nested.letters[]: wchar_t is a character type"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<HoldsBad>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<HoldsBad>(),
                        "HoldsBad::items[]<"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<HoldsBad>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<HoldsBad>(),
                        "BadAlternative>.letter: char is a character type"));
 static_assert(
-    mentions(scrydantic::supported_value_diagnostic<std::variant<Unannotated, Left>>(),
-             "without a scrydantic::tag annotation"));
+    mentions(schemacpp::supported_value_diagnostic<std::variant<Unannotated, Left>>(),
+             "without a schemacpp::tag annotation"));
 static_assert(
-    mentions(scrydantic::supported_value_diagnostic<std::variant<Left, int*>>(),
+    mentions(schemacpp::supported_value_diagnostic<std::variant<Left, int*>>(),
              "int* is not a supported reflected value"));
 static_assert(
-    mentions(scrydantic::supported_value_diagnostic<std::variant<Left, AlsoLeft>>(),
+    mentions(schemacpp::supported_value_diagnostic<std::variant<Left, AlsoLeft>>(),
              "that share the tag \"left\""));
 static_assert(
-    mentions(scrydantic::supported_value_diagnostic<std::variant<TypedAlternative>>(),
+    mentions(schemacpp::supported_value_diagnostic<std::variant<TypedAlternative>>(),
              "TypedAlternative::kind: has the JSON key \"type\""));
-static_assert(mentions(scrydantic::supported_value_diagnostic<Colliding>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<Colliding>(),
                        "has members first and second that both map to the JSON key "
                        "\"key\""));
-static_assert(mentions(scrydantic::supported_value_diagnostic<MisplacedSkip>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<MisplacedSkip>(),
                        "MisplacedSkip::value: is not a std::optional"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<HoldsView>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<HoldsView>(),
                        "HoldsView::text: "));
-static_assert(mentions(scrydantic::supported_value_diagnostic<HoldsView>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<HoldsView>(),
                        " is encode-only borrowed text; decoding and schemas take "
                        "std::string"));
-static_assert(mentions(scrydantic::decodable_diagnostic<ConstView>(),
+static_assert(mentions(schemacpp::decodable_diagnostic<ConstView>(),
                        "ConstView::value: is a const member"));
-static_assert(scrydantic::supported_value_diagnostic<Document>().empty());
-static_assert(mentions(scrydantic::tool_arguments_diagnostic<Shape>(),
+static_assert(schemacpp::supported_value_diagnostic<Document>().empty());
+static_assert(mentions(schemacpp::tool_arguments_diagnostic<Shape>(),
                        "is not a plain aggregate; tool arguments decode from one "
                        "JSON object"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<Bytes>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<Bytes>(),
                        "Bytes::data[]: unsigned char is a character type, as "
                        "std::int8_t and std::uint8_t are; use std::int16_t or "
                        "std::uint16_t for a number"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<Flags>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<Flags>(),
                        "Flags::flags: std::vector<bool> has no addressable elements"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<Flags>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<Flags>(),
                        "std::inplace_vector<bool, N>"));
 // Each replacement the diagnostics suggest is itself supported.
-static_assert(scrydantic::SupportedValue<Words>);
-static_assert(scrydantic::SupportedValue<FlagsFixed>);
-static_assert(scrydantic::SupportedValue<std::inplace_vector<bool, 4>>);
-static_assert(scrydantic::supported_value_diagnostic<Drawing>().empty());
+static_assert(schemacpp::SupportedValue<Words>);
+static_assert(schemacpp::SupportedValue<FlagsFixed>);
+static_assert(schemacpp::SupportedValue<std::inplace_vector<bool, 4>>);
+static_assert(schemacpp::supported_value_diagnostic<Drawing>().empty());
 // Each family's diagnostic agrees with its concept, and an entry point's
 // diagnostic is the one the concept's diagnostic gives.
-static_assert(scrydantic::encodable_diagnostic<BorrowedRequest>().empty());
-static_assert(mentions(scrydantic::encodable_diagnostic<Bytes>(),
-                       "does not satisfy scrydantic::Encodable: "));
-static_assert(scrydantic::decodable_diagnostic<Payload>().empty());
-static_assert(mentions(scrydantic::decodable_diagnostic<const Payload>(),
+static_assert(schemacpp::encodable_diagnostic<BorrowedRequest>().empty());
+static_assert(mentions(schemacpp::encodable_diagnostic<Bytes>(),
+                       "does not satisfy schemacpp::Encodable: "));
+static_assert(schemacpp::decodable_diagnostic<Payload>().empty());
+static_assert(mentions(schemacpp::decodable_diagnostic<const Payload>(),
                        "is cv-qualified or a reference"));
-static_assert(scrydantic::tool_arguments_diagnostic<Drawing>().empty());
-static_assert(scrydantic::encodable_diagnostic<Bytes>() ==
-              scrydantic::detail::encodable_diagnostic<Bytes>());
-static_assert(mentions(scrydantic::encodable_diagnostic<Derived>(),
+static_assert(schemacpp::tool_arguments_diagnostic<Drawing>().empty());
+static_assert(schemacpp::encodable_diagnostic<Bytes>() ==
+              schemacpp::detail::encodable_diagnostic<Bytes>());
+static_assert(mentions(schemacpp::encodable_diagnostic<Derived>(),
                        "Derived has a base class"));
-static_assert(mentions(scrydantic::encodable_diagnostic<UnscopedEnum>(),
+static_assert(mentions(schemacpp::encodable_diagnostic<UnscopedEnum>(),
                        "is an unscoped enum; reflected enums are enum class"));
-static_assert(mentions(scrydantic::detail::enumerators_diagnostic<UnscopedEnum>(),
+static_assert(mentions(schemacpp::detail::enumerators_diagnostic<UnscopedEnum>(),
                        "is an unscoped enum; reflected enums are enum class"));
-static_assert(mentions(scrydantic::detail::enumerators_diagnostic<Palette>(),
+static_assert(mentions(schemacpp::detail::enumerators_diagnostic<Palette>(),
                        "is not an enum, so it has no enumerator names"));
 static_assert(
-    mentions(scrydantic::detail::tags_diagnostic<std::variant<int, Circle>>(),
+    mentions(schemacpp::detail::tags_diagnostic<std::variant<int, Circle>>(),
              "which carries no tag, so it does not have a tag for every alternative"));
-static_assert(mentions(scrydantic::detail::tags_diagnostic<Circle>(),
+static_assert(mentions(schemacpp::detail::tags_diagnostic<Circle>(),
                        "is not a std::variant, so it has no tags"));
 
 // ---- Wire names --------------------------------------------------------------
@@ -407,13 +406,13 @@ namespace {
 
 template <typename Type>
 constexpr bool keys_are(const std::vector<std::string_view>& expected) {
-  const auto& keys = scrydantic::keys_v<Type>;
+  const auto& keys = schemacpp::keys_v<Type>;
   return std::vector<std::string_view>{keys.begin(), keys.end()} == expected;
 }
 
 template <typename Variant>
 constexpr bool tags_are(const std::vector<std::string_view>& expected) {
-  const auto& tags = scrydantic::tags_v<Variant>;
+  const auto& tags = schemacpp::tags_v<Variant>;
   return std::vector<std::string_view>{tags.begin(), tags.end()} == expected;
 }
 
@@ -425,7 +424,7 @@ static_assert(keys_are<Drawing>({"highlight", "shapes"}));
 static_assert(keys_are<Sparse>({"absent", "explicit_null", "initialized", "plain"}));
 // An alternative's tag member is not one of its keys.
 static_assert(keys_are<Rectangle>({"height", "width"}));
-static_assert(scrydantic::keys_v<EmptyAlternative>.empty());
+static_assert(schemacpp::keys_v<EmptyAlternative>.empty());
 // Encode-only aggregates have keys too, and the type may be qualified.
 static_assert(keys_are<BorrowedRequest>({"max_tokens", "model", "stream", "system",
                                          "temperature", "tools", "top_p"}));
@@ -439,54 +438,54 @@ static_assert(tags_are<StreamEvent>({"delta", "stop"}));
 // ---- Schemas -----------------------------------------------------------------
 
 static_assert(
-    scrydantic::schema_v<Shape> ==
+    schemacpp::schema_v<Shape> ==
     R"({"anyOf":[{"additionalProperties":false,"properties":{"radius":{"default":0,"type":"number"},"type":{"enum":["circle"],"type":"string"}},"required":["type"],"type":"object"},{"additionalProperties":false,"properties":{"height":{"default":0,"type":"number"},"type":{"enum":["rectangle"],"type":"string"},"width":{"default":0,"type":"number"}},"required":["type"],"type":"object"}]})");
 
 // An optional variant joins null to the alternatives; a described variant keeps
 // its description beside anyOf.
 static_assert(
-    scrydantic::input_schema_v<Drawing> ==
+    schemacpp::input_schema_v<Drawing> ==
     R"({"additionalProperties":false,"properties":{"highlight":{"anyOf":[{"additionalProperties":false,"properties":{"radius":{"default":0,"type":"number"},"type":{"enum":["circle"],"type":"string"}},"required":["type"],"type":"object"},{"additionalProperties":false,"properties":{"height":{"default":0,"type":"number"},"type":{"enum":["rectangle"],"type":"string"},"width":{"default":0,"type":"number"}},"required":["type"],"type":"object"},{"type":"null"}],"default":null},"shapes":{"description":"Shapes to draw","items":{"anyOf":[{"additionalProperties":false,"properties":{"radius":{"default":0,"type":"number"},"type":{"enum":["circle"],"type":"string"}},"required":["type"],"type":"object"},{"additionalProperties":false,"properties":{"height":{"default":0,"type":"number"},"type":{"enum":["rectangle"],"type":"string"},"width":{"default":0,"type":"number"}},"required":["type"],"type":"object"}]},"type":"array"}},"required":["shapes"],"type":"object"})");
 
 static_assert(
-    scrydantic::schema_v<Edge> ==
+    schemacpp::schema_v<Edge> ==
     R"({"anyOf":[{"additionalProperties":false,"properties":{"type":{"enum":["empty"],"type":"string"}},"required":["type"],"type":"object"},{"additionalProperties":false,"properties":{"type":{"enum":["late"],"type":"string"},"zulu":{"default":0,"type":"integer"}},"required":["type"],"type":"object"}]})");
 
 static_assert(
-    scrydantic::schema_v<Renamed> ==
+    schemacpp::schema_v<Renamed> ==
     R"({"additionalProperties":false,"properties":{"a_first":{"description":"Sorted by its key","type":"string"},"max_tokens":{"default":0,"minimum":0,"type":"integer"}},"required":["a_first"],"type":"object"})");
 
 // A skip_null member may be absent, so only the emit_null one stays required.
 static_assert(
-    scrydantic::schema_v<Sparse> ==
+    schemacpp::schema_v<Sparse> ==
     R"({"additionalProperties":false,"properties":{"absent":{"anyOf":[{"type":"integer"},{"type":"null"}]},"explicit_null":{"anyOf":[{"type":"integer"},{"type":"null"}]},"initialized":{"anyOf":[{"type":"integer"},{"type":"null"}]},"plain":{"default":0,"type":"integer"}},"required":["explicit_null"],"type":"object"})");
 
 // Lenient decoding does not open the schema: it describes what a producer sends.
 static_assert(
-    scrydantic::schema_v<LenientInner> ==
+    schemacpp::schema_v<LenientInner> ==
     R"({"additionalProperties":false,"properties":{"kept":{"default":0,"type":"integer"}},"required":[],"type":"object"})");
 
 // Signed integers omit machine-width bounds; unsigned integers emit only
 // "minimum":0 (omitting their type's maximum).
-static_assert(scrydantic::schema_v<short> == R"({"type":"integer"})");
-static_assert(scrydantic::schema_v<int> == R"({"type":"integer"})");
-static_assert(scrydantic::schema_v<long> == R"({"type":"integer"})");
-static_assert(scrydantic::schema_v<long long> == R"({"type":"integer"})");
-static_assert(scrydantic::schema_v<std::int16_t> == R"({"type":"integer"})");
-static_assert(scrydantic::schema_v<std::int32_t> == R"({"type":"integer"})");
-static_assert(scrydantic::schema_v<std::int64_t> == R"({"type":"integer"})");
-static_assert(scrydantic::schema_v<unsigned short> ==
+static_assert(schemacpp::schema_v<short> == R"({"type":"integer"})");
+static_assert(schemacpp::schema_v<int> == R"({"type":"integer"})");
+static_assert(schemacpp::schema_v<long> == R"({"type":"integer"})");
+static_assert(schemacpp::schema_v<long long> == R"({"type":"integer"})");
+static_assert(schemacpp::schema_v<std::int16_t> == R"({"type":"integer"})");
+static_assert(schemacpp::schema_v<std::int32_t> == R"({"type":"integer"})");
+static_assert(schemacpp::schema_v<std::int64_t> == R"({"type":"integer"})");
+static_assert(schemacpp::schema_v<unsigned short> ==
               R"({"minimum":0,"type":"integer"})");
-static_assert(scrydantic::schema_v<unsigned> == R"({"minimum":0,"type":"integer"})");
-static_assert(scrydantic::schema_v<unsigned long> ==
+static_assert(schemacpp::schema_v<unsigned> == R"({"minimum":0,"type":"integer"})");
+static_assert(schemacpp::schema_v<unsigned long> ==
               R"({"minimum":0,"type":"integer"})");
-static_assert(scrydantic::schema_v<unsigned long long> ==
+static_assert(schemacpp::schema_v<unsigned long long> ==
               R"({"minimum":0,"type":"integer"})");
-static_assert(scrydantic::schema_v<std::uint16_t> ==
+static_assert(schemacpp::schema_v<std::uint16_t> ==
               R"({"minimum":0,"type":"integer"})");
-static_assert(scrydantic::schema_v<std::uint32_t> ==
+static_assert(schemacpp::schema_v<std::uint32_t> ==
               R"({"minimum":0,"type":"integer"})");
-static_assert(scrydantic::schema_v<std::uint64_t> ==
+static_assert(schemacpp::schema_v<std::uint64_t> ==
               R"({"minimum":0,"type":"integer"})");
 
 // ---- Runtime -----------------------------------------------------------------
@@ -500,15 +499,15 @@ TEST_CASE("tagged variants encode the tag at its canonical position") {
       R"({"highlight":{"height":4,"type":"rectangle","width":5},)"
       R"("shapes":[{"radius":1.5,"type":"circle"},{"height":2,"type":"rectangle","width":3}]})"};
 
-  const auto direct = scrydantic::encode_verbatim(drawing);
+  const auto direct = schemacpp::encode_verbatim(drawing);
   REQUIRE(direct);
   CHECK(direct->text == expected);
-  const auto canonical = scrydantic::encode(drawing);
+  const auto canonical = schemacpp::encode(drawing);
   REQUIRE(canonical);
   CHECK(canonical->text == expected);
 
-  CHECK(scrydantic::encode(Edge{EmptyAlternative{}})->text == R"({"type":"empty"})");
-  CHECK(scrydantic::encode(Edge{LateAlternative{.zulu = 1}})->text ==
+  CHECK(schemacpp::encode(Edge{EmptyAlternative{}})->text == R"({"type":"empty"})");
+  CHECK(schemacpp::encode(Edge{LateAlternative{.zulu = 1}})->text ==
         R"({"type":"late","zulu":1})");
 }
 
@@ -524,7 +523,7 @@ TEST_CASE("tagged variants decode by tag and round trip") {
   REQUIRE(std::holds_alternative<Rectangle>(decoded->shapes[1]));
   CHECK(std::get<Rectangle>(decoded->shapes[1]).width == 3.0);
   CHECK_FALSE(decoded->highlight.has_value());
-  CHECK(scrydantic::encode(*decoded)->text == text);
+  CHECK(schemacpp::encode(*decoded)->text == text);
 
   const auto empty = decode_text<Edge>(R"({"type":"empty"})");
   REQUIRE(empty);
@@ -555,7 +554,7 @@ TEST_CASE("tagged variant decode failures list the declared tags") {
 }
 
 TEST_CASE("a tagged class outside a variant neither writes nor accepts its tag") {
-  CHECK(scrydantic::encode(Left{.value = 1})->text == R"({"value":1})");
+  CHECK(schemacpp::encode(Left{.value = 1})->text == R"({"value":1})");
   const auto decoded = decode_text<Left>(R"({"type":"left","value":1})");
   REQUIRE_FALSE(decoded);
   CHECK(decoded.error().model_message == R"($ contains unknown member "type")");
@@ -563,7 +562,7 @@ TEST_CASE("a tagged class outside a variant neither writes nor accepts its tag")
 
 TEST_CASE("name annotations replace keys in encoding decoding and errors") {
   const Renamed value{.limit = 5, .zed = "z"};
-  CHECK(scrydantic::encode(value)->text == R"({"a_first":"z","max_tokens":5})");
+  CHECK(schemacpp::encode(value)->text == R"({"a_first":"z","max_tokens":5})");
 
   const auto decoded = decode_text<Renamed>(R"({"a_first":"y","max_tokens":7})");
   REQUIRE(decoded);
@@ -591,23 +590,23 @@ TEST_CASE("name annotations replace keys in encoding decoding and errors") {
 }
 
 TEST_CASE("keys_v lists what encode() writes and what a document must hold") {
-  const auto encoded = scrydantic::encode(Renamed{.limit = 1, .zed = "z"});
+  const auto encoded = schemacpp::encode(Renamed{.limit = 1, .zed = "z"});
   REQUIRE(encoded);
-  const auto view = scrydantic::JsonView::parse(*encoded);
+  const auto view = schemacpp::JsonView::parse(*encoded);
   REQUIRE(view);
-  REQUIRE(view->size() == scrydantic::keys_v<Renamed>.size());
-  for (std::size_t index = 0; index < scrydantic::keys_v<Renamed>.size(); ++index) {
-    CHECK(view->key_at(index) == scrydantic::keys_v<Renamed>[index]);
+  REQUIRE(view->size() == schemacpp::keys_v<Renamed>.size());
+  for (std::size_t index = 0; index < schemacpp::keys_v<Renamed>.size(); ++index) {
+    CHECK(view->key_at(index) == schemacpp::keys_v<Renamed>[index]);
   }
 
   // A member with an initializer is optional to decode; keys_v still lists it,
   // so a caller can require it.
   const auto partial =
-      scrydantic::JsonView::parse(scrydantic::Json{.text = R"({"a_first":"v"})"});
+      schemacpp::JsonView::parse(schemacpp::Json{.text = R"({"a_first":"v"})"});
   REQUIRE(partial);
-  REQUIRE(scrydantic::decode<Renamed>(*partial));
+  REQUIRE(schemacpp::decode<Renamed>(*partial));
   std::vector<std::string_view> missing{};
-  for (const std::string_view key : scrydantic::keys_v<Renamed>) {
+  for (const std::string_view key : schemacpp::keys_v<Renamed>) {
     if (!partial->find(key)) {
       missing.push_back(key);
     }
@@ -617,7 +616,7 @@ TEST_CASE("keys_v lists what encode() writes and what a document must hold") {
 
 TEST_CASE("tags_v matches a tag received apart from its object") {
   const auto is_shape = [](const std::string_view tag) {
-    for (const std::string_view known : scrydantic::tags_v<Shape>) {
+    for (const std::string_view known : schemacpp::tags_v<Shape>) {
       if (known == tag) {
         return true;
       }
@@ -630,11 +629,11 @@ TEST_CASE("tags_v matches a tag received apart from its object") {
 }
 
 TEST_CASE("skip_null omits disengaged members and reads their absence as null") {
-  CHECK(scrydantic::encode(Sparse{.absent = std::nullopt,
-                                  .explicit_null = std::nullopt,
-                                  .initialized = std::nullopt})
+  CHECK(schemacpp::encode(Sparse{.absent = std::nullopt,
+                                 .explicit_null = std::nullopt,
+                                 .initialized = std::nullopt})
             ->text == R"({"explicit_null":null,"plain":0})");
-  CHECK(scrydantic::encode(Sparse{.absent = 1, .explicit_null = 2, .initialized = 3})
+  CHECK(schemacpp::encode(Sparse{.absent = 1, .explicit_null = 2, .initialized = 3})
             ->text == R"({"absent":1,"explicit_null":2,"initialized":3,"plain":0})");
 
   // Absence overrides the initializer, so an encoded value decodes to itself.
@@ -656,9 +655,9 @@ TEST_CASE("skip_null omits disengaged members and reads their absence as null") 
   REQUIRE_FALSE(missing);
   CHECK(missing.error().model_message == "$.explicit_null is a required member");
 
-  CHECK(scrydantic::encode(MemberSkip{.note = std::nullopt, .other = std::nullopt})
+  CHECK(schemacpp::encode(MemberSkip{.note = std::nullopt, .other = std::nullopt})
             ->text == R"({"other":null})");
-  CHECK(scrydantic::encode(MemberSkip{.note = "n", .other = std::nullopt})->text ==
+  CHECK(schemacpp::encode(MemberSkip{.note = "n", .other = std::nullopt})->text ==
         R"({"note":"n","other":null})");
   const auto member = decode_text<MemberSkip>(R"({"other":"o"})");
   REQUIRE(member);
@@ -710,21 +709,21 @@ TEST_CASE("encode-only values borrow text and splice JSON verbatim") {
       }},
   };
 
-  const auto direct = scrydantic::encode_verbatim(body);
+  const auto direct = schemacpp::encode_verbatim(body);
   REQUIRE(direct);
   CHECK(direct->text ==
         R"({"max_tokens":1024,"model":"model-name","stream":true,"temperature":0.7,)"
         R"("tools":[{"description":"Tab\there","input_schema":{"type":"object", )"
         R"("properties":{}},"name":"lookup"}]})");
 
-  const auto canonical = scrydantic::encode(body);
+  const auto canonical = schemacpp::encode(body);
   REQUIRE(canonical);
   CHECK(canonical->text ==
         R"({"max_tokens":1024,"model":"model-name","stream":true,"temperature":0.7,)"
         R"("tools":[{"description":"Tab\there","input_schema":{"properties":{},)"
         R"("type":"object"},"name":"lookup"}]})");
 
-  CHECK(scrydantic::encode(BorrowedRequest{.model = "m", .system = "s", .top_p = 0.5})
+  CHECK(schemacpp::encode(BorrowedRequest{.model = "m", .system = "s", .top_p = 0.5})
             ->text ==
         R"({"model":"m","stream":true,"system":"s","temperature":0,"top_p":0.5})");
 }
@@ -732,32 +731,32 @@ TEST_CASE("encode-only values borrow text and splice JSON verbatim") {
 TEST_CASE("encode_verbatim() keeps payload text that encode() respells") {
   // Wider than any 64-bit integer, so canonical form reads it as a double.
   const Payload wide{.body = {.text = R"({"z": 12345678901234567890123, "a": 1.50})"}};
-  const auto verbatim = scrydantic::encode_verbatim(wide);
+  const auto verbatim = schemacpp::encode_verbatim(wide);
   REQUIRE(verbatim);
   CHECK(verbatim->text == R"({"body":{"z": 12345678901234567890123, "a": 1.50}})");
-  const auto canonical = scrydantic::encode(wide);
+  const auto canonical = schemacpp::encode(wide);
   REQUIRE(canonical);
   CHECK(canonical->text == R"({"body":{"a":1.5,"z":1.2345678901234568E22}})");
 
   // Numbers take std::to_chars' shortest text; keys and escapes stay canonical.
-  CHECK(scrydantic::encode_verbatim(1e-7)->text == "1e-07");
-  CHECK(scrydantic::encode(1e-7)->text == "1E-7");
-  CHECK(scrydantic::encode_verbatim(Renamed{.limit = 3, .zed = "a\nb"})->text ==
+  CHECK(schemacpp::encode_verbatim(1e-7)->text == "1e-07");
+  CHECK(schemacpp::encode(1e-7)->text == "1E-7");
+  CHECK(schemacpp::encode_verbatim(Renamed{.limit = 3, .zed = "a\nb"})->text ==
         R"({"a_first":"a\nb","max_tokens":3})");
 }
 
 TEST_CASE("encode_verbatim() fails where encode() fails") {
   const auto non_finite =
-      scrydantic::encode_verbatim(std::vector<double>{1.0, std::nan("")});
+      schemacpp::encode_verbatim(std::vector<double>{1.0, std::nan("")});
   REQUIRE_FALSE(non_finite);
   CHECK(non_finite.error().message == "$[1] must be finite");
   CHECK(non_finite.error().model_message.empty());
 
-  const auto invalid = scrydantic::encode_verbatim(Payload{.body = {.text = "{"}});
+  const auto invalid = schemacpp::encode_verbatim(Payload{.body = {.text = "{"}});
   REQUIRE_FALSE(invalid);
   CHECK(invalid.error().message == "$.body is not valid JSON");
 
-  const auto bad_text = scrydantic::encode_verbatim(DocText{.text = "bad \xff byte"});
+  const auto bad_text = schemacpp::encode_verbatim(DocText{.text = "bad \xff byte"});
   REQUIRE_FALSE(bad_text);
   CHECK(bad_text.error().message ==
         "the value holds a string that is not valid UTF-8, so it cannot be JSON");
@@ -771,12 +770,12 @@ namespace {
 // canonicalizing the verbatim writer's text writes, so the two spellings agree.
 template <typename Type>
 [[nodiscard]] std::optional<std::string> spelling_mismatch(const Type& value) {
-  const auto direct = scrydantic::encode(value);
-  const auto verbatim = scrydantic::encode_verbatim(value);
+  const auto direct = schemacpp::encode(value);
+  const auto verbatim = schemacpp::encode_verbatim(value);
   if (!direct || !verbatim) {
     return direct ? "the verbatim writer failed" : "encode() failed";
   }
-  const auto parsed = scrydantic::JsonView::parse(*verbatim);
+  const auto parsed = schemacpp::JsonView::parse(*verbatim);
   const auto canonical = parsed ? parsed->to_json().text : "nothing";
   if (canonical != direct->text) {
     return "verbatim " + verbatim->text + " canonicalizes to " + canonical +
@@ -888,8 +887,8 @@ TEST_CASE("encode() canonicalizes spliced payloads as a whole-text pass would") 
        }) {
     INFO(payload);
     const Payload value{.body = {.text = std::string{payload}}};
-    if (!scrydantic::is_valid_json(payload)) {
-      CHECK_FALSE(scrydantic::encode(value));
+    if (!schemacpp::is_valid_json(payload)) {
+      CHECK_FALSE(schemacpp::encode(value));
       continue;
     }
     CHECK(spelling_mismatch(value) == std::nullopt);
@@ -910,14 +909,14 @@ TEST_CASE("strings are escaped as the canonical writer escapes them") {
   const std::string text = "\"\\/\b\f\n\r\t\x01\x1f\x7f\xc3\xa9";
   const auto expected =
       std::string{R"("\"\\/\b\f\n\r\t\u0001\u001F)"} + "\x7f\xc3\xa9\"";
-  CHECK(scrydantic::encode(text)->text == expected);
-  CHECK(scrydantic::encode_verbatim(text)->text == expected);
-  CHECK(scrydantic::escape_json_string(text) == expected);
+  CHECK(schemacpp::encode(text)->text == expected);
+  CHECK(schemacpp::encode_verbatim(text)->text == expected);
+  CHECK(schemacpp::escape_json_string(text) == expected);
   CHECK(decode_text<std::string>(expected).value() == text);
 }
 
 TEST_CASE("encode() rejects a string that is not UTF-8") {
-  const auto encoded = scrydantic::encode(DocText{.text = "bad \xff byte"});
+  const auto encoded = schemacpp::encode(DocText{.text = "bad \xff byte"});
   REQUIRE_FALSE(encoded);
   CHECK(encoded.error().message ==
         "the value holds a string that is not valid UTF-8, so it cannot be JSON");
@@ -928,42 +927,42 @@ TEST_CASE("encode() reports spliced payloads that nest too deep together") {
   // Each payload is valid alone; the enclosing object takes the whole text one
   // level past the parser's limit, and the text is ASCII throughout.
   const auto nest = [](const std::size_t depth) {
-    return scrydantic::Json{.text = std::string(depth, '[') + "0" +
-                                    std::string(depth, ']')};
+    return schemacpp::Json{.text =
+                               std::string(depth, '[') + "0" + std::string(depth, ']')};
   };
   constexpr std::string_view reason =
       "the value nests arrays and objects more than 256 deep, so it cannot be JSON";
   const DocToolResult deep{.result = nest(256), .tool_call_id = "c"};
-  REQUIRE(scrydantic::JsonView::parse(deep.result));
+  REQUIRE(schemacpp::JsonView::parse(deep.result));
 
-  const auto encoded = scrydantic::encode(deep);
+  const auto encoded = schemacpp::encode(deep);
   REQUIRE_FALSE(encoded);
   CHECK(encoded.error().message == reason);
   CHECK(encoded.error().model_message.empty());
 
-  const auto verbatim = scrydantic::encode_verbatim(deep);
+  const auto verbatim = schemacpp::encode_verbatim(deep);
   REQUIRE_FALSE(verbatim);
   CHECK(verbatim.error().message == reason);
 
-  CHECK(scrydantic::encode(DocToolResult{.result = nest(255), .tool_call_id = "c"}));
+  CHECK(schemacpp::encode(DocToolResult{.result = nest(255), .tool_call_id = "c"}));
 }
 
 TEST_CASE("encode_verbatim() checks the depth of the text it writes") {
   // The earlier `x` sits at the parser's limit within the payload. encode() drops
   // it as a duplicate key; encode_verbatim() keeps it, one level deeper inside the
   // enclosing object.
-  const scrydantic::Json payload{
+  const schemacpp::Json payload{
       .text = R"({"x":)" + std::string(255, '[') + "0" + std::string(255, ']') +
               R"(,"x":0})",
   };
-  REQUIRE(scrydantic::is_valid_json(payload.text));
+  REQUIRE(schemacpp::is_valid_json(payload.text));
   const DocToolResult value{.result = payload, .tool_call_id = "c"};
 
-  const auto encoded = scrydantic::encode(value);
+  const auto encoded = schemacpp::encode(value);
   REQUIRE(encoded);
   CHECK(encoded->text == R"({"is_error":false,"result":{"x":0},"tool_call_id":"c"})");
 
-  const auto verbatim = scrydantic::encode_verbatim(value);
+  const auto verbatim = schemacpp::encode_verbatim(value);
   REQUIRE_FALSE(verbatim);
   CHECK(verbatim.error().message ==
         "the value nests arrays and objects more than 256 deep, so it cannot be JSON");
@@ -977,17 +976,17 @@ TEST_CASE("encode_verbatim() checks the depth of the text it writes") {
 namespace {
 
 struct ByteKey {
-  [[= scrydantic::name{"k\xff"}]] std::int32_t value{};
+  [[= schemacpp::name{"k\xff"}]] std::int32_t value{};
 };
 
-struct[[= scrydantic::tag{"t\xff"}]] ByteTag {
+struct[[= schemacpp::tag{"t\xff"}]] ByteTag {
   std::int32_t value{};
 };
 
-static_assert(!scrydantic::SupportedValue<ByteKey> &&
-              !scrydantic::SupportedValue<ByteTag>);
+static_assert(!schemacpp::SupportedValue<ByteKey> &&
+              !schemacpp::SupportedValue<ByteTag>);
 
-struct[[= scrydantic::tag{"plain"}]] PlainTag {
+struct[[= schemacpp::tag{"plain"}]] PlainTag {
   std::string text{};
 };
 
@@ -1004,8 +1003,8 @@ constexpr std::string_view not_utf8 =
 // What both encoders make of `value`: "accepted" when both write text that the
 // parser reads, or the failure both report.
 template <typename Type> [[nodiscard]] std::string written(const Type& value) {
-  const auto canonical = scrydantic::encode(value);
-  const auto verbatim = scrydantic::encode_verbatim(value);
+  const auto canonical = schemacpp::encode(value);
+  const auto verbatim = schemacpp::encode_verbatim(value);
   REQUIRE(canonical.has_value() == verbatim.has_value());
   if (!canonical) {
     CHECK(canonical.error().model_message.empty());
@@ -1013,8 +1012,8 @@ template <typename Type> [[nodiscard]] std::string written(const Type& value) {
     CHECK(verbatim.error().message == canonical.error().message);
     return canonical.error().message;
   }
-  CHECK(scrydantic::is_valid_json(canonical->text));
-  CHECK(scrydantic::is_valid_json(verbatim->text));
+  CHECK(schemacpp::is_valid_json(canonical->text));
+  CHECK(schemacpp::is_valid_json(verbatim->text));
   return "accepted";
 }
 
@@ -1069,13 +1068,13 @@ TEST_CASE("a key or a tag that is not UTF-8 is refused") {
 TEST_CASE("encoding reports the first failure in the order it writes") {
   // `body` is written before `text` would be, were there one; in a vector, the
   // elements are written in order.
-  const scrydantic::Json invalid{.text = "{"};
+  const schemacpp::Json invalid{.text = "{"};
   const std::string bad = "\xff";
-  const auto payload_first = scrydantic::encode(std::vector<DocBlock>{
+  const auto payload_first = schemacpp::encode(std::vector<DocBlock>{
       DocToolResult{.result = invalid, .tool_call_id = "c"}, DocText{.text = bad}});
   REQUIRE_FALSE(payload_first);
   CHECK(payload_first.error().message == "$[0].result is not valid JSON");
-  const auto text_first = scrydantic::encode(std::vector<DocBlock>{
+  const auto text_first = schemacpp::encode(std::vector<DocBlock>{
       DocText{.text = bad}, DocToolResult{.result = invalid, .tool_call_id = "c"}});
   REQUIRE_FALSE(text_first);
   CHECK(text_first.error().message == not_utf8);
@@ -1097,20 +1096,20 @@ TEST_CASE("a payload that is not JSON is not valid, however deep it stands") {
   CHECK(written(in_result(nest(256))) == too_deep);
   CHECK(written(in_result(nest(256) + "]")) == "$.result is not valid JSON");
   CHECK(written(in_result(nest(257))) == "$.result is not valid JSON");
-  CHECK(written(scrydantic::Json{.text = nest(256)}) == "accepted");
-  CHECK(written(scrydantic::Json{.text = nest(257)}) == "$ is not valid JSON");
+  CHECK(written(schemacpp::Json{.text = nest(256)}) == "accepted");
+  CHECK(written(schemacpp::Json{.text = nest(257)}) == "$ is not valid JSON");
 }
 
 TEST_CASE("encode() takes a reference or cv-qualified type argument") {
   // As a generic wrapper forwarding its own T writes it: the value type decides.
   std::optional<int> value{42};
-  static_assert(scrydantic::Encodable<std::optional<int>&>);
-  CHECK(scrydantic::encode<std::optional<int>&>(value)->text == "42");
-  CHECK(scrydantic::encode<const std::optional<int>&>(value)->text == "42");
-  CHECK(scrydantic::encode<const std::optional<int>>(value)->text == "42");
+  static_assert(schemacpp::Encodable<std::optional<int>&>);
+  CHECK(schemacpp::encode<std::optional<int>&>(value)->text == "42");
+  CHECK(schemacpp::encode<const std::optional<int>&>(value)->text == "42");
+  CHECK(schemacpp::encode<const std::optional<int>>(value)->text == "42");
   const DocText text{.text = "hi"};
-  CHECK(scrydantic::encode<const DocText&>(text)->text == R"({"text":"hi"})");
-  CHECK(scrydantic::encode_verbatim<std::optional<int>&>(value)->text == "42");
+  CHECK(schemacpp::encode<const DocText&>(text)->text == R"({"text":"hi"})");
+  CHECK(schemacpp::encode_verbatim<std::optional<int>&>(value)->text == "42");
 }
 
 TEST_CASE("an invalid spliced JSON payload fails encoding at its path") {
@@ -1119,7 +1118,7 @@ TEST_CASE("an invalid spliced JSON payload fails encoding at its path") {
         .model = "m",
         .tools = std::vector<BorrowedTool>{{.input_schema = {.text = text}}},
     };
-    const auto encoded = scrydantic::encode_verbatim(body);
+    const auto encoded = schemacpp::encode_verbatim(body);
     REQUIRE_FALSE(encoded);
     CHECK(encoded.error().message == "$.tools[0].input_schema is not valid JSON");
     CHECK(encoded.error().model_message.empty());
@@ -1144,10 +1143,10 @@ TEST_CASE("document-like values round trip byte for byte") {
   const auto& result = std::get<DocToolResult>(decoded->messages[2].content[0]);
   CHECK(result.result.text == R"({"summary":"sunny","temperature_c":21.5})");
 
-  const auto direct = scrydantic::encode_verbatim(*decoded);
+  const auto direct = schemacpp::encode_verbatim(*decoded);
   REQUIRE(direct);
   CHECK(direct->text == text);
-  const auto canonical = scrydantic::encode(*decoded);
+  const auto canonical = schemacpp::encode(*decoded);
   REQUIRE(canonical);
   CHECK(canonical->text == text);
 }
@@ -1163,10 +1162,10 @@ TEST_CASE("decoding a JSON member captures the source text of any value") {
 
   // encode_verbatim() preserves the decoded payload byte for byte, while
   // encode() still canonicalizes it.
-  const auto verbatim = scrydantic::encode_verbatim(*decoded);
+  const auto verbatim = schemacpp::encode_verbatim(*decoded);
   REQUIRE(verbatim);
   CHECK(verbatim->text == R"({"body":)" + std::string{raw_body} + "}");
-  const auto canonical = scrydantic::encode(*decoded);
+  const auto canonical = schemacpp::encode(*decoded);
   REQUIRE(canonical);
   CHECK(
       canonical->text ==
@@ -1174,24 +1173,23 @@ TEST_CASE("decoding a JSON member captures the source text of any value") {
 
   CHECK(decode_text<Payload>(R"({"body":null})")->body.text == "null");
   CHECK_FALSE(decode_text<Payload>("{}"));
-  CHECK(scrydantic::encode(ConstView{.value = 4})->text == R"({"value":4})");
+  CHECK(schemacpp::encode(ConstView{.value = 4})->text == R"({"value":4})");
   CHECK(decode_text<Payload>(R"({"body":"text"})")->body.text == R"("text")");
-  CHECK(decode_text<scrydantic::Json>("  [ true , 1.50 ]  ")->text ==
-        "[ true , 1.50 ]");
-  CHECK_FALSE(decode_text<std::optional<scrydantic::Json>>("null")->has_value());
-  CHECK(decode_text<std::optional<scrydantic::Json>>("  { \"z\" : 1.00 , \"a\" : 2 }  ")
+  CHECK(decode_text<schemacpp::Json>("  [ true , 1.50 ]  ")->text == "[ true , 1.50 ]");
+  CHECK_FALSE(decode_text<std::optional<schemacpp::Json>>("null")->has_value());
+  CHECK(decode_text<std::optional<schemacpp::Json>>("  { \"z\" : 1.00 , \"a\" : 2 }  ")
             ->value()
             .text == R"({ "z" : 1.00 , "a" : 2 })");
 }
 
 TEST_CASE("JsonView serializes the viewed node canonically") {
-  const auto parsed = scrydantic::JsonView::parse(
-      scrydantic::Json{.text = R"({"z":[1, 2],"a":{"d":null,"c":"x"}})"});
+  const auto parsed = schemacpp::JsonView::parse(
+      schemacpp::Json{.text = R"({"z":[1, 2],"a":{"d":null,"c":"x"}})"});
   REQUIRE(parsed);
   CHECK(parsed->to_json().text == R"({"a":{"c":"x","d":null},"z":[1,2]})");
   CHECK(parsed->find("a")->to_json().text == R"({"c":"x","d":null})");
   CHECK(parsed->find("z")->at(1)->to_json().text == "2");
-  CHECK(scrydantic::JsonView{}.to_json().text == "null");
+  CHECK(schemacpp::JsonView{}.to_json().text == "null");
 }
 
 TEST_CASE("public decoding reports path-based messages") {
@@ -1208,9 +1206,9 @@ TEST_CASE("public decoding reports path-based messages") {
   CHECK(decoded.error().model_message == "$ must be an object");
 
   const auto view =
-      scrydantic::JsonView::parse(scrydantic::Json{.text = R"({"a_first":"v"})"});
+      schemacpp::JsonView::parse(schemacpp::Json{.text = R"({"a_first":"v"})"});
   REQUIRE(view);
-  const auto from_view = scrydantic::decode<Renamed>(*view);
+  const auto from_view = schemacpp::decode<Renamed>(*view);
   REQUIRE(from_view);
   CHECK(from_view->zed == "v");
   CHECK(from_view->limit == 0U);
@@ -1225,14 +1223,14 @@ TEST_CASE("public decoding reports path-based messages") {
 
 TEST_CASE("decode() reads the value its view shows and owns what it returns") {
   // A child view decodes the value it shows, not the document's root.
-  const auto document = scrydantic::JsonView::parse(
+  const auto document = schemacpp::JsonView::parse(
       R"({"items":[{"a_first":"first"},{"a_first":"second","max_tokens":7}]})");
   REQUIRE(document);
-  const auto second = scrydantic::decode<Renamed>(*document->find("items")->at(1));
+  const auto second = schemacpp::decode<Renamed>(*document->find("items")->at(1));
   REQUIRE(second);
   CHECK(second->zed == "second");
   CHECK(second->limit == 7U);
-  const auto items = scrydantic::decode<std::vector<Renamed>>(*document->find("items"));
+  const auto items = schemacpp::decode<std::vector<Renamed>>(*document->find("items"));
   REQUIRE(items);
   REQUIRE(items->size() == 2);
   CHECK(items->front().zed == "first");
@@ -1240,21 +1238,20 @@ TEST_CASE("decode() reads the value its view shows and owns what it returns") {
   // The decoded value keeps nothing of the document: the only view of this one
   // is gone before the value is read. Both strings are too long for the
   // small-string buffer, so a borrowed one would read freed memory.
-  const auto owned = scrydantic::decode<std::vector<std::string>>(
-      *scrydantic::JsonView::parse(R"(["a string longer than the small buffer"])"));
+  const auto owned = schemacpp::decode<std::vector<std::string>>(
+      *schemacpp::JsonView::parse(R"(["a string longer than the small buffer"])"));
   REQUIRE(owned);
   CHECK(owned->front() == "a string longer than the small buffer");
-  const auto payload =
-      scrydantic::decode<scrydantic::Json>(*scrydantic::JsonView::parse(
-          R"( { "key" : "a string longer than the small buffer" } )"));
+  const auto payload = schemacpp::decode<schemacpp::Json>(*schemacpp::JsonView::parse(
+      R"( { "key" : "a string longer than the small buffer" } )"));
   REQUIRE(payload);
   CHECK(payload->text == R"({ "key" : "a string longer than the small buffer" })");
 
   // An empty view shows a null.
-  const scrydantic::JsonView empty{};
-  CHECK(scrydantic::decode<std::optional<std::int32_t>>(empty).value() == std::nullopt);
-  CHECK(scrydantic::decode<scrydantic::Json>(empty).value().text == "null");
-  const auto refused = scrydantic::decode<Renamed>(empty);
+  const schemacpp::JsonView empty{};
+  CHECK(schemacpp::decode<std::optional<std::int32_t>>(empty).value() == std::nullopt);
+  CHECK(schemacpp::decode<schemacpp::Json>(empty).value().text == "null");
+  const auto refused = schemacpp::decode<Renamed>(empty);
   REQUIRE_FALSE(refused);
   CHECK(refused.error().message == "$ must be an object");
 }
@@ -1271,7 +1268,7 @@ TEST_CASE("encoding reports a valueless variant instead of throwing") {
   }
   REQUIRE(block.valueless_by_exception());
 
-  const auto encoded = scrydantic::encode(block);
+  const auto encoded = schemacpp::encode(block);
   REQUIRE_FALSE(encoded);
   CHECK(encoded.error().message == "$ is a variant left valueless by an exception");
 }
@@ -1301,13 +1298,13 @@ struct Customer {
 
 // Keys that a path cannot spell in dot shorthand.
 struct Awkward {
-  [[= scrydantic::name{"content-type"}]] std::string content_type;
-  [[= scrydantic::name{"a.b"}]] std::vector<int> dotted;
-  [[= scrydantic::name{"\"]"}]] bool quote{};
+  [[= schemacpp::name{"content-type"}]] std::string content_type;
+  [[= schemacpp::name{"a.b"}]] std::vector<int> dotted;
+  [[= schemacpp::name{"\"]"}]] bool quote{};
 };
 
 struct AwkwardNumber {
-  [[= scrydantic::name{"a.b"}]] double value{};
+  [[= schemacpp::name{"a.b"}]] double value{};
 };
 
 struct Bulk {
@@ -1320,13 +1317,13 @@ struct Bulk {
 // The members without an initializer are the required ones.
 struct Scattered {
   int foxtrot;
-  [[= scrydantic::name{"hotel"}]] int alpha;
+  [[= schemacpp::name{"hotel"}]] int alpha;
   int delta = 4;
   int bravo;
 };
 
-using scrydantic::IssueKind;
-using Issues = std::vector<scrydantic::Issue>;
+using schemacpp::IssueKind;
+using Issues = std::vector<schemacpp::Issue>;
 
 constexpr std::string_view stopped_line =
     "further issues past the first 64 were not reported";
@@ -1354,17 +1351,17 @@ constexpr std::string_view stopped_line =
 } // namespace
 
 // Issues print as `kind at path: reason`, so a failed comparison shows them.
-template <> struct Catch::StringMaker<scrydantic::IssueKind> {
-  static std::string convert(const scrydantic::IssueKind kind) {
-    const std::string_view name = scrydantic::enumerator_name(kind);
+template <> struct Catch::StringMaker<schemacpp::IssueKind> {
+  static std::string convert(const schemacpp::IssueKind kind) {
+    const std::string_view name = schemacpp::enumerator_name(kind);
     return std::string{name.empty() ? "an undeclared enumerator" : name};
   }
 };
 
-template <> struct Catch::StringMaker<scrydantic::Issue> {
-  static std::string convert(const scrydantic::Issue& issue) {
-    return StringMaker<scrydantic::IssueKind>::convert(issue.kind) + " at " +
-           scrydantic::json_path(issue.path) + ": " + issue.reason;
+template <> struct Catch::StringMaker<schemacpp::Issue> {
+  static std::string convert(const schemacpp::Issue& issue) {
+    return StringMaker<schemacpp::IssueKind>::convert(issue.kind) + " at " +
+           schemacpp::json_path(issue.path) + ": " + issue.reason;
   }
 };
 
@@ -1628,7 +1625,7 @@ TEST_CASE("text that is not JSON is one issue at the root") {
       decode_text<Account>("{\n  \"name\": \"Zo\xC3\xAB\" \"age\": 3\n}");
   REQUIRE_FALSE(decoded);
   const std::string where = "expected ',' or '}' at line 2, column 17";
-  CHECK(decoded.error().location == scrydantic::JsonLocation{19, 2, 17});
+  CHECK(decoded.error().location == schemacpp::JsonLocation{19, 2, 17});
   CHECK(decoded.error().issues == Issues{{.kind = IssueKind::invalid_json,
                                           .reason = "is not valid JSON: " + where}});
   CHECK(decoded.error().message == "JSON text is not valid JSON: " + where);
@@ -1636,42 +1633,41 @@ TEST_CASE("text that is not JSON is one issue at the root") {
 }
 
 TEST_CASE("decode() takes JSON text in each form it is held in, or a parsed view") {
-  const auto zed = [](const scrydantic::Result<Renamed>& decoded) {
+  const auto zed = [](const schemacpp::Result<Renamed>& decoded) {
     REQUIRE(decoded);
     return decoded->zed;
   };
-  scrydantic::Json json{.text = R"({"a_first":"json"})"};
-  const scrydantic::Json& const_json = json;
+  schemacpp::Json json{.text = R"({"a_first":"json"})"};
+  const schemacpp::Json& const_json = json;
   std::string text = R"({"a_first":"string"})";
   const std::string_view view = R"({"a_first":"view"})";
   const char* const pointer = R"({"a_first":"pointer"})";
-  const auto parsed = scrydantic::JsonView::parse(R"({"a_first":"parsed"})");
+  const auto parsed = schemacpp::JsonView::parse(R"({"a_first":"parsed"})");
   REQUIRE(parsed);
 
-  CHECK(zed(scrydantic::decode<Renamed>(json)) == "json");
-  CHECK(zed(scrydantic::decode<Renamed>(const_json)) == "json");
-  CHECK(zed(scrydantic::decode<Renamed>(scrydantic::Json{.text = json.text})) ==
-        "json");
-  CHECK(zed(scrydantic::decode<Renamed>(text)) == "string");
-  CHECK(zed(scrydantic::decode<Renamed>(std::string{text})) == "string");
-  CHECK(zed(scrydantic::decode<Renamed>(view)) == "view");
-  CHECK(zed(scrydantic::decode<Renamed>(pointer)) == "pointer");
-  CHECK(zed(scrydantic::decode<Renamed>(R"({"a_first":"literal"})")) == "literal");
-  CHECK(zed(scrydantic::decode<Renamed>(*parsed)) == "parsed");
-  CHECK(zed(scrydantic::decode<Renamed>(scrydantic::JsonView{*parsed})) == "parsed");
+  CHECK(zed(schemacpp::decode<Renamed>(json)) == "json");
+  CHECK(zed(schemacpp::decode<Renamed>(const_json)) == "json");
+  CHECK(zed(schemacpp::decode<Renamed>(schemacpp::Json{.text = json.text})) == "json");
+  CHECK(zed(schemacpp::decode<Renamed>(text)) == "string");
+  CHECK(zed(schemacpp::decode<Renamed>(std::string{text})) == "string");
+  CHECK(zed(schemacpp::decode<Renamed>(view)) == "view");
+  CHECK(zed(schemacpp::decode<Renamed>(pointer)) == "pointer");
+  CHECK(zed(schemacpp::decode<Renamed>(R"({"a_first":"literal"})")) == "literal");
+  CHECK(zed(schemacpp::decode<Renamed>(*parsed)) == "parsed");
+  CHECK(zed(schemacpp::decode<Renamed>(schemacpp::JsonView{*parsed})) == "parsed");
 
   // Only the viewed characters are read, so a view into a larger buffer ends
   // where the view does.
   const std::string_view buffer = "[1,2] and more";
-  CHECK(scrydantic::decode<std::vector<int>>(buffer.substr(0, 5)).value() ==
+  CHECK(schemacpp::decode<std::vector<int>>(buffer.substr(0, 5)).value() ==
         std::vector<int>{1, 2});
 }
 
 TEST_CASE("decode() reports the same failures for JSON text as for a Json") {
   for (const std::string_view text : {R"({"name":)", "[]", R"({"a_first":1})"}) {
-    const auto from_text = scrydantic::decode<Renamed>(text);
+    const auto from_text = schemacpp::decode<Renamed>(text);
     const auto from_json =
-        scrydantic::decode<Renamed>(scrydantic::Json{.text = std::string{text}});
+        schemacpp::decode<Renamed>(schemacpp::Json{.text = std::string{text}});
     REQUIRE_FALSE(from_text);
     REQUIRE_FALSE(from_json);
     CHECK(from_text.error().message == from_json.error().message);
@@ -1679,7 +1675,7 @@ TEST_CASE("decode() reports the same failures for JSON text as for a Json") {
     CHECK(from_text.error().issues == from_json.error().issues);
   }
 
-  const auto truncated = scrydantic::decode<Account>(R"({"name":)");
+  const auto truncated = schemacpp::decode<Account>(R"({"name":)");
   REQUIRE_FALSE(truncated);
   const std::string where = "unexpected end of input at line 1, column 9";
   CHECK(truncated.error().issues == Issues{{.kind = IssueKind::invalid_json,
@@ -1694,16 +1690,15 @@ TEST_CASE("decode<Json>() reads text, a Json, and a view as the same value") {
   // decoding any other text does.
   constexpr std::string_view text = R"(  {"b":[1, 2.50],"a":null}  )";
   constexpr std::string_view expected = R"({"b":[1, 2.50],"a":null})";
-  const auto parsed = scrydantic::JsonView::parse(text);
+  const auto parsed = schemacpp::JsonView::parse(text);
   REQUIRE(parsed);
 
-  CHECK(scrydantic::decode<scrydantic::Json>(text)->text == expected);
-  CHECK(scrydantic::decode<scrydantic::Json>(std::string{text})->text == expected);
-  CHECK(
-      scrydantic::decode<scrydantic::Json>(scrydantic::Json{.text = std::string{text}})
-          ->text == expected);
-  CHECK(scrydantic::decode<scrydantic::Json>(*parsed)->text == expected);
-  CHECK_FALSE(scrydantic::decode<scrydantic::Json>("{"));
+  CHECK(schemacpp::decode<schemacpp::Json>(text)->text == expected);
+  CHECK(schemacpp::decode<schemacpp::Json>(std::string{text})->text == expected);
+  CHECK(schemacpp::decode<schemacpp::Json>(schemacpp::Json{.text = std::string{text}})
+            ->text == expected);
+  CHECK(schemacpp::decode<schemacpp::Json>(*parsed)->text == expected);
+  CHECK_FALSE(schemacpp::decode<schemacpp::Json>("{"));
 }
 
 TEST_CASE("paths quote keys that are not identifiers") {
@@ -1733,7 +1728,7 @@ TEST_CASE("paths quote keys that are not identifiers") {
                                          R"($["\"]"] must be a boolean)");
 
   // An encode failure spells its path the same way, and is no decode issue.
-  const auto encoded = scrydantic::encode(
+  const auto encoded = schemacpp::encode(
       AwkwardNumber{.value = std::numeric_limits<double>::infinity()});
   REQUIRE_FALSE(encoded);
   CHECK(encoded.error().message == R"($["a.b"] must be finite)");
@@ -1742,32 +1737,32 @@ TEST_CASE("paths quote keys that are not identifiers") {
 }
 
 TEST_CASE("decoding reports at most max_issues issues, then says it stopped") {
-  static_assert(scrydantic::max_issues == 64);
+  static_assert(schemacpp::max_issues == 64);
   const auto check_reported = [](const std::size_t count) {
     INFO(count << " wrong values");
     const auto decoded =
         decode_text<Bulk>(R"({"after":"","values":)" + wrong_values(count) + "}");
     REQUIRE_FALSE(decoded);
     const auto& error = decoded.error();
-    const std::size_t reported = std::min(count, scrydantic::max_issues);
+    const std::size_t reported = std::min(count, schemacpp::max_issues);
     REQUIRE(error.issues.size() == reported);
-    CHECK(error.truncated == (count > scrydantic::max_issues));
+    CHECK(error.truncated == (count > schemacpp::max_issues));
     for (std::size_t index = 0; index < reported; ++index) {
-      CHECK(error.issues[index] == scrydantic::Issue{.kind = IssueKind::wrong_type,
-                                                     .path = {"values", index},
-                                                     .reason = "must be an integer"});
+      CHECK(error.issues[index] == schemacpp::Issue{.kind = IssueKind::wrong_type,
+                                                    .path = {"values", index},
+                                                    .reason = "must be an integer"});
     }
     const auto expected =
-        count > scrydantic::max_issues
+        count > schemacpp::max_issues
             ? wrong_value_lines(reported) + "\n" + std::string{stopped_line}
             : wrong_value_lines(reported);
     CHECK(error.message == expected);
     CHECK(error.model_message == expected);
     return error;
   };
-  check_reported(scrydantic::max_issues - 1);
-  check_reported(scrydantic::max_issues);
-  const auto stopped = check_reported(scrydantic::max_issues + 1);
+  check_reported(schemacpp::max_issues - 1);
+  check_reported(schemacpp::max_issues);
+  const auto stopped = check_reported(schemacpp::max_issues + 1);
   // Hostile input reports exactly what one issue too many does.
   const auto hostile = check_reported(100'000);
   CHECK(hostile.issues == stopped.issues);
@@ -1778,11 +1773,11 @@ TEST_CASE("an issue past max_issues stops the whole decode") {
   // Below the limit, the missing `after` is the 64th issue and is reported.
   const auto at_limit = decode_text<Bulk>(R"({"values":)" + wrong_values(63) + "}");
   REQUIRE_FALSE(at_limit);
-  REQUIRE(at_limit.error().issues.size() == scrydantic::max_issues);
+  REQUIRE(at_limit.error().issues.size() == schemacpp::max_issues);
   CHECK(at_limit.error().issues.back() ==
-        scrydantic::Issue{.kind = IssueKind::missing_member,
-                          .path = {"after"},
-                          .reason = "is a required member"});
+        schemacpp::Issue{.kind = IssueKind::missing_member,
+                         .path = {"after"},
+                         .reason = "is a required member"});
   CHECK(at_limit.error().message ==
         wrong_value_lines(63) + "\n$.after is a required member");
 
@@ -1790,25 +1785,25 @@ TEST_CASE("an issue past max_issues stops the whole decode") {
   // the report, and the decode stops there.
   const auto past_limit = decode_text<Bulk>(R"({"values":)" + wrong_values(64) + "}");
   REQUIRE_FALSE(past_limit);
-  CHECK(past_limit.error().issues.size() == scrydantic::max_issues);
+  CHECK(past_limit.error().issues.size() == schemacpp::max_issues);
   CHECK(past_limit.error().message ==
         wrong_value_lines(64) + "\n" + std::string{stopped_line});
 
   // Unknown members count too, and stop the decode before any declared member.
   // Three-digit keys visit in the order they are written.
   std::string unknown{"{"};
-  for (std::size_t index = 0; index <= scrydantic::max_issues; ++index) {
+  for (std::size_t index = 0; index <= schemacpp::max_issues; ++index) {
     unknown.append(index == 0 ? "" : ",")
         .append("\"k" + std::to_string(100 + index) + "\":0");
   }
   unknown.push_back('}');
   const auto crowded = decode_text<Bulk>(unknown);
   REQUIRE_FALSE(crowded);
-  REQUIRE(crowded.error().issues.size() == scrydantic::max_issues);
+  REQUIRE(crowded.error().issues.size() == schemacpp::max_issues);
   CHECK(crowded.error().issues.back() ==
-        scrydantic::Issue{.kind = IssueKind::unknown_member,
-                          .reason = R"(contains unknown member "k163")",
-                          .unknown_key = "k163"});
+        schemacpp::Issue{.kind = IssueKind::unknown_member,
+                         .reason = R"(contains unknown member "k163")",
+                         .unknown_key = "k163"});
   CHECK(crowded.error().message.ends_with("\n$ contains unknown member \"k163\"\n" +
                                           std::string{stopped_line}));
 }
@@ -1870,29 +1865,29 @@ struct Bound {
 
 } // namespace
 
-static_assert(scrydantic::SupportedValue<Boxed>);
-static_assert(!scrydantic::SupportedValue<OptionalInside>);
+static_assert(schemacpp::SupportedValue<Boxed>);
+static_assert(!schemacpp::SupportedValue<OptionalInside>);
 static_assert(
-    !scrydantic::SupportedValue<std::optional<std::indirect<std::optional<int>>>>);
-static_assert(scrydantic::SupportedValue<Pooled>);
+    !schemacpp::SupportedValue<std::optional<std::indirect<std::optional<int>>>>);
+static_assert(schemacpp::SupportedValue<Pooled>);
 // Encoding only reads, so it takes an allocator that decoding cannot construct.
-static_assert(scrydantic::Encodable<Bound>);
-static_assert(!scrydantic::Decodable<Bound>);
+static_assert(schemacpp::Encodable<Bound>);
+static_assert(!schemacpp::Decodable<Bound>);
 
-static_assert(mentions(scrydantic::supported_value_diagnostic<OptionalInside>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<OptionalInside>(),
                        "OptionalInside::value: std::indirect<std::optional<int> > "
                        "nests std::optional inside std::indirect; "
                        "std::optional<std::indirect<T>> is the nullable form"));
-static_assert(mentions(scrydantic::decodable_diagnostic<Bound>(),
+static_assert(mentions(schemacpp::decodable_diagnostic<Bound>(),
                        "Bound::value: std::indirect<int, "
                        "{anonymous}::BoundAllocator<int> > must be default-"
                        "constructible, move-constructible, and move-assignable"));
 
 // An indirect has the schema of the value it owns, and an optional one joins null
 // to a variant's alternatives as an optional variant does.
-static_assert(scrydantic::schema_v<Boxed> == scrydantic::schema_v<Unboxed>);
+static_assert(schemacpp::schema_v<Boxed> == schemacpp::schema_v<Unboxed>);
 static_assert(
-    scrydantic::schema_v<Pooled> ==
+    schemacpp::schema_v<Pooled> ==
     R"({"additionalProperties":false,"properties":{"value":{"type":"integer"}},"required":["value"],"type":"object"})");
 
 TEST_CASE("std::indirect encodes and decodes as the value it owns") {
@@ -1906,8 +1901,8 @@ TEST_CASE("std::indirect encodes and decodes as the value it owns") {
   };
   const auto text = std::string{R"({"highlight":{"radius":1,"type":"circle"},)"
                                 R"("renamed":{"a_first":"z","max_tokens":5}})"};
-  CHECK(scrydantic::encode(boxed)->text == text);
-  CHECK(scrydantic::encode(unboxed)->text == text);
+  CHECK(schemacpp::encode(boxed)->text == text);
+  CHECK(schemacpp::encode(unboxed)->text == text);
 
   const auto decoded = decode_text<Boxed>(text);
   REQUIRE(decoded);
@@ -1925,12 +1920,12 @@ TEST_CASE("std::indirect encodes and decodes as the value it owns") {
   const auto pooled = decode_text<Pooled>(R"({"value":7})");
   REQUIRE(pooled);
   CHECK(*pooled->value == 7);
-  CHECK(scrydantic::encode(*pooled)->text == R"({"value":7})");
+  CHECK(schemacpp::encode(*pooled)->text == R"({"value":7})");
 
   std::pmr::monotonic_buffer_resource resource{};
   const Bound bound{.value = std::indirect<int, BoundAllocator<int>>(
                         std::allocator_arg, BoundAllocator<int>{resource}, 3)};
-  CHECK(scrydantic::encode(bound)->text == R"({"value":3})");
+  CHECK(schemacpp::encode(bound)->text == R"({"value":3})");
 }
 
 TEST_CASE("encoding reports a std::indirect left valueless by a move") {
@@ -1941,7 +1936,7 @@ TEST_CASE("encoding reports a std::indirect left valueless by a move") {
   const auto taken = std::move(boxed.renamed);
   REQUIRE(boxed.renamed.valueless_after_move());
 
-  const auto encoded = scrydantic::encode(boxed);
+  const auto encoded = schemacpp::encode(boxed);
   REQUIRE_FALSE(encoded);
   CHECK(encoded.error().message ==
         "$.renamed is a std::indirect left valueless by a move");
@@ -1963,7 +1958,7 @@ struct Category {
 
 // A linked list, which ends where its optional is disengaged.
 struct Chain {
-  [[= scrydantic::skip_null]] std::optional<std::indirect<Chain>> next;
+  [[= schemacpp::skip_null]] std::optional<std::indirect<Chain>> next;
   int value{};
 };
 
@@ -1981,17 +1976,17 @@ struct Employee {
 
 // A variant alternative of the shape Chain has, which makes the variant's own
 // conversions ask what Chain's do (decode_failed()).
-struct[[= scrydantic::tag{"link"}]] Link {
+struct[[= schemacpp::tag{"link"}]] Link {
   std::optional<std::indirect<Link>> next;
 };
 
-struct[[= scrydantic::tag{"end"}]] End {};
+struct[[= schemacpp::tag{"end"}]] End {};
 
 using Linked = std::variant<End, Link>;
 
 // A recursive type below a root that is not.
 struct Catalog {
-  [[= scrydantic::description{"The top category"}]] Category root;
+  [[= schemacpp::description{"The top category"}]] Category root;
   std::string title;
 };
 
@@ -2000,17 +1995,17 @@ struct Catalog {
 struct Negate;
 struct Sum;
 
-struct[[= scrydantic::tag{"literal"}]] Literal {
+struct[[= schemacpp::tag{"literal"}]] Literal {
   double value{};
 };
 
 using Expression = std::variant<Literal, Negate, Sum>;
 
-struct[[= scrydantic::tag{"negate"}]] Negate {
+struct[[= schemacpp::tag{"negate"}]] Negate {
   std::indirect<Expression> operand;
 };
 
-struct[[= scrydantic::tag{"sum"}]] Sum {
+struct[[= schemacpp::tag{"sum"}]] Sum {
   std::vector<Expression> terms;
 };
 
@@ -2040,13 +2035,13 @@ struct Shelves {
 // value, so its schema needs both of its forms as definitions.
 struct Folder;
 
-struct[[= scrydantic::tag{"file"}]] File {
+struct[[= schemacpp::tag{"file"}]] File {
   std::string name;
 };
 
 using Entry = std::variant<File, Folder>;
 
-struct[[= scrydantic::tag{"folder"}]] Folder {
+struct[[= schemacpp::tag{"folder"}]] Folder {
   std::vector<Entry> entries;
   std::vector<Folder> folders;
 };
@@ -2062,13 +2057,13 @@ struct Endless {
 
 // Decoding constructs skipped state too, so an eager edge through it is a cycle.
 struct SkippedEndless {
-  [[= scrydantic::skip]] std::indirect<SkippedEndless> next{};
+  [[= schemacpp::skip]] std::indirect<SkippedEndless> next{};
   int value{};
 };
 
 struct SkippedLazy {
-  [[= scrydantic::skip]] std::optional<std::indirect<SkippedLazy>> next{};
-  [[= scrydantic::skip]] std::shared_ptr<std::mutex> lock{};
+  [[= schemacpp::skip]] std::optional<std::indirect<SkippedLazy>> next{};
+  [[= schemacpp::skip]] std::shared_ptr<std::mutex> lock{};
   int value{};
 };
 
@@ -2090,7 +2085,7 @@ struct Wrapped;
 
 using WrappedFirst = std::variant<Wrapped, Literal>;
 
-struct[[= scrydantic::tag{"wrapped"}]] Wrapped {
+struct[[= schemacpp::tag{"wrapped"}]] Wrapped {
   std::indirect<WrappedFirst> inner;
 };
 
@@ -2190,8 +2185,8 @@ struct Sizes {
 
 // A recursive value that splices raw JSON.
 struct Noted {
-  [[= scrydantic::skip_null]] std::optional<std::indirect<Noted>> next;
-  scrydantic::Json note;
+  [[= schemacpp::skip_null]] std::optional<std::indirect<Noted>> next;
+  schemacpp::Json note;
 };
 
 } // namespace recursive
@@ -2215,7 +2210,7 @@ consteval std::string_view local_definition_diagnostic() {
   struct Holder {
     Local local;
   };
-  return scrydantic::supported_value_diagnostic<Holder>();
+  return schemacpp::supported_value_diagnostic<Holder>();
 }
 
 // A chain of `length` links, valued from `length - 1` at its head down to 0.
@@ -2257,60 +2252,60 @@ consteval std::string_view local_definition_diagnostic() {
 
 } // namespace
 
-static_assert(scrydantic::SupportedValue<recursive::Category>);
-static_assert(scrydantic::ToolArguments<recursive::Category>);
-static_assert(scrydantic::SupportedValue<recursive::Chain>);
-static_assert(scrydantic::SupportedValue<recursive::Team>);
-static_assert(scrydantic::SupportedValue<recursive::Employee>);
-static_assert(scrydantic::SupportedValue<recursive::Catalog>);
-static_assert(scrydantic::SupportedValue<recursive::Expression>);
-static_assert(scrydantic::SupportedValue<recursive::Forest>);
-static_assert(scrydantic::SupportedValue<recursive::Shelves>);
-static_assert(scrydantic::SupportedValue<recursive::Drive>);
-static_assert(scrydantic::SupportedValue<recursive::NoHalves>);
-static_assert(scrydantic::SupportedValue<recursive::Rows>);
-static_assert(scrydantic::SupportedValue<std::indirect<recursive::Chain>>);
+static_assert(schemacpp::SupportedValue<recursive::Category>);
+static_assert(schemacpp::ToolArguments<recursive::Category>);
+static_assert(schemacpp::SupportedValue<recursive::Chain>);
+static_assert(schemacpp::SupportedValue<recursive::Team>);
+static_assert(schemacpp::SupportedValue<recursive::Employee>);
+static_assert(schemacpp::SupportedValue<recursive::Catalog>);
+static_assert(schemacpp::SupportedValue<recursive::Expression>);
+static_assert(schemacpp::SupportedValue<recursive::Forest>);
+static_assert(schemacpp::SupportedValue<recursive::Shelves>);
+static_assert(schemacpp::SupportedValue<recursive::Drive>);
+static_assert(schemacpp::SupportedValue<recursive::NoHalves>);
+static_assert(schemacpp::SupportedValue<recursive::Rows>);
+static_assert(schemacpp::SupportedValue<std::indirect<recursive::Chain>>);
 
-static_assert(!scrydantic::SupportedValue<recursive::Endless>);
-static_assert(!scrydantic::Encodable<recursive::Endless>);
-static_assert(!scrydantic::Decodable<recursive::SkippedEndless>);
-static_assert(scrydantic::Encodable<recursive::SkippedEndless>);
-static_assert(scrydantic::Decodable<recursive::SkippedLazy>);
-static_assert(scrydantic::SupportedValue<recursive::SkippedLazy>);
+static_assert(!schemacpp::SupportedValue<recursive::Endless>);
+static_assert(!schemacpp::Encodable<recursive::Endless>);
+static_assert(!schemacpp::Decodable<recursive::SkippedEndless>);
+static_assert(schemacpp::Encodable<recursive::SkippedEndless>);
+static_assert(schemacpp::Decodable<recursive::SkippedLazy>);
+static_assert(schemacpp::SupportedValue<recursive::SkippedLazy>);
 static_assert(
-    mentions(scrydantic::decodable_diagnostic<recursive::SkippedEndless>(),
+    mentions(schemacpp::decodable_diagnostic<recursive::SkippedEndless>(),
              "recursive::SkippedEndless::next: recursive::SkippedEndless contains "
              "itself through no std::optional, std::vector, or variant alternative "
              "after the first, so default-constructing it, as decoding does, never "
              "ends"));
-static_assert(!scrydantic::SupportedValue<recursive::Ping>);
-static_assert(!scrydantic::SupportedValue<recursive::Halves>);
+static_assert(!schemacpp::SupportedValue<recursive::Ping>);
+static_assert(!schemacpp::SupportedValue<recursive::Halves>);
 // Encoding builds nothing, so a variant to encode may hold its later alternative.
-static_assert(!scrydantic::Decodable<recursive::WrappedFirst>);
-static_assert(scrydantic::Encodable<recursive::WrappedFirst>);
-static_assert(!scrydantic::Encodable<recursive::Ring>);
-static_assert(scrydantic::SupportedValue<recursive::Spins>);
-static_assert(scrydantic::SupportedValue<recursive::Spelled>);
+static_assert(!schemacpp::Decodable<recursive::WrappedFirst>);
+static_assert(schemacpp::Encodable<recursive::WrappedFirst>);
+static_assert(!schemacpp::Encodable<recursive::Ring>);
+static_assert(schemacpp::SupportedValue<recursive::Spins>);
+static_assert(schemacpp::SupportedValue<recursive::Spelled>);
 // Only a schema needs names: the rest of the codec takes these types.
 static_assert(sizeof(long) == sizeof(long long));
-static_assert(!scrydantic::SupportedValue<recursive::Tallies>);
-static_assert(scrydantic::Decodable<recursive::Tallies>);
-static_assert(!scrydantic::SupportedValue<recursive::Pointed>);
-static_assert(scrydantic::Decodable<recursive::Pointed>);
-static_assert(!scrydantic::SupportedValue<recursive::Scales>);
-static_assert(!scrydantic::SupportedValue<recursive::Sizes>);
+static_assert(!schemacpp::SupportedValue<recursive::Tallies>);
+static_assert(schemacpp::Decodable<recursive::Tallies>);
+static_assert(!schemacpp::SupportedValue<recursive::Pointed>);
+static_assert(schemacpp::Decodable<recursive::Pointed>);
+static_assert(!schemacpp::SupportedValue<recursive::Scales>);
+static_assert(!schemacpp::SupportedValue<recursive::Sizes>);
 // A recursive root needs no name of its own.
-static_assert(scrydantic::SupportedValue<recursive::Tagged<int*>>);
+static_assert(schemacpp::SupportedValue<recursive::Tagged<int*>>);
 // A Json payload has a schema, so a recursive type that holds one does too.
-static_assert(scrydantic::Encodable<recursive::Noted>);
-static_assert(scrydantic::SupportedValue<recursive::Noted>);
+static_assert(schemacpp::Encodable<recursive::Noted>);
+static_assert(schemacpp::SupportedValue<recursive::Noted>);
 
 // The diagnostics agree with the concepts for recursive types too.
-static_assert(scrydantic::supported_value_diagnostic<recursive::Category>().empty());
-static_assert(scrydantic::tool_arguments_diagnostic<recursive::Category>().empty());
-static_assert(scrydantic::decodable_diagnostic<recursive::Expression>().empty());
-static_assert(scrydantic::encodable_diagnostic<recursive::WrappedFirst>().empty());
-static_assert(scrydantic::encodable_diagnostic<recursive::Noted>().empty());
+static_assert(schemacpp::supported_value_diagnostic<recursive::Category>().empty());
+static_assert(schemacpp::tool_arguments_diagnostic<recursive::Category>().empty());
+static_assert(schemacpp::decodable_diagnostic<recursive::Expression>().empty());
+static_assert(schemacpp::encodable_diagnostic<recursive::WrappedFirst>().empty());
+static_assert(schemacpp::encodable_diagnostic<recursive::Noted>().empty());
 
 // keys_v and tags_v list the wire names of a recursive type as of any other type.
 static_assert(keys_are<recursive::Category>({"children", "name"}));
@@ -2320,44 +2315,44 @@ static_assert(tags_are<recursive::Expression>({"literal", "negate", "sum"}));
 static_assert(tags_are<recursive::Entry>({"file", "folder"}));
 
 static_assert(
-    mentions(scrydantic::supported_value_diagnostic<recursive::Endless>(),
+    mentions(schemacpp::supported_value_diagnostic<recursive::Endless>(),
              "recursive::Endless::next: recursive::Endless contains itself through no "
              "std::optional, std::vector, or variant alternative after the first, so "
              "default-constructing it, as decoding does, never ends"));
 static_assert(mentions(
-    scrydantic::encodable_diagnostic<recursive::Endless>(),
+    schemacpp::encodable_diagnostic<recursive::Endless>(),
     "recursive::Endless::next: recursive::Endless contains itself through no "
     "std::optional, std::vector, or variant, so every value of it is infinite or "
     "cyclic and cannot be JSON"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<recursive::Ping>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<recursive::Ping>(),
                        "recursive::Ping::pong.ping: recursive::Ping contains itself"));
 static_assert(
-    mentions(scrydantic::supported_value_diagnostic<recursive::Halves>(),
+    mentions(schemacpp::supported_value_diagnostic<recursive::Halves>(),
              "recursive::Halves::halves[]: recursive::Halves contains itself"));
 static_assert(
-    mentions(scrydantic::decodable_diagnostic<recursive::WrappedFirst>(),
+    mentions(schemacpp::decodable_diagnostic<recursive::WrappedFirst>(),
              "recursive::Wrapped::inner<recursive::Wrapped>: recursive::Wrapped "
              "contains itself through no std::optional, std::vector, or variant "
              "alternative after the first"));
-static_assert(mentions(scrydantic::encodable_diagnostic<recursive::Ring>(),
+static_assert(mentions(schemacpp::encodable_diagnostic<recursive::Ring>(),
                        "recursive::Ring::next: recursive::Ring contains itself through "
                        "no std::optional, std::vector, or variant"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<recursive::Tallies>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<recursive::Tallies>(),
                        "recursive::Tallies has the recursive types recursive::Tally<"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<recursive::Tallies>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<recursive::Tallies>(),
                        ", which both map to the schema definition name "
                        "\"recursive.Tally-int64\""));
-static_assert(mentions(scrydantic::supported_value_diagnostic<recursive::Pointed>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<recursive::Pointed>(),
                        "recursive::Pointed has the recursive type "
                        "recursive::Tagged<int*>, which no schema definition name can "
                        "spell: int* is not a type that a definition name spells"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<recursive::Scales>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<recursive::Scales>(),
                        ", which no schema definition name can spell: "));
-static_assert(mentions(scrydantic::supported_value_diagnostic<recursive::Scales>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<recursive::Scales>(),
                        " is not a constant that a definition name spells; an argument "
                        "constant must be an integer, a bool, or an enumerator"));
 static_assert(
-    mentions(scrydantic::supported_value_diagnostic<recursive::Sizes>(),
+    mentions(schemacpp::supported_value_diagnostic<recursive::Sizes>(),
              "recursive::Sizes has the recursive type recursive::Größe, which "
              "no schema definition name can spell: recursive::Größe has a "
              "name that is not ASCII letters, digits, and '_'"));
@@ -2366,72 +2361,72 @@ static_assert(mentions(local_definition_diagnostic(),
 
 // A recursive root refers to itself as "#", and keeps "type":"object" at the top.
 static_assert(
-    scrydantic::schema_v<recursive::Category> ==
+    schemacpp::schema_v<recursive::Category> ==
     R"({"additionalProperties":false,"properties":{"children":{"items":{"$ref":"#"},"type":"array"},"name":{"type":"string"}},"required":["children","name"],"type":"object"})");
-static_assert(scrydantic::input_schema_v<recursive::Category> ==
-              scrydantic::schema_v<recursive::Category>);
-static_assert(scrydantic::schema_v<std::indirect<recursive::Category>> ==
-              scrydantic::schema_v<recursive::Category>);
+static_assert(schemacpp::input_schema_v<recursive::Category> ==
+              schemacpp::schema_v<recursive::Category>);
+static_assert(schemacpp::schema_v<std::indirect<recursive::Category>> ==
+              schemacpp::schema_v<recursive::Category>);
 
 static_assert(
-    scrydantic::schema_v<recursive::Chain> ==
+    schemacpp::schema_v<recursive::Chain> ==
     R"({"additionalProperties":false,"properties":{"next":{"anyOf":[{"$ref":"#"},{"type":"null"}]},"value":{"default":0,"type":"integer"}},"required":[],"type":"object"})");
 
 // Below a root that is not recursive, the same type is a definition.
 static_assert(
-    scrydantic::schema_v<std::vector<recursive::Chain>> ==
+    schemacpp::schema_v<std::vector<recursive::Chain>> ==
     R"({"$defs":{"recursive.Chain":{"additionalProperties":false,"properties":{"next":{"anyOf":[{"$ref":"#/$defs/recursive.Chain"},{"type":"null"}]},"value":{"default":0,"type":"integer"}},"required":[],"type":"object"}},"items":{"$ref":"#/$defs/recursive.Chain"},"type":"array"})");
 
 static_assert(
-    scrydantic::schema_v<recursive::Team> ==
+    schemacpp::schema_v<recursive::Team> ==
     R"({"$defs":{"recursive.Employee":{"additionalProperties":false,"properties":{"leads":{"anyOf":[{"$ref":"#"},{"type":"null"}]},"name":{"type":"string"}},"required":["leads","name"],"type":"object"}},"additionalProperties":false,"properties":{"members":{"items":{"$ref":"#/$defs/recursive.Employee"},"type":"array"},"name":{"type":"string"}},"required":["members","name"],"type":"object"})");
 
 // A description stays beside the reference it describes.
 static_assert(
-    scrydantic::schema_v<recursive::Catalog> ==
+    schemacpp::schema_v<recursive::Catalog> ==
     R"({"$defs":{"recursive.Category":{"additionalProperties":false,"properties":{"children":{"items":{"$ref":"#/$defs/recursive.Category"},"type":"array"},"name":{"type":"string"}},"required":["children","name"],"type":"object"}},"additionalProperties":false,"properties":{"root":{"$ref":"#/$defs/recursive.Category","description":"The top category"},"title":{"type":"string"}},"required":["root","title"],"type":"object"})");
 
 // Only the alternatives that recurse are definitions; the leaf stays in place.
 static_assert(
-    scrydantic::schema_v<recursive::Expression> ==
+    schemacpp::schema_v<recursive::Expression> ==
     R"({"$defs":{"recursive.Negate":{"additionalProperties":false,"properties":{"operand":{"anyOf":[{"additionalProperties":false,"properties":{"type":{"enum":["literal"],"type":"string"},"value":{"default":0,"type":"number"}},"required":["type"],"type":"object"},{"$ref":"#/$defs/recursive.Negate"},{"$ref":"#/$defs/recursive.Sum"}]},"type":{"enum":["negate"],"type":"string"}},"required":["operand","type"],"type":"object"},"recursive.Sum":{"additionalProperties":false,"properties":{"terms":{"items":{"anyOf":[{"additionalProperties":false,"properties":{"type":{"enum":["literal"],"type":"string"},"value":{"default":0,"type":"number"}},"required":["type"],"type":"object"},{"$ref":"#/$defs/recursive.Negate"},{"$ref":"#/$defs/recursive.Sum"}]},"type":"array"},"type":{"enum":["sum"],"type":"string"}},"required":["terms","type"],"type":"object"}},"anyOf":[{"additionalProperties":false,"properties":{"type":{"enum":["literal"],"type":"string"},"value":{"default":0,"type":"number"}},"required":["type"],"type":"object"},{"$ref":"#/$defs/recursive.Negate"},{"$ref":"#/$defs/recursive.Sum"}]})");
 
 static_assert(
-    scrydantic::schema_v<recursive::Forest> ==
+    schemacpp::schema_v<recursive::Forest> ==
     R"({"$defs":{"recursive.Node-int32":{"additionalProperties":false,"properties":{"children":{"items":{"$ref":"#/$defs/recursive.Node-int32"},"type":"array"},"value":{"default":0,"type":"integer"}},"required":["children"],"type":"object"},"recursive.Node-string":{"additionalProperties":false,"properties":{"children":{"items":{"$ref":"#/$defs/recursive.Node-string"},"type":"array"},"value":{"default":"","type":"string"}},"required":["children"],"type":"object"}},"additionalProperties":false,"properties":{"numbers":{"items":{"$ref":"#/$defs/recursive.Node-int32"},"type":"array"},"words":{"anyOf":[{"$ref":"#/$defs/recursive.Node-string"},{"type":"null"}]}},"required":["numbers","words"],"type":"object"})");
 
 static_assert(
-    scrydantic::schema_v<recursive::Shelves> ==
+    schemacpp::schema_v<recursive::Shelves> ==
     R"({"$defs":{"recursive.Category":{"additionalProperties":false,"properties":{"children":{"items":{"$ref":"#/$defs/recursive.Category"},"type":"array"},"name":{"type":"string"}},"required":["children","name"],"type":"object"},"recursive.other.Category":{"additionalProperties":false,"properties":{"children":{"items":{"$ref":"#/$defs/recursive.other.Category"},"type":"array"}},"required":["children"],"type":"object"}},"additionalProperties":false,"properties":{"mine":{"$ref":"#/$defs/recursive.Category"},"theirs":{"$ref":"#/$defs/recursive.other.Category"}},"required":["mine","theirs"],"type":"object"})");
 
 static_assert(
-    scrydantic::schema_v<recursive::Drive> ==
+    schemacpp::schema_v<recursive::Drive> ==
     R"({"$defs":{"recursive.Folder":{"additionalProperties":false,"properties":{"entries":{"items":{"anyOf":[{"additionalProperties":false,"properties":{"name":{"type":"string"},"type":{"enum":["file"],"type":"string"}},"required":["name","type"],"type":"object"},{"$ref":"#/$defs/recursive.Folder"}]},"type":"array"},"folders":{"items":{"$ref":"#/$defs/recursive.Folder-untagged"},"type":"array"},"type":{"enum":["folder"],"type":"string"}},"required":["entries","folders","type"],"type":"object"},"recursive.Folder-untagged":{"additionalProperties":false,"properties":{"entries":{"items":{"anyOf":[{"additionalProperties":false,"properties":{"name":{"type":"string"},"type":{"enum":["file"],"type":"string"}},"required":["name","type"],"type":"object"},{"$ref":"#/$defs/recursive.Folder"}]},"type":"array"},"folders":{"items":{"$ref":"#/$defs/recursive.Folder-untagged"},"type":"array"}},"required":["entries","folders"],"type":"object"}},"additionalProperties":false,"properties":{"top":{"$ref":"#/$defs/recursive.Folder-untagged"}},"required":["top"],"type":"object"})");
 
 static_assert(
-    scrydantic::schema_v<Report> ==
+    schemacpp::schema_v<Report> ==
     R"({"$defs":{"anonymous.Outline":{"additionalProperties":false,"properties":{"sections":{"items":{"$ref":"#/$defs/anonymous.Outline"},"type":"array"}},"required":["sections"],"type":"object"}},"additionalProperties":false,"properties":{"outline":{"$ref":"#/$defs/anonymous.Outline"}},"required":["outline"],"type":"object"})");
 
 // The sign marker keeps Spin<1> and Spin<-1> apart.
 static_assert(
-    scrydantic::schema_v<recursive::Spins> ==
+    schemacpp::schema_v<recursive::Spins> ==
     R"({"$defs":{"recursive.Spin-1":{"additionalProperties":false,"properties":{"flipped":{"items":{"$ref":"#/$defs/recursive.Spin-minus1"},"type":"array"}},"required":["flipped"],"type":"object"},"recursive.Spin-minus1":{"additionalProperties":false,"properties":{"flipped":{"items":{"$ref":"#/$defs/recursive.Spin-1"},"type":"array"}},"required":["flipped"],"type":"object"}},"additionalProperties":false,"properties":{"up":{"$ref":"#/$defs/recursive.Spin-1"}},"required":["up"],"type":"object"})");
 
-static_assert(mentions(scrydantic::schema_v<recursive::Spelled>,
+static_assert(mentions(schemacpp::schema_v<recursive::Spelled>,
                        R"("$ref":"#/$defs/recursive.Grid-array-optional-uint8-2-)"
                        R"(minus2-columns-true-120")"));
 static_assert(mentions(
-    scrydantic::schema_v<recursive::Spelled>,
+    schemacpp::schema_v<recursive::Spelled>,
     R"("$ref":"#/$defs/recursive.Marked-variant-recursive.Literal-)"
     R"(recursive.Sum-indirect-double-vector-char-inplace_vector-bool-4-string-int64")"));
-static_assert(mentions(scrydantic::schema_v<recursive::Spelled>,
+static_assert(mentions(schemacpp::schema_v<recursive::Spelled>,
                        R"("$ref":"#/$defs/recursive.Outer-float.Inner")"));
-static_assert(mentions(scrydantic::schema_v<recursive::Spelled>,
+static_assert(mentions(schemacpp::schema_v<recursive::Spelled>,
                        R"("$ref":"#/$defs/recursive.Range-minus9223372036854775808-)"
                        R"(18446744073709551615")"));
 
-using PatchTree = recursive::Node<scrydantic::patch_t<recursive::Literal>>;
-static_assert(mentions(scrydantic::schema_v<std::vector<PatchTree>>,
+using PatchTree = recursive::Node<schemacpp::patch_t<recursive::Literal>>;
+static_assert(mentions(schemacpp::schema_v<std::vector<PatchTree>>,
                        R"("$ref":"#/$defs/recursive.Node-patch-recursive.Literal")"));
 
 TEST_CASE("a recursive tree round trips and reports failures deep inside it") {
@@ -2441,7 +2436,7 @@ TEST_CASE("a recursive tree round trips and reports failures deep inside it") {
   REQUIRE(decoded);
   REQUIRE(decoded->children.size() == 1);
   CHECK(decoded->children[0].children[0].name == "c");
-  CHECK(scrydantic::encode(*decoded)->text == text);
+  CHECK(schemacpp::encode(*decoded)->text == text);
 
   auto failed = decode_text<recursive::Category>(
       R"({"children":[{"children":[{"children":[],"name":7}],"name":"b"}],"name":"a"})");
@@ -2493,7 +2488,7 @@ TEST_CASE("a linked list ends at a disengaged optional, which skip_null omits") 
       .value = 1,
   };
   const auto text = std::string{R"({"next":{"value":2},"value":1})"};
-  CHECK(scrydantic::encode(chain)->text == text);
+  CHECK(schemacpp::encode(chain)->text == text);
 
   const auto decoded = decode_text<recursive::Chain>(text);
   REQUIRE(decoded);
@@ -2516,7 +2511,7 @@ TEST_CASE("mutually recursive aggregates round trip") {
   REQUIRE(decoded);
   REQUIRE(decoded->members[0].leads.has_value());
   CHECK((*decoded->members[0].leads)->members[0].name == "b");
-  CHECK(scrydantic::encode(*decoded)->text == text);
+  CHECK(schemacpp::encode(*decoded)->text == text);
 
   const auto failed = decode_text<recursive::Team>(
       R"({"members":[{"leads":{"members":[{"leads":null,"name":1}],"name":"t"},)"
@@ -2538,7 +2533,7 @@ TEST_CASE("a recursive tagged variant decodes by tag at every depth") {
   CHECK(std::get<recursive::Literal>(sum.terms[0]).value == 1.0);
   CHECK(std::get<recursive::Literal>(*std::get<recursive::Negate>(sum.terms[1]).operand)
             .value == 2.0);
-  CHECK(scrydantic::encode(*decoded)->text == text);
+  CHECK(schemacpp::encode(*decoded)->text == text);
 
   auto failed = decode_text<recursive::Expression>(
       R"({"operand":{"terms":[{"type":"literal"},{"type":"product"}],"type":"sum"},)"
@@ -2559,7 +2554,7 @@ TEST_CASE("each specialization of a recursive template recurses on its own") {
   REQUIRE(decoded);
   CHECK(decoded->numbers[0].children[0].value == 2);
   CHECK(decoded->words->value == "w");
-  CHECK(scrydantic::encode(*decoded)->text == text);
+  CHECK(schemacpp::encode(*decoded)->text == text);
 
   const auto failed = decode_text<recursive::Forest>(
       R"({"numbers":[{"children":[{"children":[],"value":"2"}],"value":1}],"words":null})");
@@ -2573,8 +2568,8 @@ TEST_CASE("recursion nests as deep as the parser reads and no deeper") {
   const auto deepest = chain_text(256);
   const auto decoded = decode_text<recursive::Chain>(deepest);
   REQUIRE(decoded);
-  CHECK(scrydantic::encode(*decoded)->text == deepest);
-  CHECK(scrydantic::encode(chain_of(256))->text == deepest);
+  CHECK(schemacpp::encode(*decoded)->text == deepest);
+  CHECK(schemacpp::encode(chain_of(256))->text == deepest);
 
   std::string path = "$";
   for (std::size_t link = 1; link < 256; ++link) {
@@ -2591,7 +2586,7 @@ TEST_CASE("recursion nests as deep as the parser reads and no deeper") {
   // The 257th object opens after 256 openings of `{"next":`, eight bytes each.
   CHECK(too_deep.error().message ==
         "JSON text is not valid JSON: nesting deeper than 256 at line 1, column 2049");
-  const auto encoded = scrydantic::encode(chain_of(257));
+  const auto encoded = schemacpp::encode(chain_of(257));
   REQUIRE_FALSE(encoded);
   CHECK(encoded.error().message ==
         path + ".next is an array or object nested more than 256 deep, so the value "
@@ -2604,18 +2599,18 @@ TEST_CASE("encode_verbatim() writes a recursive value as encode() does") {
       .operand = std::indirect<recursive::Expression>(recursive::Expression{
           recursive::Sum{.terms = {recursive::Literal{.value = 1e-7}}}}),
   }};
-  CHECK(scrydantic::encode_verbatim(expression)->text ==
+  CHECK(schemacpp::encode_verbatim(expression)->text ==
         R"({"operand":{"terms":[{"type":"literal","value":1e-07}],"type":"sum"},)"
         R"("type":"negate"})");
-  CHECK(scrydantic::encode(expression)->text ==
+  CHECK(schemacpp::encode(expression)->text ==
         R"({"operand":{"terms":[{"type":"literal","value":1E-7}],"type":"sum"},)"
         R"("type":"negate"})");
   CHECK(spelling_mismatch(expression) == std::nullopt);
 
   // Both spellings stop at the same depth, with the same failure.
-  CHECK(scrydantic::encode_verbatim(chain_of(256))->text == chain_text(256));
-  const auto encoded = scrydantic::encode(chain_of(257));
-  const auto verbatim = scrydantic::encode_verbatim(chain_of(257));
+  CHECK(schemacpp::encode_verbatim(chain_of(256))->text == chain_text(256));
+  const auto encoded = schemacpp::encode(chain_of(257));
+  const auto verbatim = schemacpp::encode_verbatim(chain_of(257));
   REQUIRE_FALSE(encoded);
   REQUIRE_FALSE(verbatim);
   CHECK(verbatim.error().message == encoded.error().message);
@@ -2628,21 +2623,21 @@ TEST_CASE("payloads in a recursive value count toward its nesting") {
           .next = std::nullopt, .note = {.text = R"({"b": 2, "a": 1.50})"}}),
       .note = {.text = "[ 1 ]"},
   };
-  CHECK(scrydantic::encode_verbatim(noted)->text ==
+  CHECK(schemacpp::encode_verbatim(noted)->text ==
         R"({"next":{"note":{"b": 2, "a": 1.50}},"note":[ 1 ]})");
-  CHECK(scrydantic::encode(noted)->text ==
+  CHECK(schemacpp::encode(noted)->text ==
         R"({"next":{"note":{"a":1.5,"b":2}},"note":[1]})");
 
   // 256 links nest 256 objects, which the writer accepts. A payload that is an
   // array in the last link is one level more than the text may nest.
-  CHECK(scrydantic::encode(noted_chain(256, "0")));
-  CHECK(scrydantic::encode_verbatim(noted_chain(256, "0")));
+  CHECK(schemacpp::encode(noted_chain(256, "0")));
+  CHECK(schemacpp::encode_verbatim(noted_chain(256, "0")));
   constexpr std::string_view reason =
       "the value nests arrays and objects more than 256 deep, so it cannot be JSON";
-  const auto encoded = scrydantic::encode(noted_chain(256, "[0]"));
+  const auto encoded = schemacpp::encode(noted_chain(256, "[0]"));
   REQUIRE_FALSE(encoded);
   CHECK(encoded.error().message == reason);
-  const auto verbatim = scrydantic::encode_verbatim(noted_chain(256, "[0]"));
+  const auto verbatim = schemacpp::encode_verbatim(noted_chain(256, "[0]"));
   REQUIRE_FALSE(verbatim);
   CHECK(verbatim.error().message == reason);
 }
@@ -2726,10 +2721,10 @@ struct Tally {
 
   template <typename Type> void encode(const Type& value) {
     for (const auto& result :
-         {scrydantic::encode(value), scrydantic::encode_verbatim(value)}) {
+         {schemacpp::encode(value), schemacpp::encode_verbatim(value)}) {
       if (!result) {
         ++refused;
-      } else if (++accepted; !scrydantic::is_valid_json(result->text)) {
+      } else if (++accepted; !schemacpp::is_valid_json(result->text)) {
         CAPTURE(result->text);
         FAIL_CHECK("an encoder wrote text that the parser does not read");
       }
@@ -2755,19 +2750,19 @@ TEST_CASE("whatever the encoders write, the parser reads") {
 
 TEST_CASE("unknown member issues retain decoded keys and point to the owning object") {
   struct Renamed {
-    [[= scrydantic::name{"token"}]] int id{};
+    [[= schemacpp::name{"token"}]] int id{};
   };
   struct Record {
-    [[= scrydantic::flatten]] Renamed joined;
+    [[= schemacpp::flatten]] Renamed joined;
   };
   struct Request {
-    [[= scrydantic::name{"a/b~c"}]] std::vector<Record> rows;
+    [[= schemacpp::name{"a/b~c"}]] std::vector<Record> rows;
   };
   const auto error = [] {
-    auto view = scrydantic::JsonView::parse(
+    auto view = schemacpp::JsonView::parse(
         R"({"a/b~c":[{},{"":0,"id":1,"a\u0000.\"/~星":2,"token":"bad"}]})");
     REQUIRE(view);
-    auto failed = scrydantic::decode<Request>(*view);
+    auto failed = schemacpp::decode<Request>(*view);
     REQUIRE_FALSE(failed);
     return failed.error();
   }();
@@ -2776,20 +2771,20 @@ TEST_CASE("unknown member issues retain decoded keys and point to the owning obj
   CHECK(error.issues[1].unknown_key == std::string{"a\0.\"/~星", 9});
   CHECK(error.issues[2].unknown_key == "id");
   for (const auto& issue : error.issues) {
-    if (issue.kind == scrydantic::IssueKind::unknown_member) {
+    if (issue.kind == schemacpp::IssueKind::unknown_member) {
       REQUIRE(issue.unknown_key.has_value());
-      CHECK(scrydantic::json_pointer(issue.path) == "/a~1b~0c/1");
+      CHECK(schemacpp::json_pointer(issue.path) == "/a~1b~0c/1");
       CHECK(issue.reason == "contains unknown member " +
-                                scrydantic::escape_json_string(*issue.unknown_key));
+                                schemacpp::escape_json_string(*issue.unknown_key));
     } else {
       CHECK_FALSE(issue.unknown_key);
-      CHECK(scrydantic::json_pointer(issue.path) == "/a~1b~0c/1/token");
+      CHECK(schemacpp::json_pointer(issue.path) == "/a~1b~0c/1/token");
     }
   }
 }
 
 namespace protocol_literals {
-using scrydantic::literal;
+using schemacpp::literal;
 using Version = literal<"2.0">;
 using Revision = literal<2>;
 using Enabled = literal<true>;
@@ -2801,23 +2796,23 @@ struct Request {
 };
 
 static_assert(Version::value == "2.0" && Revision::value == 2 && Enabled::value);
-static_assert(scrydantic::schema_v<Version> == R"({"const":"2.0","type":"string"})");
-static_assert(scrydantic::schema_v<Revision> == R"({"const":2,"type":"integer"})");
-static_assert(scrydantic::schema_v<Enabled> == R"({"const":true,"type":"boolean"})");
+static_assert(schemacpp::schema_v<Version> == R"({"const":"2.0","type":"string"})");
+static_assert(schemacpp::schema_v<Revision> == R"({"const":2,"type":"integer"})");
+static_assert(schemacpp::schema_v<Enabled> == R"({"const":true,"type":"boolean"})");
 static_assert(
-    scrydantic::schema_v<Request> ==
+    schemacpp::schema_v<Request> ==
     R"({"additionalProperties":false,"properties":{"enabled":{"const":true,"default":true,"type":"boolean"},"jsonrpc":{"const":"2.0","type":"string"},"revision":{"const":2,"default":2,"type":"integer"}},"required":["jsonrpc"],"type":"object"})");
-static_assert(!scrydantic::SupportedValue<std::variant<Version, std::string>>);
+static_assert(!schemacpp::SupportedValue<std::variant<Version, std::string>>);
 
-[[= scrydantic::tool{"Check the request"}]] inline Enabled check(Request) { return {}; }
+[[= schemacpp::tool{"Check the request"}]] inline Enabled check(Request) { return {}; }
 } // namespace protocol_literals
 
 TEST_CASE("literals round trip at roots, variants, patches and tools") {
   using namespace protocol_literals;
   const auto check_rt = []<typename T>(const std::string_view expected) {
-    CHECK(scrydantic::encode(T{})->text == expected);
-    CHECK(scrydantic::decode<T>(expected));
-    CHECK(scrydantic::validate(T{}));
+    CHECK(schemacpp::encode(T{})->text == expected);
+    CHECK(schemacpp::decode<T>(expected));
+    CHECK(schemacpp::validate(T{}));
   };
   check_rt.template operator()<Version>(R"("2.0")");
   check_rt.template operator()<Revision>("2");
@@ -2829,66 +2824,65 @@ TEST_CASE("literals round trip at roots, variants, patches and tools") {
       "-9223372036854775808");
   check_rt.template operator()<literal<std::numeric_limits<std::uint64_t>::max()>>(
       "18446744073709551615");
-  CHECK_FALSE(scrydantic::decode<Revision>("3"));
-  CHECK_FALSE(scrydantic::decode<Enabled>("false"));
-  CHECK_FALSE(scrydantic::decode<Enabled>("1"));
-  CHECK_FALSE(scrydantic::decode<Version>("2"));
+  CHECK_FALSE(schemacpp::decode<Revision>("3"));
+  CHECK_FALSE(schemacpp::decode<Enabled>("false"));
+  CHECK_FALSE(schemacpp::decode<Enabled>("1"));
+  CHECK_FALSE(schemacpp::decode<Version>("2"));
 
   using Choice = std::variant<Enabled, Revision, Version>;
-  CHECK(scrydantic::decode<Choice>(R"("2.0")"));
-  CHECK(scrydantic::decode<Choice>("2"));
-  CHECK(scrydantic::decode<Choice>("true"));
-  CHECK_FALSE(scrydantic::decode<Choice>("1"));
+  CHECK(schemacpp::decode<Choice>(R"("2.0")"));
+  CHECK(schemacpp::decode<Choice>("2"));
+  CHECK(schemacpp::decode<Choice>("true"));
+  CHECK_FALSE(schemacpp::decode<Choice>("1"));
 
-  const auto tools = scrydantic::bind<^^protocol_literals::check>();
+  const auto tools = schemacpp::bind<^^protocol_literals::check>();
   REQUIRE(tools.size() == 1);
-  CHECK(tools[0].input_schema.text == scrydantic::schema_v<Request>);
-  CHECK(tools[0].output_schema->text == scrydantic::schema_v<Enabled>);
+  CHECK(tools[0].input_schema.text == schemacpp::schema_v<Request>);
+  CHECK(tools[0].output_schema->text == schemacpp::schema_v<Enabled>);
   CHECK(tools[0].invoke(R"({"jsonrpc":"2.0"})")->text == "true");
   const auto rejected = tools[0].invoke(R"({"jsonrpc":"1.0"})");
   REQUIRE_FALSE(rejected);
   CHECK(rejected.error().message == R"($.jsonrpc must equal "2.0")");
-  CHECK(rejected.error().issues[0].kind == scrydantic::IssueKind::violated_constraint);
-  CHECK_FALSE(scrydantic::decode<scrydantic::patch_t<Request>>(R"({"revision":3})"));
-  CHECK(scrydantic::decode<scrydantic::patch_t<Request>>(R"({"revision":2})"));
+  CHECK(rejected.error().issues[0].kind == schemacpp::IssueKind::violated_constraint);
+  CHECK_FALSE(schemacpp::decode<schemacpp::patch_t<Request>>(R"({"revision":3})"));
+  CHECK(schemacpp::decode<schemacpp::patch_t<Request>>(R"({"revision":2})"));
 }
 
 TEST_CASE("a literal reports a wrong type or a different constant consistently") {
   using namespace protocol_literals;
-  const auto expect = [](const auto& decoded, const scrydantic::IssueKind kind,
+  const auto expect = [](const auto& decoded, const schemacpp::IssueKind kind,
                          const std::string_view message) {
     REQUIRE_FALSE(decoded);
     REQUIRE(decoded.error().issues.size() == 1);
     CHECK(decoded.error().issues[0].kind == kind);
     CHECK(decoded.error().message == message);
   };
-  using enum scrydantic::IssueKind;
-  expect(scrydantic::decode<Version>("2"), wrong_type, "$ must be a string");
-  expect(scrydantic::decode<Version>(R"("1.0")"), violated_constraint,
+  using enum schemacpp::IssueKind;
+  expect(schemacpp::decode<Version>("2"), wrong_type, "$ must be a string");
+  expect(schemacpp::decode<Version>(R"("1.0")"), violated_constraint,
          R"($ must equal "2.0")");
-  expect(scrydantic::decode<Revision>(R"("2")"), wrong_type, "$ must be an integer");
-  expect(scrydantic::decode<Revision>("2.5"), wrong_type, "$ must be an integer");
-  expect(scrydantic::decode<Revision>("3"), violated_constraint, "$ must equal 2");
-  expect(scrydantic::decode<Enabled>("1"), wrong_type, "$ must be a boolean");
-  expect(scrydantic::decode<Enabled>("false"), violated_constraint,
-         "$ must equal true");
+  expect(schemacpp::decode<Revision>(R"("2")"), wrong_type, "$ must be an integer");
+  expect(schemacpp::decode<Revision>("2.5"), wrong_type, "$ must be an integer");
+  expect(schemacpp::decode<Revision>("3"), violated_constraint, "$ must equal 2");
+  expect(schemacpp::decode<Enabled>("1"), wrong_type, "$ must be a boolean");
+  expect(schemacpp::decode<Enabled>("false"), violated_constraint, "$ must equal true");
 
   // The C++ width of the constant never shows through as a range limit.
   using Short = literal<std::int16_t{2}>;
-  expect(scrydantic::decode<Short>("70000"), violated_constraint, "$ must equal 2");
-  expect(scrydantic::decode<Revision>("5000000000"), violated_constraint,
+  expect(schemacpp::decode<Short>("70000"), violated_constraint, "$ must equal 2");
+  expect(schemacpp::decode<Revision>("5000000000"), violated_constraint,
          "$ must equal 2");
-  expect(scrydantic::decode<Revision>("-18446744073709551615"), wrong_type,
+  expect(schemacpp::decode<Revision>("-18446744073709551615"), wrong_type,
          "$ must be an integer");
-  expect(scrydantic::decode<literal<std::numeric_limits<std::uint64_t>::max()>>("-1"),
+  expect(schemacpp::decode<literal<std::numeric_limits<std::uint64_t>::max()>>("-1"),
          violated_constraint, "$ must equal 18446744073709551615");
 
-  constexpr scrydantic::DecodeOptions coerce{.coerce_scalars = true};
-  CHECK(scrydantic::decode<Revision>(R"("2")", coerce));
-  CHECK(scrydantic::decode<Short>(R"("2")", coerce));
-  expect(scrydantic::decode<Short>(R"("70000")", coerce), violated_constraint,
+  constexpr schemacpp::DecodeOptions coerce{.coerce_scalars = true};
+  CHECK(schemacpp::decode<Revision>(R"("2")", coerce));
+  CHECK(schemacpp::decode<Short>(R"("2")", coerce));
+  expect(schemacpp::decode<Short>(R"("70000")", coerce), violated_constraint,
          "$ must equal 2");
-  expect(scrydantic::decode<Short>(R"("x")", coerce), wrong_type,
+  expect(schemacpp::decode<Short>(R"("x")", coerce), wrong_type,
          "$ must be an integer");
 }
 
@@ -2896,41 +2890,41 @@ TEST_CASE("an integer literal beside a floating alternative falls back on any ot
           "integer") {
   using namespace protocol_literals;
   using Choice = std::variant<Revision, double>;
-  static_assert(scrydantic::SupportedValue<Choice>);
-  const auto exact = scrydantic::decode<Choice>("2");
+  static_assert(schemacpp::SupportedValue<Choice>);
+  const auto exact = schemacpp::decode<Choice>("2");
   REQUIRE(exact);
   CHECK(std::holds_alternative<Revision>(*exact));
-  const auto fraction = scrydantic::decode<Choice>("2.5");
+  const auto fraction = schemacpp::decode<Choice>("2.5");
   REQUIRE(fraction);
   CHECK(*exact != *fraction);
   CHECK(std::get<double>(*fraction) == 2.5);
-  const auto other = scrydantic::decode<Choice>("3");
+  const auto other = schemacpp::decode<Choice>("3");
   REQUIRE(other);
   CHECK(std::get<double>(*other) == 3.0);
-  const auto huge = scrydantic::decode<Choice>("18446744073709551615");
+  const auto huge = schemacpp::decode<Choice>("18446744073709551615");
   REQUIRE(huge);
   CHECK(std::holds_alternative<double>(*huge));
 
-  constexpr scrydantic::DecodeOptions coerce{.coerce_scalars = true};
-  const auto quoted = scrydantic::decode<Choice>(R"("2")", coerce);
+  constexpr schemacpp::DecodeOptions coerce{.coerce_scalars = true};
+  const auto quoted = schemacpp::decode<Choice>(R"("2")", coerce);
   REQUIRE(quoted);
   CHECK(std::holds_alternative<Revision>(*quoted));
-  const auto quoted_other = scrydantic::decode<Choice>(R"("3")", coerce);
+  const auto quoted_other = schemacpp::decode<Choice>(R"("3")", coerce);
   REQUIRE(quoted_other);
   CHECK(std::get<double>(*quoted_other) == 3.0);
-  CHECK_FALSE(scrydantic::decode<Choice>(R"("2")"));
+  CHECK_FALSE(schemacpp::decode<Choice>(R"("2")"));
 
   // Without a floating alternative, a different integer is still rejected.
   using Exact = std::variant<Revision, Version>;
-  CHECK_FALSE(scrydantic::decode<Exact>("3"));
+  CHECK_FALSE(schemacpp::decode<Exact>("3"));
 }
 
 namespace encode_into_cases {
 struct Event {
   std::string label;
-  scrydantic::Json payload;
+  schemacpp::Json payload;
 };
-struct[[ = scrydantic::skip_null, = scrydantic::tag{"event"} ]] SparseEvent {
+struct[[ = schemacpp::skip_null, = schemacpp::tag{"event"} ]] SparseEvent {
   std::optional<int> a;
   std::optional<int> z;
 };
@@ -2942,13 +2936,13 @@ struct DeepNode {
 TEST_CASE("encode_pretty indents canonical model and raw JSON output") {
   using encode_into_cases::Event;
   const Event event{.label = "Ada", .payload = {.text = R"({"z":[],"a":1.50})"}};
-  const auto pretty = scrydantic::encode_pretty(event);
+  const auto pretty = schemacpp::encode_pretty(event);
   REQUIRE(pretty);
   CHECK(pretty->text == "{\n  \"label\": \"Ada\",\n  \"payload\": {\n    \"a\": 1.5,\n "
                         "   \"z\": []\n  }\n}");
-  CHECK(scrydantic::compact_json(pretty->text) == scrydantic::encode(event)->text);
-  CHECK(scrydantic::encode_pretty(std::vector{1, 2}, 4)->text == "[\n    1,\n    2\n]");
-  CHECK(scrydantic::encode_pretty(Event{.label = "", .payload = {.text = "{"}})
+  CHECK(schemacpp::compact_json(pretty->text) == schemacpp::encode(event)->text);
+  CHECK(schemacpp::encode_pretty(std::vector{1, 2}, 4)->text == "[\n    1,\n    2\n]");
+  CHECK(schemacpp::encode_pretty(Event{.label = "", .payload = {.text = "{"}})
             .error()
             .message == "$.payload is not valid JSON");
 }
@@ -2960,15 +2954,15 @@ TEST_CASE("encode_into preserves spellings, tag placement and error rollback") {
   std::string buffer{"["};
   buffer.reserve(256);
   const auto capacity = buffer.capacity();
-  REQUIRE(scrydantic::encode_into(event, buffer));
+  REQUIRE(schemacpp::encode_into(event, buffer));
   buffer += ',';
-  REQUIRE(scrydantic::encode_verbatim_into(event, buffer));
+  REQUIRE(schemacpp::encode_verbatim_into(event, buffer));
   buffer += ']';
-  CHECK(buffer == "[" + scrydantic::encode(event)->text + "," +
-                      scrydantic::encode_verbatim(event)->text + "]");
+  CHECK(buffer == "[" + schemacpp::encode(event)->text + "," +
+                      schemacpp::encode_verbatim(event)->text + "]");
   buffer.clear();
-  REQUIRE(scrydantic::encode_into(event, buffer));
-  CHECK(buffer == scrydantic::encode(event)->text);
+  REQUIRE(schemacpp::encode_into(event, buffer));
+  CHECK(buffer == schemacpp::encode(event)->text);
   CHECK(buffer.capacity() == capacity);
 
   struct SparseCase {
@@ -2983,18 +2977,18 @@ TEST_CASE("encode_into preserves spellings, tag placement and error rollback") {
            SparseCase{{1, 2}, R"({"a":1,"z":2})", R"({"a":1,"type":"event","z":2})"},
        }) {
     buffer.clear();
-    REQUIRE(scrydantic::encode_into(sparse, buffer));
+    REQUIRE(schemacpp::encode_into(sparse, buffer));
     CHECK(buffer == plain);
     buffer.clear();
-    REQUIRE(scrydantic::encode_into(std::variant<SparseEvent>{sparse}, buffer));
+    REQUIRE(schemacpp::encode_into(std::variant<SparseEvent>{sparse}, buffer));
     CHECK(buffer == tagged);
   }
 
   const auto check_rollback = [](const auto& value, const std::string_view message) {
     for (const bool verbatim : {false, true}) {
       std::string out{"prefix"};
-      const auto status = verbatim ? scrydantic::encode_verbatim_into(value, out)
-                                   : scrydantic::encode_into(value, out);
+      const auto status = verbatim ? schemacpp::encode_verbatim_into(value, out)
+                                   : schemacpp::encode_into(value, out);
       REQUIRE_FALSE(status);
       CHECK(out == "prefix");
       CHECK(status.error().message == message);
@@ -3010,7 +3004,7 @@ TEST_CASE("encode_into preserves spellings, tag placement and error rollback") {
       "the value holds a string that is not valid UTF-8, so it cannot be JSON");
   check_rollback(Event{.label = "e", .payload = {.text = "[42"}},
                  "$.payload is not valid JSON");
-  const auto depth = scrydantic::max_json_depth;
+  const auto depth = schemacpp::max_json_depth;
   check_rollback(
       Event{.label = "e",
             .payload = {.text = std::string(depth, '[') + std::string(depth, ']')}},
@@ -3028,12 +3022,12 @@ TEST_CASE("encode_into preserves spellings, tag placement and error rollback") {
 TEST_CASE("encode_into handles aliased strings, views and raw JSON buffers") {
   using encode_into_cases::Event;
   std::string self{"short"};
-  REQUIRE(scrydantic::encode_into(self, self));
+  REQUIRE(schemacpp::encode_into(self, self));
   CHECK(self == R"(short"short")");
   Event aliased{.label = std::string(100, 'x'), .payload = {.text = "[ 1 ]"}};
   const auto expected_alias =
-      aliased.payload.text + scrydantic::encode_verbatim(aliased)->text;
-  REQUIRE(scrydantic::encode_verbatim_into(aliased, aliased.payload.text));
+      aliased.payload.text + schemacpp::encode_verbatim(aliased)->text;
+  REQUIRE(schemacpp::encode_verbatim_into(aliased, aliased.payload.text));
   CHECK(aliased.payload.text == expected_alias);
   struct Borrowed {
     std::string first;
@@ -3042,15 +3036,15 @@ TEST_CASE("encode_into handles aliased strings, views and raw JSON buffers") {
   std::string buf(64, 'a');
   const Borrowed borrowed{.first = std::string(128, 'x'),
                           .last = {std::string_view{buf}.substr(3, 42)}};
-  const auto appended = buf + scrydantic::encode(borrowed)->text;
-  REQUIRE(scrydantic::encode_into(borrowed, buf));
+  const auto appended = buf + schemacpp::encode(borrowed)->text;
+  REQUIRE(schemacpp::encode_into(borrowed, buf));
   CHECK(buf == appended);
-  struct[[= scrydantic::transparent]] Label {
+  struct[[= schemacpp::transparent]] Label {
     std::string_view text;
   };
   std::string name{"Ada"};
-  REQUIRE(scrydantic::encode_into(std::map<std::string, Label>{{"label", Label{name}}},
-                                  name));
+  REQUIRE(schemacpp::encode_into(std::map<std::string, Label>{{"label", Label{name}}},
+                                 name));
   CHECK(name == R"(Ada{"label":"Ada"})");
   // A flat map's key storage survives the move, so a caller can still hold
   // the destination as a reference to one of its keys.
@@ -3060,17 +3054,17 @@ TEST_CASE("encode_into handles aliased strings, views and raw JSON buffers") {
     std::flat_map<std::string, int> keyed(std::sorted_unique, std::move(keys),
                                           std::vector<int>{1});
     REQUIRE(std::addressof(keyed.keys().front()) == std::addressof(key));
-    const auto separate = verbatim ? scrydantic::encode_verbatim(keyed)->text
-                                   : scrydantic::encode(keyed)->text;
+    const auto separate = verbatim ? schemacpp::encode_verbatim(keyed)->text
+                                   : schemacpp::encode(keyed)->text;
     const auto prefixed = key + separate;
-    const auto status = verbatim ? scrydantic::encode_verbatim_into(keyed, key)
-                                 : scrydantic::encode_into(keyed, key);
+    const auto status = verbatim ? schemacpp::encode_verbatim_into(keyed, key)
+                                 : schemacpp::encode_into(keyed, key);
     REQUIRE(status);
     CHECK(key == prefixed);
     CHECK(key == R"(x{"x":1})");
   }
-  scrydantic::Json bad_alias{.text = "[1"};
-  const auto bad_status = scrydantic::encode_into(bad_alias, bad_alias.text);
+  schemacpp::Json bad_alias{.text = "[1"};
+  const auto bad_status = schemacpp::encode_into(bad_alias, bad_alias.text);
   REQUIRE_FALSE(bad_status);
   CHECK(bad_alias.text == "[1");
   CHECK(bad_status.error().message == "$ is not valid JSON");

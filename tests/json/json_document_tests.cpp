@@ -1,4 +1,4 @@
-// The documented decisions of Scrydantic's JSON core (src/json/document.hpp), one
+// The documented decisions of schemacpp's JSON core (src/json/document.hpp), one
 // case each. The golden fixtures cover the same ground by the thousand; these
 // name the rules.
 
@@ -10,15 +10,15 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
-#include <scrydantic/json.hpp>
+#include <schemacpp/json.hpp>
 #include <string>
 #include <string_view>
 #include <utility>
 
 namespace {
 
-namespace json = scrydantic::detail::json;
-using scrydantic::JsonKind;
+namespace json = schemacpp::detail::json;
+using schemacpp::JsonKind;
 
 [[nodiscard]] json::Document parse_ok(const std::string_view text) {
   auto parsed = json::parse(text);

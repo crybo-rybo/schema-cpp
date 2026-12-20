@@ -16,7 +16,7 @@
 #include <limits>
 #include <map>
 #include <optional>
-#include <scrydantic/scrydantic.hpp>
+#include <schemacpp/schemacpp.hpp>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -26,8 +26,8 @@
 
 namespace {
 
-using scrydantic::IssueKind;
-using scrydantic::Json;
+using schemacpp::IssueKind;
+using schemacpp::Json;
 
 struct Scores {
   std::map<std::string, int> by_player;
@@ -59,8 +59,7 @@ using Folded = std::map<std::string, int, IgnoringCase>;
 
 // Every place a map can stand in a model.
 struct Places {
-  [[= scrydantic::description{"Players by name"}]] std::map<std::string, Player>
-      players;
+  [[= schemacpp::description{"Players by name"}]] std::map<std::string, Player> players;
   std::optional<std::map<std::string, bool>> flags;
   std::vector<std::map<std::string, std::string>> rows;
   std::map<std::string, std::vector<std::int32_t>> series;
@@ -70,7 +69,7 @@ struct Places {
   bool operator==(const Places&) const = default;
 };
 
-struct[[= scrydantic::skip_null]] Labelled {
+struct[[= schemacpp::skip_null]] Labelled {
   std::optional<std::map<std::string, std::string>> labels;
 };
 
@@ -82,27 +81,27 @@ struct Ratios {
   std::map<std::string, double> by_name;
 };
 
-struct[[= scrydantic::tag{"circle"}]] Circle {
+struct[[= schemacpp::tag{"circle"}]] Circle {
   double radius{};
 };
 
-struct[[= scrydantic::tag{"square"}]] Square {
+struct[[= schemacpp::tag{"square"}]] Square {
   double side{};
 };
 
-scrydantic::Status holds_a_default(const std::map<std::string, std::string>& settings) {
+schemacpp::Status holds_a_default(const std::map<std::string, std::string>& settings) {
   return settings.contains("default")
-             ? scrydantic::Status{}
-             : std::unexpected(scrydantic::rejection("must have a default entry"));
+             ? schemacpp::Status{}
+             : std::unexpected(schemacpp::rejection("must have a default entry"));
 }
 
 struct Settings {
-  [[= scrydantic::check<&holds_a_default>]] std::map<std::string, std::string> values;
+  [[= schemacpp::check<&holds_a_default>]] std::map<std::string, std::string> values;
 };
 
 template <typename Type>
-[[nodiscard]] scrydantic::Result<Type> decode_text(const std::string_view text) {
-  return scrydantic::decode<Type>(text);
+[[nodiscard]] schemacpp::Result<Type> decode_text(const std::string_view text) {
+  return schemacpp::decode<Type>(text);
 }
 
 } // namespace
@@ -151,7 +150,7 @@ struct Tally {
   std::map<std::string, std::int32_t> counts;
 };
 
-[[= scrydantic::tool{"Count each word"}]] inline std::map<std::string, std::int32_t>
+[[= schemacpp::tool{"Count each word"}]] inline std::map<std::string, std::int32_t>
     count(std::vector<std::string> words) {
   std::map<std::string, std::int32_t> counts{};
   for (const auto& word : words) {
@@ -160,7 +159,7 @@ struct Tally {
   return counts;
 }
 
-[[= scrydantic::tool{"Add up the counts"}]] inline std::int32_t
+[[= schemacpp::tool{"Add up the counts"}]] inline std::int32_t
     total(std::map<std::string, std::int32_t> counts) {
   std::int32_t sum = 0;
   for (const auto& entry : counts) {
@@ -172,7 +171,7 @@ struct Tally {
 using Names = std::unordered_map<std::string, std::string>;
 
 // A map beside another parameter, and an unordered one in a Result.
-[[= scrydantic::tool{"Add a suffix to every name"}]] inline scrydantic::Result<Names>
+[[= schemacpp::tool{"Add a suffix to every name"}]] inline schemacpp::Result<Names>
     suffix(Names names, std::string with) {
   for (auto& entry : names) {
     entry.second += with;
@@ -186,50 +185,50 @@ namespace {
 
 // ---- Families ----------------------------------------------------------------
 
-static_assert(scrydantic::SupportedValue<std::map<std::string, int>>);
-static_assert(scrydantic::Encodable<std::map<std::string, int>>);
-static_assert(scrydantic::Decodable<std::map<std::string, int>>);
-static_assert(scrydantic::SupportedValue<Hashed>);
-static_assert(scrydantic::Encodable<Hashed>);
-static_assert(scrydantic::Decodable<Hashed>);
-static_assert(scrydantic::SupportedValue<Descending>);
-static_assert(scrydantic::SupportedValue<Transparent>);
-static_assert(scrydantic::SupportedValue<Folded>);
-static_assert(scrydantic::SupportedValue<Scores>);
-static_assert(scrydantic::SupportedValue<Places>);
-static_assert(scrydantic::SupportedValue<maps::Folder>);
-static_assert(scrydantic::Decodable<maps::Index>);
+static_assert(schemacpp::SupportedValue<std::map<std::string, int>>);
+static_assert(schemacpp::Encodable<std::map<std::string, int>>);
+static_assert(schemacpp::Decodable<std::map<std::string, int>>);
+static_assert(schemacpp::SupportedValue<Hashed>);
+static_assert(schemacpp::Encodable<Hashed>);
+static_assert(schemacpp::Decodable<Hashed>);
+static_assert(schemacpp::SupportedValue<Descending>);
+static_assert(schemacpp::SupportedValue<Transparent>);
+static_assert(schemacpp::SupportedValue<Folded>);
+static_assert(schemacpp::SupportedValue<Scores>);
+static_assert(schemacpp::SupportedValue<Places>);
+static_assert(schemacpp::SupportedValue<maps::Folder>);
+static_assert(schemacpp::Decodable<maps::Index>);
 
 // A map is in each family that its mapped type is in, and in no other.
-static_assert(scrydantic::SupportedValue<std::map<std::string, Json>> ==
-              scrydantic::SupportedValue<Json>);
-static_assert(scrydantic::SupportedValue<Payloads> == scrydantic::SupportedValue<Json>);
-static_assert(scrydantic::Encodable<Payloads>);
-static_assert(scrydantic::Decodable<Payloads>);
-static_assert(scrydantic::Encodable<std::map<std::string, std::string_view>>);
-static_assert(!scrydantic::Decodable<std::map<std::string, std::string_view>>);
-static_assert(!scrydantic::SupportedValue<std::map<std::string, std::string_view>>);
+static_assert(schemacpp::SupportedValue<std::map<std::string, Json>> ==
+              schemacpp::SupportedValue<Json>);
+static_assert(schemacpp::SupportedValue<Payloads> == schemacpp::SupportedValue<Json>);
+static_assert(schemacpp::Encodable<Payloads>);
+static_assert(schemacpp::Decodable<Payloads>);
+static_assert(schemacpp::Encodable<std::map<std::string, std::string_view>>);
+static_assert(!schemacpp::Decodable<std::map<std::string, std::string_view>>);
+static_assert(!schemacpp::SupportedValue<std::map<std::string, std::string_view>>);
 
 // ---- Schemas -----------------------------------------------------------------
 
 static_assert(
-    scrydantic::schema_v<Scores> ==
+    schemacpp::schema_v<Scores> ==
     R"({"additionalProperties":false,"properties":{"by_player":{"additionalProperties":{"type":"integer"},"type":"object"}},"required":["by_player"],"type":"object"})");
 
-static_assert(scrydantic::schema_v<std::map<std::string, bool>> ==
+static_assert(schemacpp::schema_v<std::map<std::string, bool>> ==
               R"({"additionalProperties":{"type":"boolean"},"type":"object"})");
 
 // The comparator, the hash, and the container change nothing in the schema.
-static_assert(scrydantic::schema_v<Hashed> ==
-              scrydantic::schema_v<std::map<std::string, int>>);
-static_assert(scrydantic::schema_v<Descending> == scrydantic::schema_v<Hashed>);
-static_assert(scrydantic::schema_v<Transparent> == scrydantic::schema_v<Hashed>);
-static_assert(scrydantic::schema_v<Folded> == scrydantic::schema_v<Hashed>);
+static_assert(schemacpp::schema_v<Hashed> ==
+              schemacpp::schema_v<std::map<std::string, int>>);
+static_assert(schemacpp::schema_v<Descending> == schemacpp::schema_v<Hashed>);
+static_assert(schemacpp::schema_v<Transparent> == schemacpp::schema_v<Hashed>);
+static_assert(schemacpp::schema_v<Folded> == schemacpp::schema_v<Hashed>);
 
 // A description follows "additionalProperties", in key order, and the mapped
 // type's schema is written whole: an aggregate's, an optional's, an array's.
 static_assert(
-    scrydantic::schema_v<Places> ==
+    schemacpp::schema_v<Places> ==
     R"({"additionalProperties":false,"properties":{)"
     R"("counts":{"additionalProperties":{"type":"integer"},"type":"object"},)"
     R"("flags":{"anyOf":[{"additionalProperties":{"type":"boolean"},"type":"object"},{"type":"null"}]},)"
@@ -240,30 +239,30 @@ static_assert(
     R"(},"required":["flags","players","readings","rows","series"],"type":"object"})");
 
 static_assert(
-    scrydantic::schema_v<std::map<std::string, std::variant<Circle, Square>>> ==
+    schemacpp::schema_v<std::map<std::string, std::variant<Circle, Square>>> ==
     R"({"additionalProperties":{"anyOf":[{"additionalProperties":false,"properties":{"radius":{"default":0,"type":"number"},"type":{"enum":["circle"],"type":"string"}},"required":["type"],"type":"object"},{"additionalProperties":false,"properties":{"side":{"default":0,"type":"number"},"type":{"enum":["square"],"type":"string"}},"required":["type"],"type":"object"}]},"type":"object"})");
 
 // A recursive root refers to itself through the map, as it does through a vector.
 static_assert(
-    scrydantic::schema_v<maps::Folder> ==
+    schemacpp::schema_v<maps::Folder> ==
     R"({"additionalProperties":false,"properties":{"children":{"additionalProperties":{"$ref":"#"},"type":"object"},"size":{"type":"integer"}},"required":["children"],"type":"object"})");
 
 // Below a root that is not recursive, the same type is a definition.
 static_assert(
-    scrydantic::schema_v<maps::Drive> ==
+    schemacpp::schema_v<maps::Drive> ==
     R"({"$defs":{"maps.Folder":{"additionalProperties":false,"properties":{"children":{"additionalProperties":{"$ref":"#/$defs/maps.Folder"},"type":"object"},"size":{"type":"integer"}},"required":["children"],"type":"object"}},"additionalProperties":false,"properties":{"label":{"type":"string"},"root":{"$ref":"#/$defs/maps.Folder"}},"required":["label","root"],"type":"object"})");
 
 static_assert(
-    scrydantic::schema_v<std::map<std::string, maps::Folder>> ==
+    schemacpp::schema_v<std::map<std::string, maps::Folder>> ==
     R"({"$defs":{"maps.Folder":{"additionalProperties":false,"properties":{"children":{"additionalProperties":{"$ref":"#/$defs/maps.Folder"},"type":"object"},"size":{"type":"integer"}},"required":["children"],"type":"object"}},"additionalProperties":{"$ref":"#/$defs/maps.Folder"},"type":"object"})");
 
 static_assert(
-    scrydantic::schema_v<maps::Index> ==
+    schemacpp::schema_v<maps::Index> ==
     R"({"additionalProperties":false,"properties":{"entries":{"additionalProperties":{"$ref":"#"},"type":"object"}},"required":["entries"],"type":"object"})");
 
-static_assert(mentions(scrydantic::schema_v<maps::Forest>,
+static_assert(mentions(schemacpp::schema_v<maps::Forest>,
                        R"("$ref":"#/$defs/maps.Tree-map-string-int32")"));
-static_assert(mentions(scrydantic::schema_v<maps::Forest>,
+static_assert(mentions(schemacpp::schema_v<maps::Forest>,
                        R"("$ref":"#/$defs/maps.Tree-unordered_map-string-bool")"));
 
 // ---- Rejections --------------------------------------------------------------
@@ -293,81 +292,81 @@ struct Frozen {
 };
 
 struct Bounded {
-  [[= scrydantic::items{.max = 4}]] std::map<std::string, int> values;
+  [[= schemacpp::items{.max = 4}]] std::map<std::string, int> values;
 };
 
 struct Lengthy {
-  [[= scrydantic::length{.max = 4}]] std::optional<Hashed> values;
+  [[= schemacpp::length{.max = 4}]] std::optional<Hashed> values;
 };
 
 struct Skipped {
-  [[= scrydantic::skip_null]] std::map<std::string, int> values;
+  [[= schemacpp::skip_null]] std::map<std::string, int> values;
 };
 
-static_assert(mentions(scrydantic::supported_value_diagnostic<ByNumber>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<ByNumber>(),
                        "ByNumber::names: std::map<int, "));
-static_assert(mentions(scrydantic::supported_value_diagnostic<ByNumber>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<ByNumber>(),
                        "> has a key type other than std::string; a JSON object's keys "
                        "are strings"));
-static_assert(mentions(scrydantic::encodable_diagnostic<ByView>(),
+static_assert(mentions(schemacpp::encodable_diagnostic<ByView>(),
                        "> has a key type other than std::string; a JSON object's keys "
                        "are strings"));
-static_assert(mentions(scrydantic::decodable_diagnostic<std::map<int, int>>(),
+static_assert(mentions(schemacpp::decodable_diagnostic<std::map<int, int>>(),
                        "std::map<int, int> has a key type other than std::string"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<Repeated>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<Repeated>(),
                        "Repeated::values: std::multimap<"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<Repeated>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<Repeated>(),
                        "> can hold one key more than once, which a JSON object "
                        "cannot; use std::map or std::unordered_map"));
-static_assert(mentions(scrydantic::encodable_diagnostic<RepeatedHashed>(),
+static_assert(mentions(schemacpp::encodable_diagnostic<RepeatedHashed>(),
                        "RepeatedHashed::values: std::unordered_multimap<"));
-static_assert(mentions(scrydantic::encodable_diagnostic<RepeatedHashed>(),
+static_assert(mentions(schemacpp::encodable_diagnostic<RepeatedHashed>(),
                        "> can hold one key more than once"));
 // The value under any key is `{}`, as any element of an array is `[]`.
-static_assert(mentions(scrydantic::supported_value_diagnostic<Pointed>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<Pointed>(),
                        "Pointed::addresses{}[]: int* is not a supported reflected "
                        "value"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<Frozen>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<Frozen>(),
                        "> has a cv-qualified or reference mapped type"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<Bounded>(),
-                       "Bounded::values: carries scrydantic::items, which applies to "
+static_assert(mentions(schemacpp::supported_value_diagnostic<Bounded>(),
+                       "Bounded::values: carries schemacpp::items, which applies to "
                        "std::vector, std::inplace_vector, std::set and "
                        "std::unordered_set members, not to std::map<"));
-static_assert(mentions(scrydantic::decodable_diagnostic<Lengthy>(),
-                       "Lengthy::values: carries scrydantic::length, which applies to "
+static_assert(mentions(schemacpp::decodable_diagnostic<Lengthy>(),
+                       "Lengthy::values: carries schemacpp::length, which applies to "
                        "std::string members, not to std::optional<"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<Skipped>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<Skipped>(),
                        "Skipped::values: is not a std::optional, so skip_null and "
                        "emit_null do not apply to it"));
 static_assert(
-    mentions(scrydantic::supported_value_diagnostic<maps::Thicket>(),
+    mentions(schemacpp::supported_value_diagnostic<maps::Thicket>(),
              "is not a type that a definition name spells; an argument type must be"));
 
 // An argument object stays an aggregate, whose members name the arguments.
-static_assert(!scrydantic::ToolArguments<std::map<std::string, int>>);
-static_assert(mentions(scrydantic::tool_arguments_diagnostic<Hashed>(),
+static_assert(!schemacpp::ToolArguments<std::map<std::string, int>>);
+static_assert(mentions(schemacpp::tool_arguments_diagnostic<Hashed>(),
                        "> is a map, whose keys are data; tool arguments are a plain "
                        "aggregate, whose members name the arguments"));
-static_assert(scrydantic::ToolArguments<Scores>);
-static_assert(scrydantic::input_schema_v<Scores> == scrydantic::schema_v<Scores>);
+static_assert(schemacpp::ToolArguments<Scores>);
+static_assert(schemacpp::input_schema_v<Scores> == schemacpp::schema_v<Scores>);
 
 // ---- Encoding and decoding ---------------------------------------------------
 
 TEST_CASE("a map encodes with its keys in canonical order and decodes back") {
   const Scores scores{.by_player = {{"zed", 1}, {"amy", 2}}};
-  const auto encoded = scrydantic::encode(scores);
+  const auto encoded = schemacpp::encode(scores);
   REQUIRE(encoded);
   CHECK(encoded->text == R"({"by_player":{"amy":2,"zed":1}})");
   CHECK(decode_text<Scores>(encoded->text) == scores);
-  CHECK(scrydantic::encode_verbatim(scores)->text == encoded->text);
+  CHECK(schemacpp::encode_verbatim(scores)->text == encoded->text);
 }
 
 TEST_CASE("an empty map is the empty object") {
-  CHECK(scrydantic::encode(Scores{})->text == R"({"by_player":{}})");
+  CHECK(schemacpp::encode(Scores{})->text == R"({"by_player":{}})");
   const auto decoded = decode_text<Scores>(R"({"by_player":{}})");
   REQUIRE(decoded);
   CHECK(decoded->by_player.empty());
-  CHECK(scrydantic::encode(Hashed{})->text == "{}");
+  CHECK(schemacpp::encode(Hashed{})->text == "{}");
   CHECK(decode_text<Hashed>("{}")->empty());
 }
 
@@ -381,12 +380,12 @@ TEST_CASE("a map is written in canonical order however it iterates") {
       "{\"\":4,\"10\":8,\"9\":9,\"Zed\":2,\"a b\":7,\"am\":6,\"amy\":5,\"zed\":1,"
       "\"\xC3\xA9t\xC3\xA9\":3}";
   const auto check_order = [&]<typename Map>(const Map& map) {
-    const auto encoded = scrydantic::encode(map);
+    const auto encoded = schemacpp::encode(map);
     REQUIRE(encoded);
     CHECK(encoded->text == canonical);
-    CHECK(scrydantic::encode_verbatim(map)->text == canonical);
+    CHECK(schemacpp::encode_verbatim(map)->text == canonical);
     // The order is the one the JSON core keeps and visits an object's keys in.
-    CHECK(scrydantic::JsonView::parse(encoded->text)->to_json().text == canonical);
+    CHECK(schemacpp::JsonView::parse(encoded->text)->to_json().text == canonical);
     const auto decoded = decode_text<Map>(canonical);
     REQUIRE(decoded);
     CHECK(*decoded == map);
@@ -405,7 +404,7 @@ TEST_CASE("a map is written in canonical order however it iterates") {
                 "\":" + std::to_string(index);
   }
   expected.push_back('}');
-  CHECK(scrydantic::encode(many)->text == expected);
+  CHECK(schemacpp::encode(many)->text == expected);
   CHECK(decode_text<Hashed>(expected) == many);
 }
 
@@ -415,9 +414,9 @@ TEST_CASE("an issue under a map entry has the key as a path segment") {
   CHECK(failed.error().message == "$.by_player.amy must be an integer");
   CHECK(failed.error().model_message == "$.by_player.amy must be an integer");
   REQUIRE(failed.error().issues.size() == 1);
-  CHECK(failed.error().issues[0] == scrydantic::Issue{.kind = IssueKind::wrong_type,
-                                                      .path = {"by_player", "amy"},
-                                                      .reason = "must be an integer"});
+  CHECK(failed.error().issues[0] == schemacpp::Issue{.kind = IssueKind::wrong_type,
+                                                     .path = {"by_player", "amy"},
+                                                     .reason = "must be an integer"});
 }
 
 TEST_CASE("a key that is not an identifier is quoted in a path, an empty one too") {
@@ -431,11 +430,11 @@ TEST_CASE("a key that is not an identifier is quoted in a path, an empty one too
         "$.by_player[\"q\\\"uote\"] must be an integer");
   REQUIRE(failed.error().issues.size() == 4);
   CHECK(failed.error().issues[0].path ==
-        std::vector<scrydantic::PathSegment>{"by_player", ""});
+        std::vector<schemacpp::PathSegment>{"by_player", ""});
 
   const auto root = decode_text<Hashed>(R"({"":true})");
   REQUIRE_FALSE(root);
-  CHECK(root.error().issues[0].path == std::vector<scrydantic::PathSegment>{""});
+  CHECK(root.error().issues[0].path == std::vector<schemacpp::PathSegment>{""});
   CHECK(root.error().model_message == "$[\"\"] must be an integer");
 }
 
@@ -475,23 +474,23 @@ TEST_CASE("a map with its own comparator keeps the later of the keys it holds eq
   CHECK(decoded->begin()->second == 1);
   CHECK(decoded->rbegin()->first == "Bob");
   CHECK(decoded->rbegin()->second == 4);
-  CHECK(scrydantic::encode(*decoded)->text == R"({"AMY":1,"Bob":4})");
+  CHECK(schemacpp::encode(*decoded)->text == R"({"AMY":1,"Bob":4})");
 }
 
 TEST_CASE("decoding stops inside a map at the first issue past max_issues") {
   std::string text{"{"};
-  for (std::size_t index = 0; index < scrydantic::max_issues + 36; ++index) {
+  for (std::size_t index = 0; index < schemacpp::max_issues + 36; ++index) {
     text.append(index == 0 ? "" : ",")
         .append("\"k" + std::to_string(100 + index) + "\":null");
   }
   text.push_back('}');
   const auto failed = decode_text<Hashed>(text);
   REQUIRE_FALSE(failed);
-  REQUIRE(failed.error().issues.size() == scrydantic::max_issues);
+  REQUIRE(failed.error().issues.size() == schemacpp::max_issues);
   CHECK(failed.error().issues.front().path ==
-        std::vector<scrydantic::PathSegment>{"k100"});
+        std::vector<schemacpp::PathSegment>{"k100"});
   CHECK(failed.error().issues.back().path ==
-        std::vector<scrydantic::PathSegment>{"k163"});
+        std::vector<schemacpp::PathSegment>{"k163"});
   CHECK(failed.error().message.ends_with(
       "\nfurther issues past the first 64 were not reported"));
 }
@@ -510,7 +509,7 @@ TEST_CASE("a map of aggregates, and a map in an optional and a vector, round tri
       R"("players":{"amy":{"team":"blue","wins":0},"zed":{"team":"red","wins":3}},)"
       R"("readings":{"gap":null,"low":0.5},"rows":[{"a":"1","b":"2"},{}],)"
       R"("series":{"even":[],"odd":[1,3]}})";
-  CHECK(scrydantic::encode(places)->text == text);
+  CHECK(schemacpp::encode(places)->text == text);
   CHECK(decode_text<Places>(text) == places);
 
   // A member with a default keeps it when absent, and a null optional has no map.
@@ -535,10 +534,10 @@ TEST_CASE("a map of aggregates, and a map in an optional and a vector, round tri
 }
 
 TEST_CASE("skip_null leaves out an absent map, and reads its absence") {
-  CHECK(scrydantic::encode(Labelled{})->text == "{}");
+  CHECK(schemacpp::encode(Labelled{})->text == "{}");
   const Labelled labelled{.labels =
                               std::map<std::string, std::string>{{"env", "prod"}}};
-  CHECK(scrydantic::encode(labelled)->text == R"({"labels":{"env":"prod"}})");
+  CHECK(schemacpp::encode(labelled)->text == R"({"labels":{"env":"prod"}})");
   const auto absent = decode_text<Labelled>("{}");
   REQUIRE(absent);
   CHECK_FALSE(absent->labels.has_value());
@@ -554,7 +553,7 @@ TEST_CASE("a map of variants decodes each entry by its tag") {
       R"({"b":{"side":2,"type":"square"},"a":{"radius":1.5,"type":"circle"}})");
   REQUIRE(decoded);
   CHECK(std::get<Circle>(decoded->at("a")).radius == 1.5);
-  CHECK(scrydantic::encode(*decoded)->text ==
+  CHECK(schemacpp::encode(*decoded)->text ==
         R"({"a":{"radius":1.5,"type":"circle"},"b":{"side":2,"type":"square"}})");
   const auto failed = decode_text<Shapes>(R"({"a":{"type":"hex"},"b":{}})");
   REQUIRE_FALSE(failed);
@@ -571,35 +570,35 @@ TEST_CASE("a map of Json holds each entry's source text, and writes it back") {
   CHECK(decoded->by_name.at("list").text == "[ 1, 2 ]");
   CHECK(decoded->by_name.at("object").text == R"({"b":1,"a":2.50})");
   CHECK(decoded->by_name.at("nothing").text == "null");
-  CHECK(scrydantic::encode_verbatim(*decoded)->text ==
+  CHECK(schemacpp::encode_verbatim(*decoded)->text ==
         R"({"by_name":{"list":[ 1, 2 ],"nothing":null,"object":{"b":1,"a":2.50}}})");
-  CHECK(scrydantic::encode(*decoded)->text ==
+  CHECK(schemacpp::encode(*decoded)->text ==
         R"({"by_name":{"list":[1,2],"nothing":null,"object":{"a":2.5,"b":1}}})");
 
   // encode() respells a payload and encode_verbatim() copies it, as for a member.
   const Payloads spaced{.by_name = {{"raw", Json{.text = "[ 1.0 ]"}}}};
-  CHECK(scrydantic::encode(spaced)->text == R"({"by_name":{"raw":[1]}})");
-  CHECK(scrydantic::encode_verbatim(spaced)->text == R"({"by_name":{"raw":[ 1.0 ]}})");
+  CHECK(schemacpp::encode(spaced)->text == R"({"by_name":{"raw":[1]}})");
+  CHECK(schemacpp::encode_verbatim(spaced)->text == R"({"by_name":{"raw":[ 1.0 ]}})");
 
   const auto invalid =
-      scrydantic::encode(Payloads{.by_name = {{"a b", Json{.text = "{"}}}});
+      schemacpp::encode(Payloads{.by_name = {{"a b", Json{.text = "{"}}}});
   REQUIRE_FALSE(invalid);
   CHECK(invalid.error().message == "$.by_name[\"a b\"] is not valid JSON");
 
   using Root = std::unordered_map<std::string, Json>;
   const auto root = decode_text<Root>(R"({"z":{"k":[]},"a":"text"})");
   REQUIRE(root);
-  CHECK(scrydantic::encode(*root)->text == R"({"a":"text","z":{"k":[]}})");
+  CHECK(schemacpp::encode(*root)->text == R"({"a":"text","z":{"k":[]}})");
 }
 
 TEST_CASE("an encode failure under a map entry is reported at the entry's path") {
-  const auto failed = scrydantic::encode(Ratios{
+  const auto failed = schemacpp::encode(Ratios{
       .by_name = {{"ok", 1.0}, {"per cent", std::numeric_limits<double>::infinity()}}});
   REQUIRE_FALSE(failed);
   CHECK(failed.error().message == "$.by_name[\"per cent\"] must be finite");
   CHECK(failed.error().model_message.empty());
   // Encoding stops at the first failure in the order it writes: key order.
-  const auto first = scrydantic::encode(std::unordered_map<std::string, double>{
+  const auto first = schemacpp::encode(std::unordered_map<std::string, double>{
       {"b", std::numeric_limits<double>::quiet_NaN()},
       {"a", std::numeric_limits<double>::quiet_NaN()}});
   REQUIRE_FALSE(first);
@@ -609,23 +608,23 @@ TEST_CASE("an encode failure under a map entry is reported at the entry's path")
 TEST_CASE("a map key that is not UTF-8 fails encoding as such a string value does") {
   const std::string_view expected =
       "the value holds a string that is not valid UTF-8, so it cannot be JSON";
-  const auto value = scrydantic::encode(std::vector<std::string>{"\xFF"});
+  const auto value = schemacpp::encode(std::vector<std::string>{"\xFF"});
   REQUIRE_FALSE(value);
   CHECK(value.error().message == expected);
 
-  const auto key = scrydantic::encode(Scores{.by_player = {{"amy", 1}, {"\xFF", 2}}});
+  const auto key = schemacpp::encode(Scores{.by_player = {{"amy", 1}, {"\xFF", 2}}});
   REQUIRE_FALSE(key);
   CHECK(key.error().message == expected);
   CHECK(key.error().model_message.empty());
   CHECK(key.error().issues.empty());
-  const auto hashed = scrydantic::encode_verbatim(Hashed{{"\xC3", 1}});
+  const auto hashed = schemacpp::encode_verbatim(Hashed{{"\xC3", 1}});
   REQUIRE_FALSE(hashed);
   CHECK(hashed.error().message == expected);
 }
 
 TEST_CASE("a key is escaped as a string value is") {
   const std::map<std::string, int> keys{{"quote\"", 1}, {"tab\t", 2}, {"back\\", 3}};
-  const auto encoded = scrydantic::encode(keys);
+  const auto encoded = schemacpp::encode(keys);
   REQUIRE(encoded);
   CHECK(encoded->text == R"({"back\\":3,"quote\"":1,"tab\t":2})");
   CHECK(decode_text<std::map<std::string, int>>(encoded->text) == keys);
@@ -648,7 +647,7 @@ TEST_CASE("a model that contains itself through a map round trips") {
   const auto decoded = decode_text<maps::Folder>(text);
   REQUIRE(decoded);
   CHECK(decoded->children.at("usr").children.at("bin").size == 7);
-  CHECK(scrydantic::encode(*decoded)->text == text);
+  CHECK(schemacpp::encode(*decoded)->text == text);
 
   const auto failed = decode_text<maps::Folder>(
       R"({"children":{"usr":{"children":{"bin":{"size":"7"},"lib":7},"size":2}}})");
@@ -660,7 +659,7 @@ TEST_CASE("a model that contains itself through a map round trips") {
 
   const auto index = decode_text<maps::Index>(R"({"entries":{"a":{"entries":{}}}})");
   REQUIRE(index);
-  CHECK(scrydantic::encode(*index)->text == R"({"entries":{"a":{"entries":{}}}})");
+  CHECK(schemacpp::encode(*index)->text == R"({"entries":{"a":{"entries":{}}}})");
 }
 
 TEST_CASE("a failed map of a recursive type converts as any failed result does") {
@@ -701,15 +700,15 @@ TEST_CASE("maps nest as deep as the parser reads and no deeper") {
   const auto deepest = index_text(128);
   const auto decoded = decode_text<maps::Index>(deepest);
   REQUIRE(decoded);
-  CHECK(scrydantic::encode(*decoded)->text == deepest);
-  CHECK(scrydantic::encode(index_of(128))->text == deepest);
+  CHECK(schemacpp::encode(*decoded)->text == deepest);
+  CHECK(schemacpp::encode(index_of(128))->text == deepest);
 
   CHECK_FALSE(decode_text<maps::Index>(index_text(129)));
   std::string path = "$";
   for (std::size_t index = 1; index < 129; ++index) {
     path += ".entries.k";
   }
-  const auto encoded = scrydantic::encode(index_of(129));
+  const auto encoded = schemacpp::encode(index_of(129));
   REQUIRE_FALSE(encoded);
   CHECK(encoded.error().message ==
         path + " is an array or object nested more than 256 deep, so the value "
@@ -720,8 +719,8 @@ TEST_CASE("maps nest as deep as the parser reads and no deeper") {
   const auto arrays = [](const std::size_t count) {
     return Json{.text = std::string(count, '[') + std::string(count, ']')};
   };
-  CHECK(scrydantic::encode(Level{{"k", arrays(255)}}));
-  const auto past = scrydantic::encode(Level{{"k", arrays(256)}});
+  CHECK(schemacpp::encode(Level{{"k", arrays(255)}}));
+  const auto past = schemacpp::encode(Level{{"k", arrays(256)}});
   REQUIRE_FALSE(past);
   CHECK(past.error().message ==
         "the value nests arrays and objects more than 256 deep, so it cannot be JSON");
@@ -730,7 +729,7 @@ TEST_CASE("maps nest as deep as the parser reads and no deeper") {
 // ---- Tools -------------------------------------------------------------------
 
 TEST_CASE("a tool takes a map as a parameter and returns one as its result") {
-  const auto tools = scrydantic::bind<^^map_tools>();
+  const auto tools = schemacpp::bind<^^map_tools>();
   REQUIRE(tools.size() == 3);
 
   CHECK(tools[0].name == "count");
@@ -762,7 +761,7 @@ TEST_CASE("a tool takes a map as a parameter and returns one as its result") {
 }
 
 TEST_CASE("a typed handler takes an aggregate that holds a map") {
-  const auto counts = scrydantic::bind_handler<map_tools::Tally>(
+  const auto counts = schemacpp::bind_handler<map_tools::Tally>(
       [](map_tools::Tally tally) { return std::move(tally.counts); });
   const auto result = counts(Json{.text = R"({"counts":{"b":3,"a":1,"c":2}})"});
   REQUIRE(result);
@@ -775,91 +774,90 @@ using Hashed = std::unordered_map<std::string, int>;
 using Flat = std::flat_map<std::string, int, std::greater<>>;
 
 template <typename Map> struct Labels {
-  [[= scrydantic::properties{.min = 1, .max = 2}]] Map labels;
+  [[= schemacpp::properties{.min = 1, .max = 2}]] Map labels;
 };
 struct Defaults {
-  [[= scrydantic::properties{.min = 1}]] Flat labels{{"z", 3}, {"a", 1}};
+  [[= schemacpp::properties{.min = 1}]] Flat labels{{"z", 3}, {"a", 1}};
 };
 struct Filter {
-  [[= scrydantic::properties{.max = 0}]] std::optional<Ordered> extra;
+  [[= schemacpp::properties{.max = 0}]] std::optional<Ordered> extra;
 };
-struct[[= scrydantic::transparent]] Empty {
-  [[= scrydantic::properties{.max = 0}]] Ordered entries;
+struct[[= schemacpp::transparent]] Empty {
+  [[= schemacpp::properties{.max = 0}]] Ordered entries;
 };
 struct EmptyProps {
-  [[= scrydantic::properties{}]] Ordered values;
+  [[= schemacpp::properties{}]] Ordered values;
 };
 struct InvertedProps {
-  [[= scrydantic::properties{.min = 3, .max = 2}]] Ordered values;
+  [[= schemacpp::properties{.min = 3, .max = 2}]] Ordered values;
 };
 struct Override {
-  [[= scrydantic::keyword{"maxProperties", "4"}]] Ordered values;
+  [[= schemacpp::keyword{"maxProperties", "4"}]] Ordered values;
 };
 struct WrongKind {
-  [[= scrydantic::properties{.max = 1}]] std::vector<int> values;
+  [[= schemacpp::properties{.max = 1}]] std::vector<int> values;
 };
 struct Duplicate {
-  [[ = scrydantic::properties{.max = 1},
-     = scrydantic::properties{.min = 1} ]] Flat values;
+  [[ = schemacpp::properties{.max = 1},
+     = schemacpp::properties{.min = 1} ]] Flat values;
 };
 
 static_assert(
-    scrydantic::schema_v<Labels<Ordered>> ==
+    schemacpp::schema_v<Labels<Ordered>> ==
     R"({"additionalProperties":false,"properties":{"labels":{"additionalProperties":{"type":"integer"},"maxProperties":2,"minProperties":1,"type":"object"}},"required":["labels"],"type":"object"})");
-static_assert(scrydantic::schema_v<Labels<Hashed>> ==
-              scrydantic::schema_v<Labels<Ordered>>);
-static_assert(scrydantic::schema_v<Labels<Flat>> ==
-              scrydantic::schema_v<Labels<Ordered>>);
-static_assert(mentions(scrydantic::supported_value_diagnostic<EmptyProps>(),
-                       "carries a scrydantic::properties that sets no bound"));
+static_assert(schemacpp::schema_v<Labels<Hashed>> ==
+              schemacpp::schema_v<Labels<Ordered>>);
+static_assert(schemacpp::schema_v<Labels<Flat>> ==
+              schemacpp::schema_v<Labels<Ordered>>);
+static_assert(mentions(schemacpp::supported_value_diagnostic<EmptyProps>(),
+                       "carries a schemacpp::properties that sets no bound"));
 static_assert(
-    mentions(scrydantic::supported_value_diagnostic<InvertedProps>(),
-             "carries a scrydantic::properties whose min, 3, exceeds its max, 2"));
-static_assert(
-    mentions(scrydantic::supported_value_diagnostic<std::flat_map<int, int>>(),
-             "has a key type other than std::string"));
+    mentions(schemacpp::supported_value_diagnostic<InvertedProps>(),
+             "carries a schemacpp::properties whose min, 3, exceeds its max, 2"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<std::flat_map<int, int>>(),
+                       "has a key type other than std::string"));
 struct OptionalOverride {
-  [[= scrydantic::keyword{"minProperties", "1"}]] std::optional<Ordered> values;
+  [[= schemacpp::keyword{"minProperties", "1"}]] std::optional<Ordered> values;
 };
 // A class keeps its schema-only property counts from earlier releases.
-struct[[= scrydantic::keyword{"maxProperties", "1"}]] Single {
+struct[[= schemacpp::keyword{"maxProperties", "1"}]] Single {
   int x{};
 };
 struct Holder {
-  [[= scrydantic::keyword{"minProperties", "1"}]] Single single;
+  [[= schemacpp::keyword{"minProperties", "1"}]] Single single;
 };
-static_assert(!scrydantic::SupportedValue<Override>);
-static_assert(!scrydantic::SupportedValue<OptionalOverride>);
-static_assert(scrydantic::SupportedValue<Single>);
-static_assert(scrydantic::SupportedValue<Holder>);
+static_assert(!schemacpp::SupportedValue<Override>);
+static_assert(!schemacpp::SupportedValue<OptionalOverride>);
+static_assert(schemacpp::SupportedValue<Single>);
+static_assert(schemacpp::SupportedValue<Holder>);
 static_assert(
-    scrydantic::schema_v<Single> ==
+    schemacpp::schema_v<Single> ==
     R"({"additionalProperties":false,"maxProperties":1,"properties":{"x":{"default":0,"type":"integer"}},"required":[],"type":"object"})");
-static_assert(!scrydantic::Decodable<WrongKind>);
-static_assert(!scrydantic::SupportedValue<Duplicate>);
+static_assert(!schemacpp::Decodable<WrongKind>);
+static_assert(!schemacpp::SupportedValue<Duplicate>);
 
 template <typename Map> void check_bounded_map() {
   using Model = Labels<Map>;
-  const auto decoded = scrydantic::decode<Model>(R"({"labels":{"z":2,"a":1}})");
+  const auto decoded = schemacpp::decode<Model>(R"({"labels":{"z":2,"a":1}})");
   REQUIRE(decoded);
-  CHECK(scrydantic::encode(*decoded)->text == R"({"labels":{"a":1,"z":2}})");
-  CHECK(scrydantic::validate(*decoded));
-  CHECK(scrydantic::decode<Model>(R"({"labels":{}})").error().message ==
+  CHECK(schemacpp::encode(*decoded)->text == R"({"labels":{"a":1,"z":2}})");
+  CHECK(schemacpp::validate(*decoded));
+  CHECK(schemacpp::decode<Model>(R"({"labels":{}})").error().message ==
         "$.labels must have at least 1 property");
-  CHECK_FALSE(scrydantic::validate(Model{}));
+  CHECK_FALSE(schemacpp::validate(Model{}));
   const auto too_many =
-      scrydantic::decode<Model>(R"({"labels":{"a":false,"b":false,"c":false}})");
+      schemacpp::decode<Model>(R"({"labels":{"a":false,"b":false,"c":false}})");
   REQUIRE_FALSE(too_many);
   REQUIRE(too_many.error().issues.size() == 1);
   CHECK(too_many.error().issues[0].kind == IssueKind::violated_constraint);
   CHECK(too_many.error().message == "$.labels must have at most 2 properties");
-  CHECK(scrydantic::validate(Model{.labels = {{"a", 1}, {"b", 2}, {"c", 3}}})
+  CHECK(schemacpp::validate(Model{.labels = {{"a", 1}, {"b", 2}, {"c", 3}}})
             .error()
             .issues == too_many.error().issues);
 }
 
-[[= scrydantic::tool{"Apply labels"}]] inline scrydantic::literal<2>
-    assign([[= scrydantic::properties{.max = 1}]] Ordered labels) {
+[[= schemacpp::tool{"Apply labels"}]] inline schemacpp::literal<2>
+    assign([[= schemacpp::properties{.max = 1}]] Ordered labels) {
   static_cast<void>(labels);
   return {};
 }
@@ -867,12 +865,12 @@ template <typename Map> void check_bounded_map() {
 
 TEST_CASE("a class-level property count stays a schema-only keyword") {
   using namespace map_properties;
-  CHECK(scrydantic::encode(Single{})->text == R"({"x":0})");
-  CHECK(scrydantic::decode<Single>("{}"));
-  const auto holder = scrydantic::decode<Holder>(R"({"single":{}})");
+  CHECK(schemacpp::encode(Single{})->text == R"({"x":0})");
+  CHECK(schemacpp::decode<Single>("{}"));
+  const auto holder = schemacpp::decode<Holder>(R"({"single":{}})");
   REQUIRE(holder);
-  CHECK(scrydantic::encode(*holder)->text == R"({"single":{"x":0}})");
-  CHECK(scrydantic::schema_v<Holder>.contains(R"("minProperties":1)"));
+  CHECK(schemacpp::encode(*holder)->text == R"({"single":{"x":0}})");
+  CHECK(schemacpp::schema_v<Holder>.contains(R"("minProperties":1)"));
 }
 
 TEST_CASE(
@@ -881,48 +879,48 @@ TEST_CASE(
   check_bounded_map<Ordered>();
   check_bounded_map<Hashed>();
   check_bounded_map<Flat>();
-  CHECK(scrydantic::decode<Filter>(R"({"extra":null})"));
-  CHECK(scrydantic::decode<Filter>(R"({"extra":{}})"));
-  CHECK(scrydantic::decode<Filter>(R"({"extra":{"x":false}})").error().message ==
+  CHECK(schemacpp::decode<Filter>(R"({"extra":null})"));
+  CHECK(schemacpp::decode<Filter>(R"({"extra":{}})"));
+  CHECK(schemacpp::decode<Filter>(R"({"extra":{"x":false}})").error().message ==
         "$.extra must have at most 0 properties");
-  CHECK(scrydantic::decode<Empty>(R"({"x":false})").error().message ==
+  CHECK(schemacpp::decode<Empty>(R"({"x":false})").error().message ==
         "$ must have at most 0 properties");
-  using Patch = scrydantic::patch_t<Labels<Ordered>>;
-  CHECK(scrydantic::decode<Patch>("{}"));
-  CHECK_FALSE(scrydantic::decode<Patch>(R"({"labels":{}})"));
-  CHECK(scrydantic::decode<Patch>(R"({"labels":{"x":1}})"));
-  CHECK(scrydantic::schema_v<Defaults>.contains(R"("default":{"a":1,"z":3})"));
+  using Patch = schemacpp::patch_t<Labels<Ordered>>;
+  CHECK(schemacpp::decode<Patch>("{}"));
+  CHECK_FALSE(schemacpp::decode<Patch>(R"({"labels":{}})"));
+  CHECK(schemacpp::decode<Patch>(R"({"labels":{"x":1}})"));
+  CHECK(schemacpp::schema_v<Defaults>.contains(R"("default":{"a":1,"z":3})"));
 
   struct Score {
-    [[= scrydantic::range{.min = 1}]] int count;
+    [[= schemacpp::range{.min = 1}]] int count;
   };
   using FlatScores = std::flat_map<std::string, Score, std::greater<>>;
-  const auto checked = scrydantic::validate(FlatScores{{"z", {0}}, {"a", {0}}});
+  const auto checked = schemacpp::validate(FlatScores{{"z", {0}}, {"a", {0}}});
   REQUIRE_FALSE(checked);
   REQUIRE(checked.error().issues.size() == 2);
-  CHECK(scrydantic::json_path(checked.error().issues.front().path) == "$.a.count");
-  CHECK(scrydantic::json_path(checked.error().issues.back().path) == "$.z.count");
-  CHECK(scrydantic::decode<FlatScores>(R"({"z":{"count":0},"a":{"count":0}})")
+  CHECK(schemacpp::json_path(checked.error().issues.front().path) == "$.a.count");
+  CHECK(schemacpp::json_path(checked.error().issues.back().path) == "$.z.count");
+  CHECK(schemacpp::decode<FlatScores>(R"({"z":{"count":0},"a":{"count":0}})")
             .error()
             .issues == checked.error().issues);
 
-  const auto coerced = scrydantic::decode<Labels<Ordered>>(
+  const auto coerced = schemacpp::decode<Labels<Ordered>>(
       R"({"labels":"{\"a\":false,\"b\":false,\"c\":false}"})",
       {.coerce_structures = true});
   REQUIRE_FALSE(coerced);
   CHECK(coerced.error().message == "$.labels must have at most 2 properties");
   const auto input = R"({"labels":{"a":1,"a":2,"b":3}})";
-  CHECK(scrydantic::decode<Labels<Ordered>>(input)->labels.at("a") == 2);
+  CHECK(schemacpp::decode<Labels<Ordered>>(input)->labels.at("a") == 2);
   CHECK_FALSE(
-      scrydantic::decode<Labels<Ordered>>(input, {.reject_duplicate_keys = true}));
+      schemacpp::decode<Labels<Ordered>>(input, {.reject_duplicate_keys = true}));
   struct Fallback {
-    [[ = scrydantic::properties{.max = 1},
-       = scrydantic::default_on_error ]] Ordered labels{{"default", 0}};
+    [[ = schemacpp::properties{.max = 1},
+       = schemacpp::default_on_error ]] Ordered labels{{"default", 0}};
   };
-  CHECK(scrydantic::decode<Fallback>(input, {.validate_defaults = true})->labels ==
+  CHECK(schemacpp::decode<Fallback>(input, {.validate_defaults = true})->labels ==
         Ordered{{"default", 0}});
 
-  const auto tools = scrydantic::bind<^^map_properties::assign>();
+  const auto tools = schemacpp::bind<^^map_properties::assign>();
   REQUIRE(tools.size() == 1);
   CHECK(tools[0].input_schema.text.contains(R"("maxProperties":1)"));
   CHECK(tools[0].invoke(R"({"labels":{}})"));

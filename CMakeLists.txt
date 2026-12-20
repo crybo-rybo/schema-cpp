@@ -1,41 +1,41 @@
-# Scrydantic: C++26 reflection to JSON Schema, a strict JSON codec, and
+# schemacpp: C++26 reflection to JSON Schema, a strict JSON codec, and
 # reflected tools. It builds on its own or as a subdirectory of another project.
 # The library depends on nothing but the C++ standard library; scripts/lint.sh
 # holds every header and source to that boundary. Only the tests fetch a
 # third-party library (Catch2).
 cmake_minimum_required(VERSION 3.30)
 
-# include/scrydantic/version.hpp is the one place that sets the version.
+# include/schemacpp/version.hpp is the one place that sets the version.
 file(
-  STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/include/scrydantic/version.hpp"
-  SCRYDANTIC_VERSION_LINES
-  REGEX "^#define SCRYDANTIC_VERSION_(MAJOR|MINOR|PATCH) [0-9]+$"
+  STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/include/schemacpp/version.hpp"
+  SCHEMACPP_VERSION_LINES
+  REGEX "^#define SCHEMACPP_VERSION_(MAJOR|MINOR|PATCH) [0-9]+$"
 )
-foreach(SCRYDANTIC_COMPONENT IN ITEMS MAJOR MINOR PATCH)
-  set(SCRYDANTIC_MATCHED "${SCRYDANTIC_VERSION_LINES}")
-  list(FILTER SCRYDANTIC_MATCHED INCLUDE REGEX "_${SCRYDANTIC_COMPONENT} ")
-  list(LENGTH SCRYDANTIC_MATCHED SCRYDANTIC_MATCH_COUNT)
-  if(NOT SCRYDANTIC_MATCH_COUNT EQUAL 1)
+foreach(SCHEMACPP_COMPONENT IN ITEMS MAJOR MINOR PATCH)
+  set(SCHEMACPP_MATCHED "${SCHEMACPP_VERSION_LINES}")
+  list(FILTER SCHEMACPP_MATCHED INCLUDE REGEX "_${SCHEMACPP_COMPONENT} ")
+  list(LENGTH SCHEMACPP_MATCHED SCHEMACPP_MATCH_COUNT)
+  if(NOT SCHEMACPP_MATCH_COUNT EQUAL 1)
     message(
       FATAL_ERROR
-      "include/scrydantic/version.hpp must define SCRYDANTIC_VERSION_${SCRYDANTIC_COMPONENT} "
+      "include/schemacpp/version.hpp must define SCHEMACPP_VERSION_${SCHEMACPP_COMPONENT} "
       "exactly once, as a decimal integer"
     )
   endif()
   string(
     REGEX REPLACE "^.* ([0-9]+)$" "\\1"
-    "SCRYDANTIC_VERSION_${SCRYDANTIC_COMPONENT}" "${SCRYDANTIC_MATCHED}"
+    "SCHEMACPP_VERSION_${SCHEMACPP_COMPONENT}" "${SCHEMACPP_MATCHED}"
   )
 endforeach()
 
 project(
-  scrydantic
-  VERSION "${SCRYDANTIC_VERSION_MAJOR}.${SCRYDANTIC_VERSION_MINOR}.${SCRYDANTIC_VERSION_PATCH}"
-  DESCRIPTION "C++26 reflection to JSON Schema, a strict JSON codec, and reflected tools"
+  schemacpp
+  VERSION "${SCHEMACPP_VERSION_MAJOR}.${SCHEMACPP_VERSION_MINOR}.${SCHEMACPP_VERSION_PATCH}"
+  DESCRIPTION "Pydantic-style JSON serialization, strict data validation, compile-time JSON Schema, and LLM/MCP tool calling for C++26 (P2996 reflection)"
   LANGUAGES CXX
 )
 
-# Scrydantic uses no C++ modules, so dependency scanning stays off, and its own
+# schemacpp uses no C++ modules, so dependency scanning stays off, and its own
 # targets compile as standard C++ (-std=c++26, not -std=gnu++26).
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -43,44 +43,44 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 include(CMakePackageConfigHelpers)
 include(GNUInstallDirs)
 
-option(SCRYDANTIC_BUILD_TESTS "Build Scrydantic's tests" ${PROJECT_IS_TOP_LEVEL})
+option(SCHEMACPP_BUILD_TESTS "Build schemacpp's tests" ${PROJECT_IS_TOP_LEVEL})
 option(
-  SCRYDANTIC_BUILD_EXAMPLES
-  "Compile Scrydantic's examples"
+  SCHEMACPP_BUILD_EXAMPLES
+  "Compile schemacpp's examples"
   ${PROJECT_IS_TOP_LEVEL}
 )
 option(
-  SCRYDANTIC_BUILD_BENCHMARKS
-  "Build Scrydantic's benchmarks (needs SCRYDANTIC_BUILD_TESTS)"
+  SCHEMACPP_BUILD_BENCHMARKS
+  "Build schemacpp's benchmarks (needs SCHEMACPP_BUILD_TESTS)"
   OFF
 )
 option(
-  SCRYDANTIC_BUILD_COMPILE_FAIL_TESTS
-  "Run compile-fail syntax checks (needs SCRYDANTIC_BUILD_TESTS)"
+  SCHEMACPP_BUILD_COMPILE_FAIL_TESTS
+  "Run compile-fail syntax checks (needs SCHEMACPP_BUILD_TESTS)"
   OFF
 )
 option(
-  SCRYDANTIC_WARNINGS_AS_ERRORS
+  SCHEMACPP_WARNINGS_AS_ERRORS
   "Treat compiler warnings as errors"
   ${PROJECT_IS_TOP_LEVEL}
 )
 option(
-  SCRYDANTIC_COVERAGE
-  "Instrument Scrydantic's own targets for gcov (scripts/coverage.sh)"
+  SCHEMACPP_COVERAGE
+  "Instrument schemacpp's own targets for gcov (scripts/coverage.sh)"
   OFF
 )
-option(SCRYDANTIC_INSTALL "Generate Scrydantic's install rules" ON)
-if(SCRYDANTIC_BUILD_BENCHMARKS AND NOT SCRYDANTIC_BUILD_TESTS)
-  message(WARNING "SCRYDANTIC_BUILD_BENCHMARKS needs SCRYDANTIC_BUILD_TESTS; no benchmarks will be built")
+option(SCHEMACPP_INSTALL "Generate schemacpp's install rules" ON)
+if(SCHEMACPP_BUILD_BENCHMARKS AND NOT SCHEMACPP_BUILD_TESTS)
+  message(WARNING "SCHEMACPP_BUILD_BENCHMARKS needs SCHEMACPP_BUILD_TESTS; no benchmarks will be built")
 endif()
 set(
-  SCRYDANTIC_SANITIZER
+  SCHEMACPP_SANITIZER
   "none"
   CACHE STRING
   "Sanitizer mode: none, address-undefined, or thread"
 )
 set_property(
-  CACHE SCRYDANTIC_SANITIZER
+  CACHE SCHEMACPP_SANITIZER
   PROPERTY STRINGS none address-undefined thread
 )
 
@@ -93,7 +93,7 @@ if(
 )
   message(
     FATAL_ERROR
-    "Scrydantic requires GCC 16.2 or newer (C++26 reflection), but the C++ "
+    "schemacpp requires GCC 16.2 or newer (C++26 reflection), but the C++ "
     "compiler is ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} "
     "(${CMAKE_CXX_COMPILER}). Configure a fresh build directory with CXX set "
     "to GCC 16.2 or newer, or with "
@@ -101,14 +101,14 @@ if(
   )
 endif()
 
-include(cmake/ScrydanticProjectOptions.cmake)
+include(cmake/SchemaCppProjectOptions.cmake)
 
 # The JSON core: the strict parser, the canonical writer, and JsonView. It is
 # compiled as C++23 without -freflection, so plain clang-tidy can analyze it
 # (scripts/lint.sh) and a C++23 consumer that does not enable reflection can
 # link it. src/json/core.hpp states its include boundary.
 add_library(
-  scrydantic_json
+  schemacpp_json
   STATIC
     src/json/document.cpp
     src/json/error.cpp
@@ -116,23 +116,23 @@ add_library(
     src/json/text.cpp
     src/json/view.cpp
 )
-add_library(scrydantic::json ALIAS scrydantic_json)
-target_compile_features(scrydantic_json PUBLIC cxx_std_23)
+add_library(schemacpp::json ALIAS schemacpp_json)
+target_compile_features(schemacpp_json PUBLIC cxx_std_23)
 # In C++23 mode GCC rejects a reflection operator outright but accepts a P3394
 # annotation with only a -Wc++26-extensions warning, so that warning is an error
-# for the core even when SCRYDANTIC_WARNINGS_AS_ERRORS is off.
-target_compile_options(scrydantic_json PRIVATE -Werror=c++26-extensions)
+# for the core even when SCHEMACPP_WARNINGS_AS_ERRORS is off.
+target_compile_options(schemacpp_json PRIVATE -Werror=c++26-extensions)
 # One section for each function and object, so a consumer that links with
 # -Wl,--gc-sections keeps only the parts of the core it calls: a program that
 # only checks text with is_valid_json() need not carry the parser and the
 # writer, which share a source file with it.
-target_compile_options(scrydantic_json PRIVATE -ffunction-sections -fdata-sections)
+target_compile_options(schemacpp_json PRIVATE -ffunction-sections -fdata-sections)
 set_target_properties(
-  scrydantic_json
+  schemacpp_json
   PROPERTIES EXPORT_NAME json POSITION_INDEPENDENT_CODE ON
 )
 target_include_directories(
-  scrydantic_json
+  schemacpp_json
   PUBLIC
     "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
@@ -140,130 +140,130 @@ target_include_directories(
     "${PROJECT_SOURCE_DIR}/src"
 )
 target_link_libraries(
-  scrydantic_json
-  PRIVATE "$<BUILD_INTERFACE:scrydantic_project_options>"
+  schemacpp_json
+  PRIVATE "$<BUILD_INTERFACE:schemacpp_project_options>"
 )
 set(
-  SCRYDANTIC_JSON_PUBLIC_HEADERS
-  include/scrydantic/detail/json_compact.hpp
-  include/scrydantic/detail/json_number.hpp
-  include/scrydantic/detail/json_text.hpp
-  include/scrydantic/detail/json_utf.hpp
-  include/scrydantic/detail/json_value.hpp
-  include/scrydantic/error.hpp
-  include/scrydantic/json.hpp
-  include/scrydantic/version.hpp
+  SCHEMACPP_JSON_PUBLIC_HEADERS
+  include/schemacpp/detail/json_compact.hpp
+  include/schemacpp/detail/json_number.hpp
+  include/schemacpp/detail/json_text.hpp
+  include/schemacpp/detail/json_utf.hpp
+  include/schemacpp/detail/json_value.hpp
+  include/schemacpp/error.hpp
+  include/schemacpp/json.hpp
+  include/schemacpp/version.hpp
 )
 target_sources(
-  scrydantic_json
+  schemacpp_json
   PUBLIC
-    FILE_SET scrydantic_json_headers
+    FILE_SET schemacpp_json_headers
     TYPE HEADERS
     BASE_DIRS "${PROJECT_SOURCE_DIR}/include"
-    FILES ${SCRYDANTIC_JSON_PUBLIC_HEADERS}
+    FILES ${SCHEMACPP_JSON_PUBLIC_HEADERS}
 )
 
 # The reflected codec, schema generator, and tool binding: header-only C++26
 # with reflection on top of the JSON core, so its consumers compile as C++26 with
 # -freflection too.
-add_library(scrydantic INTERFACE)
-add_library(scrydantic::scrydantic ALIAS scrydantic)
-set_target_properties(scrydantic PROPERTIES EXPORT_NAME scrydantic)
-target_compile_features(scrydantic INTERFACE cxx_std_26)
-target_compile_options(scrydantic INTERFACE -freflection)
-target_link_libraries(scrydantic INTERFACE scrydantic::json)
+add_library(schemacpp INTERFACE)
+add_library(schemacpp::schemacpp ALIAS schemacpp)
+set_target_properties(schemacpp PROPERTIES EXPORT_NAME schemacpp)
+target_compile_features(schemacpp INTERFACE cxx_std_26)
+target_compile_options(schemacpp INTERFACE -freflection)
+target_link_libraries(schemacpp INTERFACE schemacpp::json)
 
 set(
-  SCRYDANTIC_PUBLIC_HEADERS
-  include/scrydantic/annotations.hpp
-  include/scrydantic/bound_tool.hpp
-  include/scrydantic/codec.hpp
-  include/scrydantic/decode_options.hpp
-  include/scrydantic/diagnostics.hpp
-  include/scrydantic/detail/annotation_rules.hpp
-  include/scrydantic/detail/binding.hpp
-  include/scrydantic/detail/checks.hpp
-  include/scrydantic/detail/constraints.hpp
-  include/scrydantic/detail/decode.hpp
-  include/scrydantic/detail/defaults.hpp
-  include/scrydantic/detail/encode.hpp
-  include/scrydantic/detail/failure.hpp
-  include/scrydantic/detail/json_string.hpp
-  include/scrydantic/detail/keywords.hpp
-  include/scrydantic/detail/meta.hpp
-  include/scrydantic/detail/model.hpp
-  include/scrydantic/detail/patch.hpp
-  include/scrydantic/detail/schema.hpp
-  include/scrydantic/detail/tools.hpp
-  include/scrydantic/detail/validate.hpp
-  include/scrydantic/field_descriptor.hpp
-  include/scrydantic/scrydantic.hpp
-  include/scrydantic/tools.hpp
+  SCHEMACPP_PUBLIC_HEADERS
+  include/schemacpp/annotations.hpp
+  include/schemacpp/bound_tool.hpp
+  include/schemacpp/codec.hpp
+  include/schemacpp/decode_options.hpp
+  include/schemacpp/diagnostics.hpp
+  include/schemacpp/detail/annotation_rules.hpp
+  include/schemacpp/detail/binding.hpp
+  include/schemacpp/detail/checks.hpp
+  include/schemacpp/detail/constraints.hpp
+  include/schemacpp/detail/decode.hpp
+  include/schemacpp/detail/defaults.hpp
+  include/schemacpp/detail/encode.hpp
+  include/schemacpp/detail/failure.hpp
+  include/schemacpp/detail/json_string.hpp
+  include/schemacpp/detail/keywords.hpp
+  include/schemacpp/detail/meta.hpp
+  include/schemacpp/detail/model.hpp
+  include/schemacpp/detail/patch.hpp
+  include/schemacpp/detail/schema.hpp
+  include/schemacpp/detail/tools.hpp
+  include/schemacpp/detail/validate.hpp
+  include/schemacpp/field_descriptor.hpp
+  include/schemacpp/schemacpp.hpp
+  include/schemacpp/tools.hpp
 )
 target_sources(
-  scrydantic
+  schemacpp
   INTERFACE
-    FILE_SET scrydantic_headers
+    FILE_SET schemacpp_headers
     TYPE HEADERS
     BASE_DIRS "${PROJECT_SOURCE_DIR}/include"
-    FILES ${SCRYDANTIC_PUBLIC_HEADERS}
+    FILES ${SCHEMACPP_PUBLIC_HEADERS}
 )
 
-# CTest is enabled here when Scrydantic is the top-level project; a parent
-# project that builds Scrydantic's tests enables CTest itself.
-if(SCRYDANTIC_BUILD_TESTS)
+# CTest is enabled here when schemacpp is the top-level project; a parent
+# project that builds schemacpp's tests enables CTest itself.
+if(SCHEMACPP_BUILD_TESTS)
   if(PROJECT_IS_TOP_LEVEL)
     include(CTest)
   endif()
   add_subdirectory(tests)
 endif()
 
-if(SCRYDANTIC_BUILD_EXAMPLES)
+if(SCHEMACPP_BUILD_EXAMPLES)
   add_subdirectory(examples)
 endif()
 
-if(NOT SCRYDANTIC_INSTALL)
+if(NOT SCHEMACPP_INSTALL)
   return()
 endif()
 
 configure_package_config_file(
-  cmake/scrydanticConfig.cmake.in
-  "${PROJECT_BINARY_DIR}/scrydanticConfig.cmake"
-  INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/scrydantic"
+  cmake/schemacppConfig.cmake.in
+  "${PROJECT_BINARY_DIR}/schemacppConfig.cmake"
+  INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/schemacpp"
 )
 # Before 1.0, a minor release may break the API.
 write_basic_package_version_file(
-  "${PROJECT_BINARY_DIR}/scrydanticConfigVersion.cmake"
+  "${PROJECT_BINARY_DIR}/schemacppConfigVersion.cmake"
   VERSION "${PROJECT_VERSION}"
   COMPATIBILITY SameMinorVersion
 )
 
 install(
-  TARGETS scrydantic_json
-  EXPORT scrydanticTargets
-  FILE_SET scrydantic_json_headers
+  TARGETS schemacpp_json
+  EXPORT schemacppTargets
+  FILE_SET schemacpp_json_headers
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
 )
 install(
-  TARGETS scrydantic
-  EXPORT scrydanticTargets
-  FILE_SET scrydantic_headers
+  TARGETS schemacpp
+  EXPORT schemacppTargets
+  FILE_SET schemacpp_headers
     DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
 )
 install(
-  EXPORT scrydanticTargets
-  FILE scrydanticTargets.cmake
-  NAMESPACE scrydantic::
-  DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/scrydantic"
+  EXPORT schemacppTargets
+  FILE schemacppTargets.cmake
+  NAMESPACE schemacpp::
+  DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/schemacpp"
 )
 install(
   FILES
-    "${PROJECT_BINARY_DIR}/scrydanticConfig.cmake"
-    "${PROJECT_BINARY_DIR}/scrydanticConfigVersion.cmake"
-  DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/scrydantic"
+    "${PROJECT_BINARY_DIR}/schemacppConfig.cmake"
+    "${PROJECT_BINARY_DIR}/schemacppConfigVersion.cmake"
+  DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/schemacpp"
 )
 
 install(
   FILES LICENSE
-  DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/scrydantic"
+  DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/schemacpp"
 )

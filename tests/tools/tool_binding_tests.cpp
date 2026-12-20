@@ -11,7 +11,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
-#include <scrydantic/scrydantic.hpp>
+#include <schemacpp/schemacpp.hpp>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -20,7 +20,7 @@
 
 namespace {
 
-// A host's call context. Scrydantic only passes it through.
+// A host's call context. schemacpp only passes it through.
 struct Session {
   std::string user{};
 };
@@ -34,25 +34,24 @@ struct Position {
 
 namespace grid_tools {
 
-[[= scrydantic::tool{"Move one tile east"}]] inline Position step_east(Position from) {
+[[= schemacpp::tool{"Move one tile east"}]] inline Position step_east(Position from) {
   return Position{.x = from.x + 1, .y = from.y};
 }
 
-[[ = scrydantic::tool{"Add two numbers"},
-   = scrydantic::name{"sum"} ]] inline std::int32_t add(std::int32_t left,
-                                                        std::int32_t right) {
+[[ = schemacpp::tool{"Add two numbers"}, = schemacpp::name{"sum"} ]] inline std::int32_t
+    add(std::int32_t left, std::int32_t right) {
   return left + right;
 }
 
-[[= scrydantic::tool{"Refuse every call"}]] inline scrydantic::Status refuse() {
-  return std::unexpected(scrydantic::tool_error("not today", "refused a call"));
+[[= schemacpp::tool{"Refuse every call"}]] inline schemacpp::Status refuse() {
+  return std::unexpected(schemacpp::tool_error("not today", "refused a call"));
 }
 
 } // namespace grid_tools
 
 namespace session_tools {
 
-[[= scrydantic::tool{"Greet the session's user"}]] inline std::string
+[[= schemacpp::tool{"Greet the session's user"}]] inline std::string
     greet(const Session& session, std::string greeting) {
   return greeting + ", " + session.user;
 }
@@ -65,16 +64,16 @@ struct Note {
   std::string text{};
 };
 
-[[= scrydantic::tool{"Return bytes that are not UTF-8"}]] inline std::string
+[[= schemacpp::tool{"Return bytes that are not UTF-8"}]] inline std::string
     raw_bytes() {
   return std::string(1, '\xff');
 }
 
-[[= scrydantic::tool{"Return them in a member"}]] inline Note raw_member() {
+[[= schemacpp::tool{"Return them in a member"}]] inline Note raw_member() {
   return Note{.text = std::string(1, '\xff')};
 }
 
-[[= scrydantic::tool{"Return them in a Result"}]] inline scrydantic::Result<std::string>
+[[= schemacpp::tool{"Return them in a Result"}]] inline schemacpp::Result<std::string>
     raw_result() {
   return std::string(1, '\xff');
 }
@@ -95,7 +94,7 @@ struct Section {
   std::string title;
 };
 
-[[= scrydantic::tool{"Count the steps of a plan"}]] inline std::int32_t
+[[= schemacpp::tool{"Count the steps of a plan"}]] inline std::int32_t
     count_steps(Step first) {
   std::int32_t count = 1;
   for (const Step* step = &first; step->next.has_value(); step = &**step->next) {
@@ -104,7 +103,7 @@ struct Section {
   return count;
 }
 
-[[= scrydantic::tool{"Nest a section under a new title"}]] inline Section
+[[= schemacpp::tool{"Nest a section under a new title"}]] inline Section
     nest(Section section, std::string title) {
   return Section{.sections = {std::move(section)}, .title = std::move(title)};
 }
@@ -120,7 +119,7 @@ template <typename Integer> struct Tally {
 
 // Each parameter has a schema alone, but the synthesized argument object defines
 // both, and long and long long spell one name. Never bound.
-[[= scrydantic::tool{"Compare two tallies"}]] inline bool
+[[= schemacpp::tool{"Compare two tallies"}]] inline bool
     compare(Tally<long> left, Tally<long long> right) {
   return left.count == right.count;
 }
@@ -130,16 +129,16 @@ template <typename Integer> struct Tally {
 namespace mixer_tools {
 
 struct Channel {
-  [[= scrydantic::length{.min = 1, .max = 8}]] std::string name{};
-  [[= scrydantic::range{.min = 0, .max = 11}]] std::int32_t level{};
+  [[= schemacpp::length{.min = 1, .max = 8}]] std::string name{};
+  [[= schemacpp::range{.min = 0, .max = 11}]] std::int32_t level{};
 };
 
-[[= scrydantic::tool{"Set a channel's level"}]] inline std::int32_t
+[[= schemacpp::tool{"Set a channel's level"}]] inline std::int32_t
     set_level(Channel channel) {
   return channel.level;
 }
 
-[[= scrydantic::tool{"Fade one channel into another"}]] inline std::string
+[[= schemacpp::tool{"Fade one channel into another"}]] inline std::string
     crossfade(Channel from, Channel to) {
   return from.name + ">" + to.name;
 }
@@ -149,7 +148,7 @@ struct Channel {
 namespace louder_tools {
 
 // The result is a Channel too, so it is held to a Channel's constraints.
-[[= scrydantic::tool{"Raise a channel's level by one"}]] inline mixer_tools::Channel
+[[= schemacpp::tool{"Raise a channel's level by one"}]] inline mixer_tools::Channel
     louder(mixer_tools::Channel channel) {
   ++channel.level;
   return channel;
@@ -159,30 +158,30 @@ namespace louder_tools {
 
 namespace booking_tools {
 
-inline scrydantic::Status is_open_city(const std::string& city) {
+inline schemacpp::Status is_open_city(const std::string& city) {
   if (city == "Oslo") {
     return {};
   }
-  return std::unexpected(scrydantic::tool_error("must be a city with open bookings",
-                                                "has no row in bookings.cities"));
+  return std::unexpected(schemacpp::tool_error("must be a city with open bookings",
+                                               "has no row in bookings.cities"));
 }
 
 struct Booking;
-scrydantic::Status has_room(const Booking& booking);
+schemacpp::Status has_room(const Booking& booking);
 
-struct[[= scrydantic::check<&has_room>]] Booking {
-  [[= scrydantic::check<&is_open_city>]] std::string city{};
-  [[= scrydantic::range{.min = 1}]] std::int32_t guests{};
+struct[[= schemacpp::check<&has_room>]] Booking {
+  [[= schemacpp::check<&is_open_city>]] std::string city{};
+  [[= schemacpp::range{.min = 1}]] std::int32_t guests{};
 };
 
-inline scrydantic::Status has_room(const Booking& booking) {
+inline schemacpp::Status has_room(const Booking& booking) {
   if (booking.guests <= 4) {
     return {};
   }
-  return std::unexpected(scrydantic::Error{.message = "hotel 17 is full"});
+  return std::unexpected(schemacpp::Error{.message = "hotel 17 is full"});
 }
 
-[[= scrydantic::tool{"Book a stay"}]] inline std::string book(Booking booking) {
+[[= schemacpp::tool{"Book a stay"}]] inline std::string book(Booking booking) {
   return booking.city;
 }
 
@@ -192,8 +191,8 @@ namespace described_tools {
 
 // A lone aggregate parameter is the whole argument object, so a description on
 // it would describe no member, and be lost.
-[[= scrydantic::tool{"Move one tile west"}]] inline Position
-    step_west([[= scrydantic::description{"Where to start"}]] Position from) {
+[[= schemacpp::tool{"Move one tile west"}]] inline Position
+    step_west([[= schemacpp::description{"Where to start"}]] Position from) {
   return Position{.x = from.x - 1, .y = from.y};
 }
 
@@ -201,59 +200,58 @@ namespace described_tools {
 
 namespace invalid_tools {
 
-inline scrydantic::Status positive(const std::int32_t& value) {
-  return value > 0 ? scrydantic::Status{}
-                   : std::unexpected(scrydantic::tool_error("must be positive"));
+inline schemacpp::Status positive(const std::int32_t& value) {
+  return value > 0 ? schemacpp::Status{}
+                   : std::unexpected(schemacpp::tool_error("must be positive"));
 }
 
 namespace misplaced {
-[[= scrydantic::tool{"Switch on"}]] inline bool switch_on() { return true; }
-[[= scrydantic::tool{"Brightness"}]] inline int brightness = 3;
+[[= schemacpp::tool{"Switch on"}]] inline bool switch_on() { return true; }
+[[= schemacpp::tool{"Brightness"}]] inline int brightness = 3;
 } // namespace misplaced
 
-[[ = scrydantic::tool{"Turn"},
-   = scrydantic::flatten ]] inline std::int32_t flattened(std::int32_t page) {
+[[ = schemacpp::tool{"Turn"},
+   = schemacpp::flatten ]] inline std::int32_t flattened(std::int32_t page) {
   return page + 1;
 }
-[[ = scrydantic::tool{"Volume"},
-   = scrydantic::default_tag ]] inline std::int32_t tag_keyed(std::int32_t level) {
+[[ = schemacpp::tool{"Volume"},
+   = schemacpp::default_tag ]] inline std::int32_t tag_keyed(std::int32_t level) {
   return level;
 }
 [[
-  = scrydantic::tool{"Volume"}, = scrydantic::rename_all{scrydantic::camel_case}
+  = schemacpp::tool{"Volume"}, = schemacpp::rename_all{schemacpp::camel_case}
 ]] inline std::int32_t renamed(std::int32_t volume_level) {
   return volume_level;
 }
-[[ = scrydantic::tool{"Volume"}, = scrydantic::range{.max = 11} ]] inline std::int32_t
+[[ = schemacpp::tool{"Volume"}, = schemacpp::range{.max = 11} ]] inline std::int32_t
     constrained(std::int32_t level) {
   return level;
 }
-[[ = scrydantic::tool{"Order"}, = scrydantic::check<&positive> ]] inline std::int32_t
-    checked(std::int32_t quantity) {
+[[ = schemacpp::tool{"Order"},
+   = schemacpp::check<&positive> ]] inline std::int32_t checked(std::int32_t quantity) {
   return quantity;
 }
-[[ = scrydantic::tool{"Order"}, = scrydantic::validator ]] inline void validated() {}
+[[ = schemacpp::tool{"Order"}, = schemacpp::validator ]] inline void validated() {}
 [[
-  = scrydantic::tool{"Volume"}, = scrydantic::title{"Volume"},
-  = scrydantic::title{"Level"}
+  = schemacpp::tool{"Volume"}, = schemacpp::title{"Volume"},
+  = schemacpp::title{"Level"}
 ]] inline std::int32_t titled(std::int32_t level) {
   return level;
 }
 [[
-  = scrydantic::tool{"Volume"},
-  = scrydantic::keyword{"deprecated", "true"}
+  = schemacpp::tool{"Volume"},
+  = schemacpp::keyword{"deprecated", "true"}
 ]] inline std::int32_t keyworded(std::int32_t level) {
   return level;
 }
-[[ = scrydantic::tool{"Volume"},
-   = scrydantic::format{"uri"} ]] inline void formatted() {}
+[[ = schemacpp::tool{"Volume"}, = schemacpp::format{"uri"} ]] inline void formatted() {}
 [[
-  = scrydantic::tool{"Volume"}, = scrydantic::deprecated, = scrydantic::deprecated
+  = schemacpp::tool{"Volume"}, = schemacpp::deprecated, = schemacpp::deprecated
 ]] inline void deprecated_tool() {}
-[[ = scrydantic::tool{"Open"},
-   = scrydantic::transparent ]] inline void transparent_tool() {}
-[[= scrydantic::tool{"Greet"}]] inline std::string
-    annotated_context([[= scrydantic::description{"Caller"}]] const Session& session,
+[[ = schemacpp::tool{"Open"},
+   = schemacpp::transparent ]] inline void transparent_tool() {}
+[[= schemacpp::tool{"Greet"}]] inline std::string
+    annotated_context([[= schemacpp::description{"Caller"}]] const Session& session,
                       std::string greeting) {
   return greeting + session.user;
 }
@@ -264,12 +262,12 @@ namespace {
 
 class Counter {
 public:
-  [[= scrydantic::tool{"Add to the counter"}]] std::int64_t bump(std::int64_t by) {
+  [[= schemacpp::tool{"Add to the counter"}]] std::int64_t bump(std::int64_t by) {
     total_ += by;
     return total_;
   }
 
-  [[= scrydantic::tool{"Read the counter for a user"}]] std::string
+  [[= schemacpp::tool{"Read the counter for a user"}]] std::string
       read(const Session& session) const {
     return session.user + ":" + std::to_string(total_);
   }
@@ -280,12 +278,12 @@ private:
   std::int64_t total_{};
 };
 
-[[nodiscard]] scrydantic::Json json(std::string text) {
-  return scrydantic::Json{.text = std::move(text)};
+[[nodiscard]] schemacpp::Json json(std::string text) {
+  return schemacpp::Json{.text = std::move(text)};
 }
 
 [[nodiscard]] std::vector<std::string>
-names_of(const std::vector<scrydantic::BoundTool<>>& tools) {
+names_of(const std::vector<schemacpp::BoundTool<>>& tools) {
   std::vector<std::string> names{};
   for (const auto& tool : tools) {
     names.push_back(tool.name);
@@ -295,12 +293,12 @@ names_of(const std::vector<scrydantic::BoundTool<>>& tools) {
 
 } // namespace
 
-static_assert(scrydantic::Toolbox<Counter, Session>);
+static_assert(schemacpp::Toolbox<Counter, Session>);
 // Without a context, read's Session parameter is not a context at all: a lone
 // aggregate parameter is the argument object the model supplies.
-static_assert(scrydantic::Toolbox<Counter>);
+static_assert(schemacpp::Toolbox<Counter>);
 // bump is not const.
-static_assert(!scrydantic::Toolbox<const Counter, Session>);
+static_assert(!schemacpp::Toolbox<const Counter, Session>);
 
 // ---- Diagnostics -------------------------------------------------------------
 
@@ -335,102 +333,101 @@ using GreetingInCapture =
 } // namespace
 
 // Each diagnostic is empty exactly when its concept holds.
-static_assert(scrydantic::toolbox_diagnostic<Counter, Session>().empty());
-static_assert(mentions(scrydantic::toolbox_diagnostic<const Counter, Session>(),
-                       "does not satisfy scrydantic::Toolbox: "));
-static_assert(mentions(scrydantic::toolbox_diagnostic<const Counter, Session>(),
+static_assert(schemacpp::toolbox_diagnostic<Counter, Session>().empty());
+static_assert(mentions(schemacpp::toolbox_diagnostic<const Counter, Session>(),
+                       "does not satisfy schemacpp::Toolbox: "));
+static_assert(mentions(schemacpp::toolbox_diagnostic<const Counter, Session>(),
                        "bump"));
-static_assert(scrydantic::tool_handler_diagnostic<Area, Position>().empty());
-static_assert(mentions(scrydantic::tool_handler_diagnostic<TakesText, Position>(),
+static_assert(schemacpp::tool_handler_diagnostic<Area, Position>().empty());
+static_assert(mentions(schemacpp::tool_handler_diagnostic<TakesText, Position>(),
                        "is not invocable as"));
 // A handler is called as const, so one invocable only when it is not const is
 // rejected with that reason, in either form, and the const twin is accepted.
-static_assert(!scrydantic::ToolHandlerFor<MutableArea, Position>);
-static_assert(!scrydantic::ToolHandlerFor<CountingInCapture, Position>);
-static_assert(!scrydantic::ToolHandlerFor<GreetingInCapture, Position, Session>);
-static_assert(scrydantic::ToolHandlerFor<Area, Position>);
-static_assert(scrydantic::ToolHandlerFor<CountingThroughPointer, Position>);
-static_assert(mentions(scrydantic::tool_handler_diagnostic<MutableArea, Position>(),
+static_assert(!schemacpp::ToolHandlerFor<MutableArea, Position>);
+static_assert(!schemacpp::ToolHandlerFor<CountingInCapture, Position>);
+static_assert(!schemacpp::ToolHandlerFor<GreetingInCapture, Position, Session>);
+static_assert(schemacpp::ToolHandlerFor<Area, Position>);
+static_assert(schemacpp::ToolHandlerFor<CountingThroughPointer, Position>);
+static_assert(mentions(schemacpp::tool_handler_diagnostic<MutableArea, Position>(),
                        "MutableArea is invocable only when it is not const; a "
                        "handler is called as const"));
-static_assert(mentions(
-    scrydantic::tool_handler_diagnostic<GreetingInCapture, Position, Session>(),
-    "is invocable only when it is not const"));
+static_assert(
+    mentions(schemacpp::tool_handler_diagnostic<GreetingInCapture, Position, Session>(),
+             "is invocable only when it is not const"));
 // A callable that is not invocable even when it is not const keeps its reason.
-static_assert(!mentions(scrydantic::tool_handler_diagnostic<TakesText, Position>(),
+static_assert(!mentions(schemacpp::tool_handler_diagnostic<TakesText, Position>(),
                         "not const"));
 // An argument type that is not ToolArguments is the reason, as for the concept.
-static_assert(!scrydantic::ToolHandlerFor<TakesText, std::string>);
-static_assert(mentions(scrydantic::tool_handler_diagnostic<TakesText, std::string>(),
-                       "does not satisfy scrydantic::ToolArguments: "));
-static_assert(scrydantic::tools_diagnostic<^^grid_tools>().empty());
-static_assert(scrydantic::tools_diagnostic<^^session_tools, Session>().empty());
+static_assert(!schemacpp::ToolHandlerFor<TakesText, std::string>);
+static_assert(mentions(schemacpp::tool_handler_diagnostic<TakesText, std::string>(),
+                       "does not satisfy schemacpp::ToolArguments: "));
+static_assert(schemacpp::tools_diagnostic<^^grid_tools>().empty());
+static_assert(schemacpp::tools_diagnostic<^^session_tools, Session>().empty());
 // A function without a tool annotation does not bind, and the text names the
 // call the user wrote.
-static_assert(mentions(scrydantic::tools_diagnostic<^^json>(), "scrydantic::bind<^^"));
-static_assert(mentions(scrydantic::tools_diagnostic<^^json>("mylib::add"),
+static_assert(mentions(schemacpp::tools_diagnostic<^^json>(), "schemacpp::bind<^^"));
+static_assert(mentions(schemacpp::tools_diagnostic<^^json>("mylib::add"),
                        "mylib::add<^^"));
 // Recursive argument types bind. Parameters whose recursive types share one
 // definition name do not, because they share the synthesized object's $defs.
-static_assert(scrydantic::tool_arguments_diagnostic<outline_tools::Step>().empty());
-static_assert(scrydantic::tools_diagnostic<^^outline_tools>().empty());
+static_assert(schemacpp::tool_arguments_diagnostic<outline_tools::Step>().empty());
+static_assert(schemacpp::tools_diagnostic<^^outline_tools>().empty());
 static_assert(
-    scrydantic::tools_diagnostic<^^tally_tools>() ==
-    "scrydantic::bind<^^tally_tools>(): tally_tools::compare has, among its "
+    schemacpp::tools_diagnostic<^^tally_tools>() ==
+    "schemacpp::bind<^^tally_tools>(): tally_tools::compare has, among its "
     "parameters, the recursive types tally_tools::Tally<long long int> and "
     "tally_tools::Tally<long int>, which both map to the schema definition name "
     "\"tally_tools.Tally-int64\"");
 
-static_assert(scrydantic::tools_diagnostic<^^described_tools>() ==
-              "scrydantic::bind<^^described_tools>(): described_tools::step_west has "
-              "parameter `from` carrying scrydantic::description, which applies to an "
+static_assert(schemacpp::tools_diagnostic<^^described_tools>() ==
+              "schemacpp::bind<^^described_tools>(): described_tools::step_west has "
+              "parameter `from` carrying schemacpp::description, which applies to an "
               "argument; this parameter is the whole argument object, so annotate the "
               "members of {anonymous}::Position");
 
 // Misplaced or disallowed annotations on tools and their context parameter.
-static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::misplaced>(),
-                       "carries scrydantic::tool, which applies to functions"));
-static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::flattened>(),
-                       "carries scrydantic::flatten, which applies to data members"));
+static_assert(mentions(schemacpp::tools_diagnostic<^^invalid_tools::misplaced>(),
+                       "carries schemacpp::tool, which applies to functions"));
+static_assert(mentions(schemacpp::tools_diagnostic<^^invalid_tools::flattened>(),
+                       "carries schemacpp::flatten, which applies to data members"));
 static_assert(
-    mentions(scrydantic::tools_diagnostic<^^invalid_tools::tag_keyed>(),
+    mentions(schemacpp::tools_diagnostic<^^invalid_tools::tag_keyed>(),
              "carries a codec annotation (description, tag, tag_key, default_tag, "
              "skip_null, emit_null, or ignore_unknown)"));
-static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::renamed>(),
-                       "carries scrydantic::rename_all, which applies to classes and "
+static_assert(mentions(schemacpp::tools_diagnostic<^^invalid_tools::renamed>(),
+                       "carries schemacpp::rename_all, which applies to classes and "
                        "enums"));
-static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::constrained>(),
-                       "carries scrydantic::range, which applies to data members"));
-static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::checked>(),
-                       "carries scrydantic::check, which applies to data members and "
+static_assert(mentions(schemacpp::tools_diagnostic<^^invalid_tools::constrained>(),
+                       "carries schemacpp::range, which applies to data members"));
+static_assert(mentions(schemacpp::tools_diagnostic<^^invalid_tools::checked>(),
+                       "carries schemacpp::check, which applies to data members and "
                        "classes"));
-static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::validated>(),
-                       "carries scrydantic::validator, which applies to validator "
+static_assert(mentions(schemacpp::tools_diagnostic<^^invalid_tools::validated>(),
+                       "carries schemacpp::validator, which applies to validator "
                        "member functions"));
-static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::titled>(),
-                       "has more than one scrydantic::title annotation"));
-static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::keyworded>(),
-                       "carries scrydantic::keyword, which applies to data members "
+static_assert(mentions(schemacpp::tools_diagnostic<^^invalid_tools::titled>(),
+                       "has more than one schemacpp::title annotation"));
+static_assert(mentions(schemacpp::tools_diagnostic<^^invalid_tools::keyworded>(),
+                       "carries schemacpp::keyword, which applies to data members "
                        "and classes"));
-static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::formatted>(),
-                       "carries scrydantic::format, which applies to data members and "
+static_assert(mentions(schemacpp::tools_diagnostic<^^invalid_tools::formatted>(),
+                       "carries schemacpp::format, which applies to data members and "
                        "classes"));
 static_assert(
-    mentions(scrydantic::tools_diagnostic<^^invalid_tools::deprecated_tool>(),
+    mentions(schemacpp::tools_diagnostic<^^invalid_tools::deprecated_tool>(),
              R"(has more than one keyword annotation with the key "deprecated")"));
+static_assert(mentions(schemacpp::tools_diagnostic<^^invalid_tools::transparent_tool>(),
+                       "carries schemacpp::transparent, which applies to class types"));
 static_assert(
-    mentions(scrydantic::tools_diagnostic<^^invalid_tools::transparent_tool>(),
-             "carries scrydantic::transparent, which applies to class types"));
-static_assert(mentions(
-    scrydantic::tools_diagnostic<^^invalid_tools::annotated_context, Session>(),
-    "the call context is the host's to supply"));
+    mentions(schemacpp::tools_diagnostic<^^invalid_tools::annotated_context, Session>(),
+             "the call context is the host's to supply"));
 
 TEST_CASE("a namespace binds its tools in declaration order") {
-  auto tools = scrydantic::bind<^^grid_tools>();
+  auto tools = schemacpp::bind<^^grid_tools>();
 
   REQUIRE(names_of(tools) == std::vector<std::string>{"step_east", "sum", "refuse"});
   CHECK(tools[0].description == "Move one tile east");
-  CHECK(tools[0].input_schema.text == scrydantic::input_schema_v<Position>);
+  CHECK(tools[0].input_schema.text == schemacpp::input_schema_v<Position>);
   CHECK(tools[1].input_schema.text ==
         R"({"additionalProperties":false,"properties":{"left":{"type":"integer"},)"
         R"("right":{"type":"integer"}},"required":["left","right"],"type":"object"})");
@@ -448,7 +445,7 @@ TEST_CASE("a namespace binds its tools in declaration order") {
 }
 
 TEST_CASE("bound handlers report decode and handler failures as Errors") {
-  auto tools = scrydantic::bind<^^grid_tools>();
+  auto tools = schemacpp::bind<^^grid_tools>();
   REQUIRE(tools.size() == 3);
 
   const auto missing = tools[1].invoke(json(R"({"left":2})"));
@@ -465,13 +462,13 @@ TEST_CASE("bound handlers report decode and handler failures as Errors") {
 
   const auto refused = tools[2].invoke(json("{}"));
   REQUIRE_FALSE(refused);
-  CHECK(refused.error().stage == scrydantic::ErrorStage::handler);
+  CHECK(refused.error().stage == schemacpp::ErrorStage::handler);
   CHECK(refused.error().message == "refused a call");
   CHECK(refused.error().model_message == "not today");
 }
 
 TEST_CASE("bound handlers give the model every issue in their arguments") {
-  auto tools = scrydantic::bind<^^grid_tools>();
+  auto tools = schemacpp::bind<^^grid_tools>();
   REQUIRE(tools.size() == 3);
 
   const auto sum = tools[1].invoke(json(R"({"extra":true,"left":"two"})"));
@@ -481,20 +478,20 @@ TEST_CASE("bound handlers give the model every issue in their arguments") {
                                       "$.right is a required member";
   CHECK(sum.error().model_message == listed);
   CHECK(sum.error().message == listed);
-  CHECK(sum.error().issues == std::vector<scrydantic::Issue>{
-                                  {.kind = scrydantic::IssueKind::unknown_member,
+  CHECK(sum.error().issues == std::vector<schemacpp::Issue>{
+                                  {.kind = schemacpp::IssueKind::unknown_member,
                                    .reason = R"(contains unknown member "extra")",
                                    .unknown_key = "extra"},
-                                  {.kind = scrydantic::IssueKind::wrong_type,
+                                  {.kind = schemacpp::IssueKind::wrong_type,
                                    .path = {"left"},
                                    .reason = "must be an integer"},
-                                  {.kind = scrydantic::IssueKind::missing_member,
+                                  {.kind = schemacpp::IssueKind::missing_member,
                                    .path = {"right"},
                                    .reason = "is a required member"},
                               });
 
   // A typed handler's argument object reports the same way.
-  auto handler = scrydantic::bind_handler<Position>([](Position) { return 0; });
+  auto handler = schemacpp::bind_handler<Position>([](Position) { return 0; });
   const auto stepped = handler(json(R"({"x":1.5,"y":null})"));
   REQUIRE_FALSE(stepped);
   CHECK(stepped.error().model_message ==
@@ -506,14 +503,14 @@ TEST_CASE("bound handlers give the model every issue in their arguments") {
   REQUIRE_FALSE(malformed);
   CHECK(
       malformed.error().issues ==
-      std::vector<scrydantic::Issue>{
-          {.kind = scrydantic::IssueKind::invalid_json,
+      std::vector<schemacpp::Issue>{
+          {.kind = schemacpp::IssueKind::invalid_json,
            .reason = "is not valid JSON: expected a string key at line 1, column 21"}});
   const auto refused = tools[2].invoke(json("{}"));
   REQUIRE_FALSE(refused);
   CHECK(refused.error().issues.empty());
   const auto unencodable =
-      scrydantic::bind<^^bad_text_tools>().front().invoke(json("{}"));
+      schemacpp::bind<^^bad_text_tools>().front().invoke(json("{}"));
   REQUIRE_FALSE(unencodable);
   CHECK(unencodable.error().issues.empty());
 }
@@ -524,10 +521,10 @@ TEST_CASE("bound handlers refuse a result that is not valid JSON") {
   const std::string invalid(1, '\xff');
   // A bound handler encodes its result as the public encoder does, so that is
   // the reference for the verdict.
-  REQUIRE_FALSE(scrydantic::encode(invalid));
-  REQUIRE(scrydantic::encode(invalid).error().message == reason);
+  REQUIRE_FALSE(schemacpp::encode(invalid));
+  REQUIRE(schemacpp::encode(invalid).error().message == reason);
 
-  const auto check_refused = [&](const scrydantic::Result<scrydantic::Json>& result) {
+  const auto check_refused = [&](const schemacpp::Result<schemacpp::Json>& result) {
     REQUIRE_FALSE(result);
     CHECK(result.error().message == reason);
     // It describes the handler's own value, so the model gets nothing from it.
@@ -535,31 +532,30 @@ TEST_CASE("bound handlers refuse a result that is not valid JSON") {
   };
 
   SECTION("an annotated function") {
-    auto tools = scrydantic::bind<^^bad_text_tools>();
+    auto tools = schemacpp::bind<^^bad_text_tools>();
     REQUIRE(tools.size() == 3);
     check_refused(tools[0].invoke(json("{}")));
     check_refused(tools[1].invoke(json("{}")));
     check_refused(tools[2].invoke(json("{}")));
   }
   SECTION("a typed handler returning a value") {
-    auto handler =
-        scrydantic::bind_handler<Position>([&](Position) { return invalid; });
+    auto handler = schemacpp::bind_handler<Position>([&](Position) { return invalid; });
     check_refused(handler(json(R"({"x":0,"y":0})")));
   }
   SECTION("a typed handler returning a Result") {
-    auto handler = scrydantic::bind_handler<Position>(
-        [&](Position) -> scrydantic::Result<std::string> { return invalid; });
+    auto handler = schemacpp::bind_handler<Position>(
+        [&](Position) -> schemacpp::Result<std::string> { return invalid; });
     check_refused(handler(json(R"({"x":0,"y":0})")));
   }
   SECTION("a typed handler with a context") {
-    auto handler = scrydantic::bind_handler<Position, Session>(
+    auto handler = schemacpp::bind_handler<Position, Session>(
         [&](const Session&, Position) { return invalid; });
     check_refused(handler(Session{}, json(R"({"x":0,"y":0})")));
   }
 }
 
 TEST_CASE("bound handlers pass well-formed multi-byte text through") {
-  auto handler = scrydantic::bind_handler<Position>(
+  auto handler = schemacpp::bind_handler<Position>(
       [](Position) { return std::string{"caf\xc3\xa9"}; });
   const auto result = handler(json(R"({"x":0,"y":0})"));
   REQUIRE(result);
@@ -567,9 +563,9 @@ TEST_CASE("bound handlers pass well-formed multi-byte text through") {
 }
 
 TEST_CASE("recursive arguments bind as a whole object and as a parameter") {
-  auto tools = scrydantic::bind<^^outline_tools>();
+  auto tools = schemacpp::bind<^^outline_tools>();
   REQUIRE(names_of(tools) == std::vector<std::string>{"count_steps", "nest"});
-  CHECK(tools[0].input_schema.text == scrydantic::input_schema_v<outline_tools::Step>);
+  CHECK(tools[0].input_schema.text == schemacpp::input_schema_v<outline_tools::Step>);
   CHECK(tools[1].input_schema.text ==
         R"({"$defs":{"outline_tools.Section":{"additionalProperties":false,)"
         R"("properties":{"sections":{"items":{"$ref":"#/$defs/outline_tools.Section"},)"
@@ -595,14 +591,14 @@ TEST_CASE("recursive arguments bind as a whole object and as a parameter") {
 }
 
 TEST_CASE("one function binds alone") {
-  auto tools = scrydantic::bind<^^grid_tools::add>();
+  auto tools = schemacpp::bind<^^grid_tools::add>();
   REQUIRE(tools.size() == 1);
   CHECK(tools.front().name == "sum");
   CHECK(tools.front().description == "Add two numbers");
 }
 
 TEST_CASE("a context reaches tools that take it first and is not an argument") {
-  auto tools = scrydantic::bind<^^session_tools, Session>();
+  auto tools = schemacpp::bind<^^session_tools, Session>();
   REQUIRE(tools.size() == 1);
   // The context parameter is not part of the argument object.
   CHECK(tools.front().input_schema.text ==
@@ -617,7 +613,7 @@ TEST_CASE("a context reaches tools that take it first and is not an argument") {
 
 TEST_CASE("a shared toolbox binds its member tools to the object") {
   auto counter = std::make_shared<Counter>();
-  auto tools = scrydantic::bind<Session>(counter);
+  auto tools = schemacpp::bind<Session>(counter);
 
   REQUIRE(tools.size() == 2);
   CHECK(tools[0].name == "bump");
@@ -638,20 +634,20 @@ TEST_CASE("a shared toolbox binds its member tools to the object") {
   REQUIRE(again);
   CHECK(again->text == R"("bo:7")");
 
-  CHECK(scrydantic::bind<Session>(std::shared_ptr<Counter>{}).empty());
+  CHECK(schemacpp::bind<Session>(std::shared_ptr<Counter>{}).empty());
 }
 
 TEST_CASE("typed handlers bind with and without a context") {
-  auto plain = scrydantic::bind_handler<Position>(
+  auto plain = schemacpp::bind_handler<Position>(
       [](Position position) { return position.x * position.y; });
   const auto product = plain(json(R"({"x":6,"y":7})"));
   REQUIRE(product);
   CHECK(product->text == "42");
 
-  auto acknowledging = scrydantic::bind_handler<Position, Session>(
-      [](const Session& session, Position) -> scrydantic::Status {
+  auto acknowledging = schemacpp::bind_handler<Position, Session>(
+      [](const Session& session, Position) -> schemacpp::Status {
         if (session.user.empty()) {
-          return std::unexpected(scrydantic::tool_error("sign in first"));
+          return std::unexpected(schemacpp::tool_error("sign in first"));
         }
         return {};
       });
@@ -668,28 +664,28 @@ TEST_CASE("typed handlers bind with and without a context") {
 
 // A handler is called through a const ToolFunction, with exactly the arguments
 // a host passes, and answers a Result<Json>.
-static_assert(std::is_invocable_v<const scrydantic::ToolFunction<>&, scrydantic::Json>);
+static_assert(std::is_invocable_v<const schemacpp::ToolFunction<>&, schemacpp::Json>);
 static_assert(std::is_same_v<
-              std::invoke_result_t<const scrydantic::ToolFunction<>&, scrydantic::Json>,
-              scrydantic::Result<scrydantic::Json>>);
-static_assert(std::is_invocable_v<const scrydantic::ToolFunction<Session>&,
-                                  const Session&, scrydantic::Json>);
+              std::invoke_result_t<const schemacpp::ToolFunction<>&, schemacpp::Json>,
+              schemacpp::Result<schemacpp::Json>>);
+static_assert(std::is_invocable_v<const schemacpp::ToolFunction<Session>&,
+                                  const Session&, schemacpp::Json>);
 static_assert(
-    std::is_same_v<std::invoke_result_t<const scrydantic::ToolFunction<Session>&,
-                                        const Session&, scrydantic::Json>,
-                   scrydantic::Result<scrydantic::Json>>);
+    std::is_same_v<std::invoke_result_t<const schemacpp::ToolFunction<Session>&,
+                                        const Session&, schemacpp::Json>,
+                   schemacpp::Result<schemacpp::Json>>);
 static_assert(
-    !std::is_invocable_v<const scrydantic::ToolFunction<Session>&, scrydantic::Json>);
+    !std::is_invocable_v<const schemacpp::ToolFunction<Session>&, schemacpp::Json>);
 
 TEST_CASE("a const bound tool and a const table of them can be called") {
-  const auto tools = scrydantic::bind<^^grid_tools>();
+  const auto tools = schemacpp::bind<^^grid_tools>();
   REQUIRE(tools.size() == 3);
   const auto sum = tools[1].invoke(json(R"({"left":2,"right":40})"));
   REQUIRE(sum);
   CHECK(sum->text == "42");
 
-  const scrydantic::BoundTool<Session> greeter =
-      std::move(scrydantic::bind<^^session_tools, Session>().front());
+  const schemacpp::BoundTool<Session> greeter =
+      std::move(schemacpp::bind<^^session_tools, Session>().front());
   const auto greeted =
       greeter.invoke(Session{.user = "ada"}, json(R"({"greeting":"hi"})"));
   REQUIRE(greeted);
@@ -699,7 +695,7 @@ TEST_CASE("a const bound tool and a const table of them can be called") {
 TEST_CASE("a typed handler keeps the state its calls change outside itself") {
   SECTION("behind a reference it captures") {
     std::int32_t total = 0;
-    const auto handler = scrydantic::bind_handler<Position>(
+    const auto handler = schemacpp::bind_handler<Position>(
         [&total](Position position) { return total += position.x; });
     REQUIRE(handler(json(R"({"x":3,"y":0})")));
     const auto second = handler(json(R"({"x":4,"y":0})"));
@@ -709,7 +705,7 @@ TEST_CASE("a typed handler keeps the state its calls change outside itself") {
   }
   SECTION("in an atomic it shares") {
     auto calls = std::make_shared<std::atomic<std::int32_t>>(0);
-    const auto handler = scrydantic::bind_handler<Position, Session>(
+    const auto handler = schemacpp::bind_handler<Position, Session>(
         [calls](const Session&, Position) { return calls->fetch_add(1) + 1; });
     REQUIRE(handler(Session{}, json(R"({"x":0,"y":0})")));
     const auto second = handler(Session{}, json(R"({"x":0,"y":0})"));
@@ -723,7 +719,7 @@ TEST_CASE("a const handler still changes a toolbox through a tool that is not co
   // bump is not const, yet it binds: the handler reaches the toolbox through the
   // pointer it shares, so its own constness does not reach the toolbox.
   auto counter = std::make_shared<Counter>();
-  const auto tools = scrydantic::bind<Session>(counter);
+  const auto tools = schemacpp::bind<Session>(counter);
   REQUIRE(tools.size() == 2);
 
   const Session session{.user = "cy"};
@@ -754,18 +750,18 @@ struct CopyOnlyResult {
 TEST_CASE("a handler's result is encoded where it lands, without a copy") {
   CopyOnlyResult::destructions = 0;
   const auto run = [](auto body) {
-    auto handler = scrydantic::bind_handler<Position>(std::move(body));
+    auto handler = schemacpp::bind_handler<Position>(std::move(body));
     return handler(json(R"({"x":0,"y":0})"));
   };
 
-  scrydantic::Result<scrydantic::Json> result{};
+  schemacpp::Result<schemacpp::Json> result{};
   SECTION("a bare value") {
     result = run([](Position) { return CopyOnlyResult{.values = {1, 2, 3}}; });
   }
   SECTION("a Result") {
-    result = run([](Position) -> scrydantic::Result<CopyOnlyResult> {
-      return scrydantic::Result<CopyOnlyResult>{std::in_place,
-                                                std::vector<int>{1, 2, 3}};
+    result = run([](Position) -> schemacpp::Result<CopyOnlyResult> {
+      return schemacpp::Result<CopyOnlyResult>{std::in_place,
+                                               std::vector<int>{1, 2, 3}};
     });
   }
   REQUIRE(result);
@@ -778,14 +774,14 @@ TEST_CASE("encoding a named result reads it in place") {
   CopyOnlyResult::destructions = 0;
   SECTION("a bare value") {
     const CopyOnlyResult value{.values = {1, 2, 3}};
-    const auto encoded = scrydantic::detail::encode_handler_result(value);
+    const auto encoded = schemacpp::detail::encode_handler_result(value);
     REQUIRE(encoded);
     CHECK(encoded->text == R"({"values":[1,2,3]})");
     CHECK(CopyOnlyResult::destructions == 0);
   }
   SECTION("a Result passed as an rvalue") {
-    scrydantic::Result<CopyOnlyResult> value{std::in_place, std::vector<int>{1, 2, 3}};
-    const auto encoded = scrydantic::detail::encode_handler_result(std::move(value));
+    schemacpp::Result<CopyOnlyResult> value{std::in_place, std::vector<int>{1, 2, 3}};
+    const auto encoded = schemacpp::detail::encode_handler_result(std::move(value));
     REQUIRE(encoded);
     CHECK(encoded->text == R"({"values":[1,2,3]})");
     CHECK(CopyOnlyResult::destructions == 0);
@@ -796,11 +792,11 @@ TEST_CASE("encoding a named result reads it in place") {
 TEST_CASE("encoding a named failed Result leaves the caller's error in place") {
   // Mutable, so that moving from the caller's error, rather than copying it,
   // would empty the strings checked below.
-  scrydantic::Result<CopyOnlyResult> value = std::unexpected(scrydantic::Error{
+  schemacpp::Result<CopyOnlyResult> value = std::unexpected(schemacpp::Error{
       .message = "application rejected arguments",
       .model_message = "rejected",
   });
-  const auto encoded = scrydantic::detail::encode_handler_result(value);
+  const auto encoded = schemacpp::detail::encode_handler_result(value);
   REQUIRE_FALSE(encoded);
   CHECK(encoded.error().message == "application rejected arguments");
   CHECK(encoded.error().model_message == "rejected");
@@ -810,21 +806,21 @@ TEST_CASE("encoding a named failed Result leaves the caller's error in place") {
 }
 
 TEST_CASE("descriptors describe tools at compile time without handlers") {
-  static constexpr auto grid = scrydantic::describe<^^grid_tools>();
+  static constexpr auto grid = schemacpp::describe<^^grid_tools>();
   static_assert(grid.size() == 3);
   static_assert(grid[1].name == "sum");
   static_assert(grid[1].description == "Add two numbers");
 
-  static constexpr auto counter = scrydantic::describe<Counter, Session>();
+  static constexpr auto counter = schemacpp::describe<Counter, Session>();
   static_assert(counter.size() == 2);
   static_assert(counter[1].input_schema ==
                 R"({"additionalProperties":false,"properties":{},"required":[],)"
                 R"("type":"object"})");
   // Without the context, read takes a Session from the model instead.
-  static constexpr auto contextless = scrydantic::describe<Counter>();
-  static_assert(contextless[1].input_schema == scrydantic::input_schema_v<Session>);
+  static constexpr auto contextless = schemacpp::describe<Counter>();
+  static_assert(contextless[1].input_schema == schemacpp::input_schema_v<Session>);
 
-  const auto bound = scrydantic::bind<^^grid_tools>();
+  const auto bound = schemacpp::bind<^^grid_tools>();
   REQUIRE(bound.size() == grid.size());
   for (std::size_t index = 0; index < grid.size(); ++index) {
     CHECK(bound[index].name == grid[index].name);
@@ -834,7 +830,7 @@ TEST_CASE("descriptors describe tools at compile time without handlers") {
 }
 
 TEST_CASE("a tool's argument constraints are in its schema and checked on each call") {
-  auto tools = scrydantic::bind<^^mixer_tools>();
+  auto tools = schemacpp::bind<^^mixer_tools>();
   REQUIRE(names_of(tools) == std::vector<std::string>{"set_level", "crossfade"});
   const std::string channel =
       R"({"additionalProperties":false,"properties":{"level":{"default":0,)"
@@ -856,11 +852,11 @@ TEST_CASE("a tool's argument constraints are in its schema and checked on each c
                                       "$.level must be at most 11";
   CHECK(loud.error().model_message == listed);
   CHECK(loud.error().message == listed);
-  CHECK(loud.error().issues == std::vector<scrydantic::Issue>{
-                                   {.kind = scrydantic::IssueKind::violated_constraint,
+  CHECK(loud.error().issues == std::vector<schemacpp::Issue>{
+                                   {.kind = schemacpp::IssueKind::violated_constraint,
                                     .path = {"name"},
                                     .reason = "must have at least 1 character"},
-                                   {.kind = scrydantic::IssueKind::violated_constraint,
+                                   {.kind = schemacpp::IssueKind::violated_constraint,
                                     .path = {"level"},
                                     .reason = "must be at most 11"},
                                });
@@ -873,7 +869,7 @@ TEST_CASE("a tool's argument constraints are in its schema and checked on each c
 }
 
 TEST_CASE("a tool checks its arguments' constraints, and its result's") {
-  auto tools = scrydantic::bind<^^louder_tools>();
+  auto tools = schemacpp::bind<^^louder_tools>();
   REQUIRE(tools.size() == 1);
 
   const auto louder = tools[0].invoke(json(R"({"level":10,"name":"bass"})"));
@@ -890,16 +886,16 @@ TEST_CASE("a tool checks its arguments' constraints, and its result's") {
 
   const auto loudest = tools[0].invoke(json(R"({"level":12,"name":"bass"})"));
   REQUIRE_FALSE(loudest);
-  CHECK(loudest.error().issues ==
-        std::vector<scrydantic::Issue>{
-            {.kind = scrydantic::IssueKind::violated_constraint,
-             .path = {"level"},
-             .reason = "must be at most 11"}});
+  CHECK(
+      loudest.error().issues ==
+      std::vector<schemacpp::Issue>{{.kind = schemacpp::IssueKind::violated_constraint,
+                                     .path = {"level"},
+                                     .reason = "must be at most 11"}});
 }
 
 TEST_CASE("a tool's validators reject arguments without telling the model the "
           "host's text") {
-  auto tools = scrydantic::bind<^^booking_tools>();
+  auto tools = schemacpp::bind<^^booking_tools>();
   REQUIRE(tools.size() == 1);
   // A validator states nothing in the schema.
   CHECK(tools[0].input_schema.text ==
@@ -924,36 +920,36 @@ TEST_CASE("a tool's validators reject arguments without telling the model the "
   CHECK(full.error().model_message == "$ is not valid");
   CHECK(full.error().message == "$ hotel 17 is full");
   CHECK(full.error().issues ==
-        std::vector<scrydantic::Issue>{
-            {.kind = scrydantic::IssueKind::failed_check, .reason = "is not valid"}});
+        std::vector<schemacpp::Issue>{
+            {.kind = schemacpp::IssueKind::failed_check, .reason = "is not valid"}});
 }
 
 TEST_CASE("invocation stages distinguish nested failures from invalid arguments") {
-  using scrydantic::ErrorStage;
+  using schemacpp::ErrorStage;
   struct Request {
     int action;
   };
   struct Reply {
-    [[= scrydantic::range{.min = 1}]] int count;
+    [[= schemacpp::range{.min = 1}]] int count;
     double rate;
   };
   int calls = 0;
-  const auto run = [&calls](Request input) -> scrydantic::Result<Reply> {
+  const auto run = [&calls](Request input) -> schemacpp::Result<Reply> {
     ++calls;
     if (input.action == 0) {
-      return scrydantic::decode<Reply>(R"({"count":"bad","rate":1})");
+      return schemacpp::decode<Reply>(R"({"count":"bad","rate":1})");
     }
     if (input.action == 1) {
       return Reply{.count = 0, .rate = 1};
     }
     return Reply{.count = 1, .rate = std::numeric_limits<double>::quiet_NaN()};
   };
-  const auto direct = scrydantic::bind_handler<Request>(run);
-  std::vector<scrydantic::BoundTool<>> tools{};
-  tools.push_back(scrydantic::make_tool<Request>("run", "Run an action", run));
-  const auto set = scrydantic::ToolSet<>::make(std::move(tools));
+  const auto direct = schemacpp::bind_handler<Request>(run);
+  std::vector<schemacpp::BoundTool<>> tools{};
+  tools.push_back(schemacpp::make_tool<Request>("run", "Run an action", run));
+  const auto set = schemacpp::ToolSet<>::make(std::move(tools));
   REQUIRE(set);
-  CHECK(scrydantic::rejection("no").stage == ErrorStage::unspecified);
+  CHECK(schemacpp::rejection("no").stage == ErrorStage::unspecified);
   const auto missing = set->invoke("none", "{}");
   REQUIRE_FALSE(missing);
   CHECK(missing.error().stage == ErrorStage::unknown_tool);
@@ -972,7 +968,7 @@ TEST_CASE("invocation stages distinguish nested failures from invalid arguments"
            Case{R"({"action":1})", ErrorStage::result_validation},
            Case{R"({"action":2})", ErrorStage::result_encoding},
        }) {
-    const auto view = scrydantic::JsonView::parse(input);
+    const auto view = schemacpp::JsonView::parse(input);
     REQUIRE(view);
     calls = 0;
     for (const auto& result : {direct(input), direct(*view), set->invoke("run", input),
@@ -982,8 +978,8 @@ TEST_CASE("invocation stages distinguish nested failures from invalid arguments"
       CHECK(error.stage == stage);
       if (stage == ErrorStage::handler) {
         REQUIRE(error.issues.size() == 1);
-        CHECK(scrydantic::json_pointer(error.issues[0].path) == "/count");
-        CHECK(error.issues[0].kind == scrydantic::IssueKind::wrong_type);
+        CHECK(schemacpp::json_pointer(error.issues[0].path) == "/count");
+        CHECK(error.issues[0].kind == schemacpp::IssueKind::wrong_type);
         // The handler's own decode describes host data the caller never sent.
         CHECK(error.model_message.empty());
         CHECK(error.message == "$.count must be an integer");

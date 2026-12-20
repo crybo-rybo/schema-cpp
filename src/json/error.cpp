@@ -4,14 +4,14 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <scrydantic/error.hpp>
+#include <schemacpp/error.hpp>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
 
-namespace scrydantic {
+namespace schemacpp {
 namespace {
 
 // ASCII identifier check for RFC 9535 dot shorthand (others are bracket-quoted).
@@ -112,4 +112,4 @@ Error unknown_tool_error(const std::string_view name,
   return error;
 }
 
-} // namespace scrydantic
+} // namespace schemacpp

@@ -6,7 +6,7 @@
 #include <cstddef>
 #include <expected>
 #include <optional>
-#include <scrydantic/scrydantic.hpp>
+#include <schemacpp/schemacpp.hpp>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -14,7 +14,7 @@
 
 namespace document_tools {
 
-using scrydantic::Json;
+using schemacpp::Json;
 
 struct Stored {
   Json document;
@@ -22,39 +22,38 @@ struct Stored {
 };
 
 // The text the tool received, so a test can read it back as a JSON string.
-[[= scrydantic::tool{"Store a document"}]] inline std::string store(Json document) {
+[[= schemacpp::tool{"Store a document"}]] inline std::string store(Json document) {
   return document.text;
 }
 
-[[= scrydantic::tool{"Return a document as it is"}]] inline Json
-    forward(Json document) {
+[[= schemacpp::tool{"Return a document as it is"}]] inline Json forward(Json document) {
   return document;
 }
 
-[[= scrydantic::tool{"Return a stored document"}]] inline Json load() {
+[[= schemacpp::tool{"Return a stored document"}]] inline Json load() {
   return Json{.text = R"({ "title" : "Draft", "pages" : 2 })"};
 }
 
-[[= scrydantic::tool{"Wrap a document"}]] inline Stored wrap(Json document,
-                                                             std::size_t revision) {
+[[= schemacpp::tool{"Wrap a document"}]] inline Stored wrap(Json document,
+                                                            std::size_t revision) {
   return Stored{.document = std::move(document), .revision = revision};
 }
 
-[[= scrydantic::tool{"Find a document"}]] inline scrydantic::Result<Json>
+[[= schemacpp::tool{"Find a document"}]] inline schemacpp::Result<Json>
     find(std::string id) {
   if (id.empty()) {
-    return std::unexpected(scrydantic::tool_error("no document has an empty id"));
+    return std::unexpected(schemacpp::tool_error("no document has an empty id"));
   }
   return Json{.text = R"({"id":")" + id + R"("})"};
 }
 
-[[= scrydantic::tool{"Tag a document"}]] inline std::string
+[[= schemacpp::tool{"Tag a document"}]] inline std::string
     tag(std::optional<Json> label, std::vector<Json> parts) {
   return (label ? label->text : std::string{"none"}) + "/" +
          std::to_string(parts.size());
 }
 
-[[= scrydantic::tool{"Return text that is not JSON"}]] inline Json broken() {
+[[= schemacpp::tool{"Return text that is not JSON"}]] inline Json broken() {
   return Json{.text = "{"};
 }
 
@@ -62,16 +61,16 @@ struct Stored {
 
 namespace {
 
-[[nodiscard]] scrydantic::Json document_json(const std::string_view text) {
-  return scrydantic::Json{.text = std::string{text}};
+[[nodiscard]] schemacpp::Json document_json(const std::string_view text) {
+  return schemacpp::Json{.text = std::string{text}};
 }
 
 } // namespace
 
-static_assert(scrydantic::tools_diagnostic<^^document_tools>().empty());
+static_assert(schemacpp::tools_diagnostic<^^document_tools>().empty());
 
 TEST_CASE("a tool with a Json parameter lists the empty schema for it") {
-  const auto tools = scrydantic::bind<^^document_tools>();
+  const auto tools = schemacpp::bind<^^document_tools>();
   REQUIRE(tools.size() == 7);
 
   CHECK(
@@ -88,7 +87,7 @@ TEST_CASE("a tool with a Json parameter lists the empty schema for it") {
 }
 
 TEST_CASE("a Json parameter receives the source text of its argument") {
-  const auto tools = scrydantic::bind<^^document_tools>();
+  const auto tools = schemacpp::bind<^^document_tools>();
 
   const auto stored =
       tools[0].invoke(document_json(R"({"document":{"b":[1, 2.50],"a":null}})"));
@@ -114,7 +113,7 @@ TEST_CASE("a Json parameter receives the source text of its argument") {
 }
 
 TEST_CASE("a tool returns a Json, or an aggregate holding one, as it wrote it") {
-  const auto tools = scrydantic::bind<^^document_tools>();
+  const auto tools = schemacpp::bind<^^document_tools>();
 
   const auto forwarded = tools[1].invoke(
       document_json(R"({"document":{"z":123456789012345678901234567890,"a":2.50}})"));
@@ -140,7 +139,7 @@ TEST_CASE("a tool returns a Json, or an aggregate holding one, as it wrote it") 
 }
 
 TEST_CASE("a returned Json that is not JSON is a host-side failure") {
-  const auto tools = scrydantic::bind<^^document_tools>();
+  const auto tools = schemacpp::bind<^^document_tools>();
 
   const auto broken = tools[6].invoke(document_json("{}"));
   REQUIRE_FALSE(broken);
@@ -150,7 +149,7 @@ TEST_CASE("a returned Json that is not JSON is a host-side failure") {
 }
 
 TEST_CASE("a typed handler takes and returns a Json") {
-  const auto handler = scrydantic::bind_handler<document_tools::Stored>(
+  const auto handler = schemacpp::bind_handler<document_tools::Stored>(
       [](document_tools::Stored stored) { return std::move(stored.document); });
 
   const auto document =
