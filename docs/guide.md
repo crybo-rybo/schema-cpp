@@ -445,6 +445,8 @@ becomes a field may carry its own aliases. Schemas advertise the canonical
 name, so new callers send it. Field metadata, visits and output also use just
 that name. Missing fields use the canonical name in diagnostics. For input
 errors and recovery reports the path identifies the spelling that was read.
+Rechecking a typed object after a normalizer uses canonical names, since
+the function can change fields that did not appear in the input.
 
 Supplying two distinct names for the same field is an error even if the
 values agree or the field has `default_on_error`. The decoder reports
@@ -1171,7 +1173,9 @@ directly to a custom raw handler can check them with `JsonView::parse` first.
 With `coerce_structures`, the same check applies when a string becomes an
 array or object. Such an issue points to the string's path, gives the position
 within the decoded string in its message, and leaves `error.location` empty.
-`default_on_error` cannot suppress a duplicate rejection.
+`default_on_error` cannot suppress a duplicate rejection, even if the
+current field has reached its issue limit. Strings that the decoder never
+converts, including values beyond a stopped traversal, stay ordinary text.
 
 **Decoding text-only sources.** Some sources carry every value as text: the
 variables of a URL, the fields of a form, environment variables, command-line

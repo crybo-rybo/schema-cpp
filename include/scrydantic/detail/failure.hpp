@@ -184,7 +184,7 @@ public:
 
   void report(const IssueKind kind, const std::string_view reason,
               const std::optional<std::string_view> unknown_key = {}) const {
-    if (admit()) {
+    if (admit(kind)) {
       report_->issues.push_back(
           Issue{.kind = kind,
                 .path = path(),
@@ -194,7 +194,7 @@ public:
   }
 
   void reject(const Error& rejection) const {
-    if (!admit()) {
+    if (!admit(IssueKind::failed_check)) {
       return;
     }
     const std::string_view model = rejection.model_message.empty()
@@ -222,12 +222,14 @@ private:
 
   [[nodiscard]] attempt recover(std::size_t first) const;
 
-  [[nodiscard]] bool admit() const noexcept {
+  [[nodiscard]] bool admit(const IssueKind kind) const noexcept {
     if (report_->issues.size() - report_->first_issue < max_issues) {
       return true;
     }
     report_->stopped = true;
-    return false;
+    // Keep a rejected coerced structure until all enclosing default_on_error
+    // attempts have seen it. Its rejection must survive a full issue list.
+    return kind == IssueKind::invalid_json;
   }
 
   [[nodiscard]] std::vector<PathSegment> path() const {
@@ -272,6 +274,10 @@ template <typename Reason>
 }
 
 [[nodiscard]] inline Error decode_error(decode_report report) {
+  // A strict rejection can occupy one temporary slot beyond the public cap.
+  if (report.issues.size() > max_issues) {
+    report.issues.resize(max_issues);
+  }
   auto model_text =
       issue_lines(report, [&](const std::size_t index) -> std::string_view {
         return report.issues[index].reason;
@@ -328,7 +334,7 @@ decode_cursor::recover(const std::size_t first) const {
   report.issues.resize(first);
   hosts.erase(reasons, hosts.end());
   if (rejected) {
-    if (admit()) {
+    if (admit(rejected->kind)) {
       report.issues.push_back(std::move(*rejected));
     }
     return attempt::rejected;

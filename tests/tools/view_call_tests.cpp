@@ -343,6 +343,54 @@ TEST_CASE("typed inputs can reject duplicates in text or a previously parsed vie
   CHECK(calls == 0);
 }
 
+TEST_CASE("an issue limit cannot recover a rejected duplicate in a coerced object") {
+  struct Row {
+    [[= scrydantic::default_on_error]] Point point{};
+  };
+  struct Input {
+    [[= scrydantic::default_on_error]] std::vector<Row> rows{};
+  };
+  struct Direct {
+    [[= scrydantic::default_on_error]] std::vector<Point> rows{};
+  };
+  constexpr scrydantic::DecodeOptions unique{.coerce_structures = true,
+                                             .reject_duplicate_keys = true};
+  int calls = 0;
+  const auto tool = scrydantic::make_tool<Input>(
+      "read", "Read points", [&](Input) { return ++calls; }, unique);
+  std::string prefix = "[";
+  for (std::size_t i = 0; i < scrydantic::max_issues; ++i) {
+    prefix += "null,";
+  }
+  const auto point = scrydantic::escape_json_string(R"({"x":0,"x":1,"y":2})");
+  const auto input = R"({"rows":)" + prefix + R"({"point":)" + point + "}]}";
+  const auto view = JsonView::parse(input);
+  REQUIRE(view);
+  const auto check = [](const auto& result) {
+    REQUIRE_FALSE(result);
+    REQUIRE(result.error().issues.size() == 1);
+    const auto& issue = result.error().issues.front();
+    CHECK(issue.kind == scrydantic::IssueKind::invalid_json);
+    CHECK(scrydantic::json_path(issue.path) == "$.rows[64].point");
+  };
+  const auto direct = prefix + point + "]";
+  check(scrydantic::decode<Input>(input, unique));
+  check(tool.invoke(*view));
+  CHECK(calls == 0);
+
+  const auto rejected =
+      scrydantic::decode<Direct>(R"({"rows":)" + direct + "}", unique);
+  REQUIRE_FALSE(rejected);
+  REQUIRE(rejected.error().issues.size() == 1);
+  CHECK(rejected.error().issues.front().kind == scrydantic::IssueKind::invalid_json);
+  const auto capped = scrydantic::decode<std::vector<Point>>(direct, unique);
+  REQUIRE_FALSE(capped);
+  CHECK(capped.error().issues.size() == scrydantic::max_issues);
+  CHECK(capped.error().truncated);
+  // A full report of ordinary type errors still permits the default.
+  CHECK(scrydantic::decode<Input>(R"({"rows":)" + prefix + "null]}", unique));
+}
+
 TEST_CASE("only the selected subtree must have unique keys") {
   const auto tally = std::make_shared<Tally>();
   const auto tools = scrydantic::bind(tally, {.reject_duplicate_keys = true});

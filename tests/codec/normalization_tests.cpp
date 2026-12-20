@@ -123,7 +123,7 @@ struct Counts;
 Status increment(Counts& counts) noexcept;
 
 struct[[= normalize<&increment>]] Counts {
-  [[= scrydantic::range{.min = 0, .max = 5}]] int count;
+  [[ = scrydantic::alias{"old"}, = scrydantic::range{.min = 0, .max = 5} ]] int count;
 
   [[= scrydantic::validator]] Status valid() const {
     if (count == 2) {
@@ -154,7 +154,10 @@ TEST_CASE("class normalization precedes validators and rechecks changed fields")
   CHECK(ok->counts.count == 2);
   CHECK(scrydantic::validate(*ok));
   CHECK(ok->counts.count == 2);
-  const auto changed = scrydantic::decode<Flat>(R"({"count":5})");
+  const auto initial = scrydantic::decode<Flat>(R"({"old":6})");
+  REQUIRE_FALSE(initial);
+  CHECK(scrydantic::json_pointer(initial.error().issues.at(0).path) == "/old");
+  const auto changed = scrydantic::decode<Flat>(R"({"old":5})");
   REQUIRE_FALSE(changed);
   REQUIRE(changed.error().issues.size() == 1);
   CHECK(changed.error().issues[0].kind == scrydantic::IssueKind::violated_constraint);

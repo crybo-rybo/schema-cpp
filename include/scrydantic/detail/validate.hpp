@@ -139,13 +139,6 @@ bool validate_value([[maybe_unused]] const Type& value,
     return validate_value(*wire, here, depth);
   } else if constexpr (kind == value_kind::transparent) {
     return validate_transparent(value, here, depth);
-  } else if (depth == max_json_depth) {
-    // Remaining checked types are JSON arrays or objects.
-    return true;
-  } else if constexpr (kind == value_kind::sequence || kind == value_kind::tuple) {
-    return validate_sequence(value, here, depth + 1);
-  } else if constexpr (kind == value_kind::map) {
-    return validate_map(value, here, depth + 1);
   } else if constexpr (kind == value_kind::variant) {
     // Variant shares its alternative's object depth; tag is not checked.
     return value.valueless_by_exception() ||
@@ -154,6 +147,13 @@ bool validate_value([[maybe_unused]] const Type& value,
                  return validate_value(alternative, here, depth);
                },
                value);
+  } else if (depth == max_json_depth) {
+    // Remaining checked types are JSON arrays or objects.
+    return true;
+  } else if constexpr (kind == value_kind::sequence || kind == value_kind::tuple) {
+    return validate_sequence(value, here, depth + 1);
+  } else if constexpr (kind == value_kind::map) {
+    return validate_map(value, here, depth + 1);
   } else {
     return validate_object<Type>(value, here, depth + 1);
   }

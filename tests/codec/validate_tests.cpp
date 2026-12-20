@@ -838,6 +838,31 @@ TEST_CASE("validate stops walking once its report is full") {
   CHECK(status.error().message.ends_with("$.last.value is never valid"));
 }
 
+TEST_CASE("a scalar variant at the JSON depth limit still has its checks") {
+  struct[[= scrydantic::transparent]] Weight {
+    [[= range{.min = 1}]] int amount;
+  };
+  struct Branch {
+    [[= scrydantic::skip_null]] std::optional<std::indirect<Branch>> next{};
+    [[= scrydantic::extra]] std::map<std::string, std::variant<Weight>> values{};
+  };
+  Branch root{};
+  auto* leaf = &root;
+  for (std::size_t i = 1; i < scrydantic::max_json_depth; ++i) {
+    leaf = &*leaf->next.emplace();
+  }
+  leaf->values.emplace("weight", Weight{0});
+  const auto json = scrydantic::encode(root);
+  REQUIRE(json);
+  const auto decoded = scrydantic::decode<Branch>(*json);
+  REQUIRE_FALSE(decoded);
+  const auto checked = scrydantic::encode_checked(root);
+  REQUIRE_FALSE(checked);
+  CHECK(checked.error().issues == decoded.error().issues);
+  leaf->values.at("weight") = Weight{1};
+  CHECK(validate(root));
+}
+
 TEST_CASE("validate walks no deeper than JSON nests") {
   // max_json_depth objects nest in JSON, and the innermost is checked.
   const Link deepest = chain(scrydantic::max_json_depth, -1);
