@@ -1489,9 +1489,12 @@ template <typename Literal> consteval std::string literal_spelling() {
   return name;
 }
 
+// A pointer and a size: constructing a string from a bare static pointer
+// compares it with null, which sanitizer builds cannot evaluate at compile time.
 template <typename Literal>
-inline constexpr const char* literal_name_v =
-    std::define_static_string(literal_spelling<Literal>());
+inline constexpr static_text literal_name_v{
+    std::define_static_string(literal_spelling<Literal>()),
+    literal_spelling<Literal>().size()};
 
 consteval name_result type_name(const std::meta::info reflected) {
   const auto type = std::meta::dealias(reflected);
@@ -1506,8 +1509,9 @@ consteval name_result type_name(const std::meta::info reflected) {
       return *std::move(container);
     }
     if (kind_of(type) == value_kind::literal) {
-      return std::string{std::meta::extract<const char*>(
-          std::meta::substitute((^^literal_name_v), {type}))};
+      const auto name = std::meta::extract<static_text>(
+          std::meta::substitute((^^literal_name_v), {type}));
+      return owned_text({name.data, name.size});
     }
     // An adapted domain type is usually a class that is not an aggregate.
     if (std::meta::is_enum_type(type) ||
