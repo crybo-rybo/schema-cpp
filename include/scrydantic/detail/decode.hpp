@@ -316,7 +316,11 @@ template <typename Map>
   if (!value) {
     return false;
   }
-  if (!values.try_emplace(std::string{key}, std::move(*value)).second) {
+  // Input arrives in key order. Hint end() for ascending maps, still
+  // detecting equivalent names under a custom comparator.
+  const auto previous = values.size();
+  values.emplace_hint(values.end(), std::string{key}, std::move(*value));
+  if (values.size() == previous) {
     here.report(IssueKind::conflicting_member,
                 "cannot be distinguished from another key by the extension map");
     return false;
@@ -324,31 +328,51 @@ template <typename Map>
   return true;
 }
 
+template <typename Type, bool Tagged>
+void prepare_extra(Type& object, const std::size_t size) {
+  auto& values = extra_store(object);
+  values.clear();
+  if constexpr (requires { values.reserve(size); }) {
+    // Avoid allocating for an object containing just its declared fields.
+    constexpr auto known = field_layouts_v<Type>.size() + (Tagged ? 1U : 0U);
+    if (size > known) {
+      values.reserve(size - known);
+    }
+  }
+}
+
+struct paired_keys {
+  bool valid{true};
+  bool captured{true};
+};
+
 // Linear merge of sorted object keys and the accepted input spellings.
 template <typename Type, bool Tagged>
-[[nodiscard]] bool pair_members(const json_node view, const decode_cursor& here,
-                                field_values<Type>& found, Type& object,
-                                bool& extra_valid) {
-  bool known = true;
+[[nodiscard]] paired_keys pair_members(const json_node view, const decode_cursor& here,
+                                       field_values<Type>& found, Type& object) {
+  paired_keys keys{};
   if constexpr (has_extra_v<Type>) {
-    extra_store(object).clear();
+    prepare_extra<Type, Tagged>(object, view.size());
   }
   const auto undeclared = [&](const std::string_view key, const std::size_t index) {
     if constexpr (!ignores_unknown(^^Type)) {
       if ((!Tagged || key != tag_key_of(^^Type)) && !here.stopped()) {
         if constexpr (has_extra_v<Type>) {
           if (!read_extra(extra_store(object), key, view.value_at(index), here)) {
-            extra_valid = false;
+            keys.captured = false;
+            keys.valid = false;
           }
         } else {
           report_unknown_key(key, here);
-          known = false;
+          keys.valid = false;
         }
       }
     }
   };
   if constexpr (alias_count_v<Type> != 0) {
-    return pair_aliased<Type>(view, here, found, undeclared) && known;
+    if (!pair_aliased<Type>(view, here, found, undeclared)) {
+      keys.valid = false;
+    }
   } else {
     const std::size_t size = view.size();
     std::size_t position = 0;
@@ -373,7 +397,7 @@ template <typename Type, bool Tagged>
       undeclared(view.key_at(position), position);
     }
   }
-  return known;
+  return keys;
 }
 
 // Bound work on untrusted maps before allocating storage or reading any values.
@@ -560,9 +584,8 @@ template <typename Type, bool Tagged>
     return false;
   }
   field_values<Type> found{};
-  bool extra_valid = true;
-  bool valid =
-      pair_members<Type, Tagged>(view, here, found, object, extra_valid) && extra_valid;
+  const auto keys = pair_members<Type, Tagged>(view, here, found, object);
+  bool valid = keys.valid;
   template for (constexpr std::meta::info member : declared_members_v<Type>) {
     if (here.stopped()) {
       return false;
@@ -574,7 +597,7 @@ template <typename Type, bool Tagged>
       }
     }
     if constexpr (is_flattened(member)) {
-      if (!read_flattened<Type>(object.[:member:], found, here, extra_valid)) {
+      if (!read_flattened<Type>(object.[:member:], found, here, keys.captured)) {
         valid = false;
       }
     } else if (!read_member<Type, member>(object, found[field_position_v<Type, member>],
