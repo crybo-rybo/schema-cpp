@@ -58,9 +58,31 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-build-tools
+        with:
+          packages: ${{ matrix.preset == 'release' && 'python3' || '' }}
       - run: ./scripts/test.sh
         env:
           PRESET: ${{ matrix.preset }}
+      # Reuse the optimized build. A noisy or missing measurement must not
+      # change the result of the correctness checks.
+      - name: Report unavailable measurements
+        if: failure() && matrix.preset == 'release'
+        run: echo 'Measurements skipped because the release build or tests failed.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Measure performance
+        if: matrix.preset == 'release'
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          python3 -B -m unittest discover -s tests/benchmarks
+          # Trust only the mounted Actions checkout while recording Git metadata.
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE"
+          scripts/benchmarks.py | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: matrix.preset == 'release'
+        continue-on-error: true
+        with:
+          name: benchmarks-${{ github.sha }}
+          path: build/measurements.json
 
   coverage:
     runs-on: ubuntu-24.04
