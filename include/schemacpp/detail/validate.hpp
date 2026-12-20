@@ -97,13 +97,39 @@ template <typename Map>
 [[nodiscard]] bool validate_map(const Map& values, const decode_cursor& here,
                                 std::size_t depth);
 
+template <std::meta::info Member>
+inline constexpr bool member_has_checks_v =
+    !checked_constraints_v<Member>.empty() || !validators_v<Member>.empty() ||
+    has_checks_v<std::remove_cv_t<typename[:value_type_of(Member):]>>;
+
+template <typename Root, typename Owner>
+[[nodiscard]] bool validate_object(const Owner& object, const decode_cursor& here,
+                                   std::size_t depth, bool extra_valid = true,
+                                   std::span<const bool> defaulted = {});
+
+template <typename Root, std::meta::info Member, typename Owner>
+[[nodiscard]] bool
+validate_object_member(const Owner& object, const decode_cursor& here,
+                       const std::size_t depth, const bool extra_valid,
+                       const std::span<const bool> defaulted) {
+  if constexpr (is_flattened(Member)) {
+    return validate_object<Root>(object.[:Member:], here, depth, extra_valid,
+                                                  defaulted);
+  } else if (!defaulted.empty() && defaulted[field_position_v<Root, Member>]) {
+    return here.check_default(
+        [&] { return validate_member<Root, Member>(object, here, depth); });
+  } else {
+    return validate_member<Root, Member>(object, here, depth);
+  }
+}
+
 // After a class normalizer, `defaulted` marks the members, by field position,
 // that the input left out. They hold program values, so they are checked like
 // initializers: only with validate_defaults, with issues marked from_default.
 template <typename Root, typename Owner>
 [[nodiscard]] bool validate_object(const Owner& object, const decode_cursor& here,
-                                   const std::size_t depth, bool extra_valid = true,
-                                   const std::span<const bool> defaulted = {}) {
+                                   const std::size_t depth, bool extra_valid,
+                                   const std::span<const bool> defaulted) {
   if constexpr (std::same_as<Root, Owner> && has_extra_v<Root>) {
     using Map = std::remove_cvref_t<decltype(extra_store(object))>;
     if constexpr (has_checks_v<Map>) {
@@ -112,21 +138,18 @@ template <typename Root, typename Owner>
   }
   bool valid = !has_extra_v<Owner> || extra_valid;
   template for (constexpr std::meta::info member : declared_members_v<Owner>) {
-    if (here.stopped()) {
-      return false;
-    }
-    if constexpr (is_flattened(member)) {
-      if (!validate_object<Root>(object.[:member:], here, depth, extra_valid,
-                                                  defaulted)) {
+    constexpr bool active =
+        is_flattened(member)
+            ? has_checks_v<std::remove_cv_t<typename[:std::meta::type_of(member):]>>
+            : member_has_checks_v<member>;
+    if constexpr (active) {
+      if (here.stopped()) {
+        return false;
+      }
+      if (!validate_object_member<Root, member>(object, here, depth, extra_valid,
+                                                defaulted)) {
         valid = false;
       }
-    } else if (!defaulted.empty() && defaulted[field_position_v<Root, member>]) {
-      if (!here.check_default(
-              [&] { return validate_member<Root, member>(object, here, depth); })) {
-        valid = false;
-      }
-    } else if (!validate_member<Root, member>(object, here, depth)) {
-      valid = false;
     }
   }
   return valid && passes_checks<^^Owner>(object, here);

@@ -22,9 +22,13 @@
 namespace schemacpp::detail {
 
 [[nodiscard]] constexpr std::size_t code_points(const std::string_view text) noexcept {
-  return static_cast<std::size_t>(std::ranges::count_if(text, [](const char byte) {
-    return (static_cast<unsigned char>(byte) & 0xC0U) != 0x80U;
-  }));
+  std::size_t count = 0;
+  for (const char byte : text) {
+    // UTF-8 continuation bytes 0x80..0xBF are signed [-128, -65];
+    // all leading/ASCII bytes are >= -64 (auto-vectorizes to pcmpgtb).
+    count += static_cast<std::size_t>(static_cast<signed char>(byte) >= -64);
+  }
+  return count;
 }
 
 // Exact comparison without rounding `integer` to double.
@@ -76,6 +80,15 @@ template <typename Number, typename Source>
 meets_end(const Number value, const Number limit, const checked_end& end,
           [[maybe_unused]] const Source view, const auto& here) {
   if constexpr (std::floating_point<Number> && std::same_as<Source, json_node>) {
+    if constexpr (std::same_as<Number, double>) {
+      if (view.kind() == JsonKind::number) [[likely]] {
+        if (!within(value <=> limit, end)) {
+          here.report(IssueKind::violated_constraint, end.reason);
+          return false;
+        }
+        return true;
+      }
+    }
     if (!within(compare_parsed(view, static_cast<double>(limit)), end)) {
       here.report(IssueKind::violated_constraint, end.reason);
       return false;
@@ -146,6 +159,15 @@ template <std::meta::info Constraint, typename Number, typename Source>
   constexpr checked_multiple multiple = checked_multiple_of(Constraint, ^^Number);
   constexpr auto factor = bound_value<Number>(multiple.value);
   if constexpr (std::floating_point<Number> && std::same_as<Source, json_node>) {
+    if constexpr (std::same_as<Number, double>) {
+      if (view.kind() == JsonKind::number) [[likely]] {
+        if (std::fmod(value, factor) != 0.0) {
+          here.report(IssueKind::violated_constraint, multiple.reason);
+          return false;
+        }
+        return true;
+      }
+    }
     if (!is_parsed_multiple(view, multiple, static_cast<double>(factor))) {
       here.report(IssueKind::violated_constraint, multiple.reason);
       return false;
@@ -187,6 +209,36 @@ template <std::meta::info Constraint, typename Source>
   return true;
 }
 
+template <std::meta::info Constraint, typename Source>
+[[nodiscard]] constexpr bool meets_length(const std::string_view value,
+                                          const auto& here) {
+  constexpr checked_size limits = checked_size_of(Constraint);
+  const std::size_t bytes = value.size();
+  if constexpr (limits.min != 0U) {
+    if (bytes < limits.min) {
+      here.report(IssueKind::violated_constraint, limits.min_reason);
+      return false;
+    }
+  }
+  constexpr bool max_unbounded = limits.max == std::numeric_limits<std::size_t>::max();
+  if (max_unbounded || bytes <= limits.max) {
+    if constexpr (limits.min == 0U) {
+      return true;
+    } else if constexpr (limits.min == 1U) {
+      if (std::same_as<Source, json_node> ||
+          static_cast<signed char>(value[0]) >= -64) {
+        return true;
+      }
+    } else if constexpr (std::same_as<Source, json_node> &&
+                         limits.min <= std::numeric_limits<std::size_t>::max() / 4U) {
+      if (bytes >= limits.min * 4U) {
+        return true;
+      }
+    }
+  }
+  return meets_size<Constraint, Source>(code_points(value), here);
+}
+
 template <std::meta::info Constraint, typename Value, typename Source>
 [[nodiscard]] constexpr bool meets(const Value& value, const Source view,
                                    const auto& here) {
@@ -195,7 +247,7 @@ template <std::meta::info Constraint, typename Value, typename Source>
   } else if constexpr (annotation_matches(Constraint, ^^multiple_of)) {
     return meets_multiple<Constraint>(value, view, here);
   } else if constexpr (annotation_matches(Constraint, ^^length)) {
-    return meets_size<Constraint, Source>(code_points(value), here);
+    return meets_length<Constraint, Source>(value, here);
   } else {
     return meets_size<Constraint, Source>(value.size(), here);
   }
