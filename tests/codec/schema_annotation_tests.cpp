@@ -85,6 +85,9 @@ struct InvalidDescription {
   [[= scrydantic::description{"\xff"}]] int value;
 };
 
+// Schema-only failures must not poison the cached codec checks.
+static_assert(scrydantic::Encodable<InvalidDescription>);
+static_assert(scrydantic::Decodable<InvalidDescription>);
 static_assert(mentions(scrydantic::supported_value_diagnostic<InvalidDescription>(),
                        "value: scrydantic::description contains invalid UTF-8"));
 
