@@ -136,7 +136,9 @@ Other set elements are sorted by their encoded JSON bytes, so even an
 aggregate without `operator<` has a stable output order. Custom comparison
 and hash functions do not change that order. If distinct C++ elements would
 emit identical JSON bytes, encoding reports the duplicate at its sorted
-index. This check uses the actual output bytes, including any spelling
+index. A set of floating-point numbers compares by value instead, as
+`uniqueItems` does, so `-0` and `0` are duplicates when decoding and encoding
+even if the set's comparison tells them apart. This check uses the actual output bytes, including any spelling
 preserved by `encode_verbatim`. When validating a set built in C++, issue
 indices follow the container's iteration order.
 

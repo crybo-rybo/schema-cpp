@@ -906,7 +906,14 @@ template <typename Sequence>
     } else if constexpr (kind == sequence_kind::bounded) {
       values.unchecked_push_back(std::move(*decoded));
     } else if constexpr (kind == sequence_kind::set) {
-      if (!values.insert(std::move(*decoded)).second) {
+      // JSON compares numbers by value, so -0 and 0 are one item to
+      // uniqueItems and to the encoder, even under a comparison that tells
+      // them apart.
+      bool repeated = false;
+      if constexpr (std::floating_point<Element>) {
+        repeated = *decoded == Element{} && values.contains(-*decoded);
+      }
+      if (repeated || !values.insert(std::move(*decoded)).second) {
         here.report(IssueKind::violated_constraint, "duplicates an earlier item");
         return false;
       }

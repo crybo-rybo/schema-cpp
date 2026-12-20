@@ -178,6 +178,30 @@ TEST_CASE("set arrays are unique on input and sorted independently of storage") 
   CHECK(scrydantic::json_path(invalid.error().issues[0].path) == "$[1].points");
 }
 
+struct SignedZeros {
+  bool operator()(const double left, const double right) const {
+    return std::strong_order(left, right) < 0;
+  }
+};
+
+TEST_CASE("signed zeros are one set item on input and output, as uniqueItems says") {
+  const auto expect_repeat = [](const auto& decoded) {
+    REQUIRE_FALSE(decoded);
+    CHECK(decoded.error().message == "$[1] duplicates an earlier item");
+  };
+  using Distinct = std::set<double, SignedZeros>;
+  expect_repeat(scrydantic::decode<Distinct>("[-0,0]"));
+  expect_repeat(scrydantic::decode<Distinct>("[0,-0.0]"));
+  expect_repeat(scrydantic::decode<std::set<double>>("[-0,0]"));
+  expect_repeat(scrydantic::decode<std::unordered_set<double>>("[0,-0]"));
+  const auto negative = scrydantic::decode<Distinct>("[-0,1]");
+  REQUIRE(negative);
+  CHECK(scrydantic::encode(*negative)->text == "[-0,1]");
+  const auto both = scrydantic::encode(Distinct{-0.0, 0.0});
+  REQUIRE_FALSE(both);
+  CHECK(both.error().message == "$[1] duplicates an earlier encoded item");
+}
+
 TEST_CASE("tuples and pairs preserve positions and report each invalid index") {
   using namespace containers;
   const auto pair = scrydantic::decode<Pair>(R"([1,"a"])");
