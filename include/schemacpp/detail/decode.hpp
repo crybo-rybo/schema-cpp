@@ -74,7 +74,7 @@ template <typename Type>
                                          const decode_cursor& here) {
   if (here.options().reject_duplicate_keys) {
     if (const auto error = spelled.duplicate_error()) {
-      here.report(IssueKind::invalid_json, "contains " + error->description);
+      here.report_duplicate_key("contains " + error->description);
       return false;
     }
   }
@@ -1023,6 +1023,23 @@ template <typename Map>
 }
 
 template <typename Type>
+[[nodiscard]] decode_result<Type> read_bytes(const json_node view,
+                                             const decode_cursor& here) {
+  if (view.kind() != JsonKind::string) {
+    return here.fail(IssueKind::wrong_type, "must be a base64 string");
+  }
+  auto decoded = decode_base64(*view.string());
+  if (!decoded) {
+    return here.fail(IssueKind::violated_constraint, "must be valid base64");
+  }
+  if constexpr (std::same_as<Type, std::vector<std::byte>>) {
+    return std::move(*decoded);
+  } else {
+    return Type{decoded->begin(), decoded->end()};
+  }
+}
+
+template <typename Type>
 [[nodiscard]] decode_result<Type> read_plain_leaf(json_node view,
                                                   const decode_cursor& here) {
   if constexpr (std::same_as<Type, bool>) {
@@ -1039,21 +1056,18 @@ template <typename Type>
     }
     return std::string{*view.string()};
   } else if constexpr (kind_of(^^Type) == value_kind::bytes) {
-    if (view.kind() != JsonKind::string) {
-      return here.fail(IssueKind::wrong_type, "must be a base64 string");
-    }
-    auto decoded = decode_base64(*view.string());
-    if (!decoded) {
-      return here.fail(IssueKind::violated_constraint, "must be valid base64");
-    }
-    if constexpr (std::same_as<Type, std::vector<std::byte>>) {
-      return std::move(*decoded);
-    } else {
-      return Type{decoded->begin(), decoded->end()};
-    }
-  } else {
+    return read_bytes<Type>(view, here);
+  } else if constexpr (std::same_as<Type, Json>) {
     return here.options().canonicalize_json ? view.to_json()
                                             : Json{.text = std::string{view.source()}};
+  } else {
+    constexpr bool object = std::same_as<Type, JsonObject>;
+    if (!read_structure(view, here, object ? JsonKind::object : JsonKind::array,
+                        object ? "must be an object" : "must be an array")) {
+      return decode_failed<Type>();
+    }
+    return Type{.text = here.options().canonicalize_json ? view.to_json().text
+                                                         : std::string{view.source()}};
   }
 }
 

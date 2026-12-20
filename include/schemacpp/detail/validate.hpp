@@ -178,6 +178,38 @@ template <typename Type>
   return passes_checks<^^Type>(value, here);
 }
 
+template <bool Object>
+[[nodiscard]] bool validate_raw_json(const std::string_view text,
+                                     const decode_cursor& here) {
+  if (!is_valid_json(text)) {
+    here.report(IssueKind::invalid_json, "is not valid JSON");
+    return false;
+  }
+  const auto first = text.find_first_not_of(" \t\n\r");
+  if (first == std::string_view::npos || text[first] != (Object ? '{' : '[')) {
+    here.report(IssueKind::wrong_type,
+                Object ? "must be an object" : "must be an array");
+    return false;
+  }
+  return true;
+}
+
+template <typename Type>
+[[nodiscard]] bool validate_container(const Type& value, const decode_cursor& here,
+                                      const std::size_t depth) {
+  constexpr auto kind = kind_of(^^Type);
+  if (depth == max_json_depth) {
+    return true;
+  }
+  if constexpr (kind == value_kind::sequence || kind == value_kind::tuple) {
+    return validate_sequence(value, here, depth + 1);
+  } else if constexpr (kind == value_kind::map) {
+    return validate_map(value, here, depth + 1);
+  } else {
+    return validate_object<Type>(value, here, depth + 1);
+  }
+}
+
 // Parameters are unused when !has_checks_v<Type>.
 template <typename Type>
 bool validate_value([[maybe_unused]] const Type& value,
@@ -190,6 +222,8 @@ bool validate_value([[maybe_unused]] const Type& value,
     return !value.has_value() || validate_value(*value, here, depth);
   } else if constexpr (kind == value_kind::indirect) {
     return value.valueless_after_move() || validate_value(*value, here, depth);
+  } else if constexpr (is_typed_json(kind)) {
+    return validate_raw_json<kind == value_kind::json_object>(value.text, here);
   } else if constexpr (kind == value_kind::adapted) {
     auto wire = adapter<Type>::to_wire(value);
     if (!wire) {
@@ -207,15 +241,8 @@ bool validate_value([[maybe_unused]] const Type& value,
                  return validate_value(alternative, here, depth);
                },
                value);
-  } else if (depth == max_json_depth) {
-    // Remaining checked types are JSON arrays or objects.
-    return true;
-  } else if constexpr (kind == value_kind::sequence || kind == value_kind::tuple) {
-    return validate_sequence(value, here, depth + 1);
-  } else if constexpr (kind == value_kind::map) {
-    return validate_map(value, here, depth + 1);
   } else {
-    return validate_object<Type>(value, here, depth + 1);
+    return validate_container(value, here, depth);
   }
 }
 

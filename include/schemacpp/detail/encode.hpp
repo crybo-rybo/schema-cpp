@@ -150,8 +150,23 @@ template <typename Enum>
   return sink.fail("is not a declared enumerator value");
 }
 
-[[nodiscard]] inline bool write_json_value(encode_sink& sink, const Json& value,
-                                           const std::size_t depth) {
+[[nodiscard]] constexpr bool has_json_opening(const std::string_view text,
+                                              const char opening) noexcept {
+  const auto first = text.find_first_not_of(" \t\n\r");
+  return first != std::string_view::npos && text[first] == opening;
+}
+
+template <typename RawJson>
+[[nodiscard]] bool write_json_value(encode_sink& sink, const RawJson& value,
+                                    const std::size_t depth) {
+  if constexpr (!std::same_as<RawJson, Json>) {
+    constexpr bool object = std::same_as<RawJson, JsonObject>;
+    if (!has_json_opening(value.text, object ? '{' : '[')) {
+      return sink.fail(is_valid_json(value.text)
+                           ? (object ? "must be an object" : "must be an array")
+                           : "is not valid JSON");
+    }
+  }
   json_validity validity{};
   if (sink.spelling.canonical_json) {
     validity = append_canonical_json(sink.output, value.text, depth);
@@ -480,7 +495,7 @@ template <typename Type>
   } else if constexpr (kind == value_kind::literal) {
     sink.output.append(literal_json_v<Type>);
     return true;
-  } else if constexpr (kind == value_kind::json) {
+  } else if constexpr (is_raw_json(kind)) {
     return write_json_value(sink, value, depth);
   } else {
     return write_enum(sink, value);
@@ -589,7 +604,7 @@ template <typename Type>
   } else if constexpr (kind == value_kind::string_view ||
                        kind == value_kind::bytes_view) {
     return views_output(value.data(), output);
-  } else if constexpr (kind == value_kind::json) {
+  } else if constexpr (is_raw_json(kind)) {
     return std::addressof(value.text) == std::addressof(output);
   } else if constexpr (kind <= value_kind::enumeration) {
     return false;

@@ -84,6 +84,8 @@ struct decode_report {
   std::vector<Issue> issues{};
   // Host-only validator messages keyed by issue index when distinct from model_message.
   std::vector<std::pair<std::size_t, std::string>> host_reasons{};
+  // Indices in `issues` of coerced duplicate-key rejections (never recovered).
+  std::vector<std::size_t> duplicate_issues{};
   // Start of the current default_on_error attempt, with its own issue cap.
   std::size_t first_issue{};
   bool stopped{};
@@ -215,6 +217,15 @@ public:
     }
   }
 
+  void report_duplicate_key(const std::string_view reason) const {
+    if (admit(IssueKind::invalid_json, true)) {
+      report_->duplicate_issues.push_back(report_->issues.size());
+      report_->issues.push_back(Issue{.kind = IssueKind::invalid_json,
+                                      .path = path(),
+                                      .reason = std::string{reason}});
+    }
+  }
+
   void reject(const Error& rejection) const {
     if (!admit(IssueKind::failed_check)) {
       return;
@@ -249,17 +260,20 @@ private:
     hosts.erase(std::ranges::lower_bound(hosts, first, {},
                                          &std::pair<std::size_t, std::string>::first),
                 hosts.end());
+    auto& duplicates = report_->duplicate_issues;
+    duplicates.erase(std::ranges::lower_bound(duplicates, first), duplicates.end());
     report_->issues.resize(first);
   }
 
-  [[nodiscard]] bool admit(const IssueKind kind) const noexcept {
+  [[nodiscard]] bool admit(const IssueKind kind,
+                           const bool strict = false) const noexcept {
     if (report_->issues.size() - report_->first_issue < max_issues) {
       return true;
     }
     report_->stopped = true;
     // Strict failures must reach enclosing default_on_error attempts even
     // when the issue list is full.
-    return kind == IssueKind::invalid_json ||
+    return strict ||
            (options().require_all_members && kind == IssueKind::missing_member);
   }
 
@@ -329,18 +343,23 @@ inline void trim_issues(decode_report& report) {
     return;
   }
   report.stopped = true;
-  const auto decisive = [](const Issue& issue) {
-    return issue.from_default || issue.kind == IssueKind::invalid_json;
+  const auto decisive = [&](const std::size_t index) {
+    return issues[index].from_default ||
+           std::ranges::binary_search(report.duplicate_issues, index);
   };
-  const auto priority = std::min(
-      max_issues, static_cast<std::size_t>(std::ranges::count_if(issues, decisive)));
+  std::size_t priority = 0;
+  for (std::size_t index = 0; index < issues.size() && priority < max_issues; ++index) {
+    if (decisive(index)) {
+      ++priority;
+    }
+  }
   std::size_t ordinary = max_issues - priority;
   std::size_t kept_priority = priority;
   std::size_t kept = 0;
   auto host = report.host_reasons.begin();
   auto host_out = report.host_reasons.begin();
   for (std::size_t index = 0; index < issues.size(); ++index) {
-    auto& slot = decisive(issues[index]) ? kept_priority : ordinary;
+    auto& slot = decisive(index) ? kept_priority : ordinary;
     const bool keep = slot != 0;
     if (keep) {
       --slot;
@@ -398,12 +417,11 @@ decode_cursor::recover(const std::size_t first) const {
   const bool truncated = std::exchange(report.stopped, false);
 
   // An enclosing default cannot suppress a duplicate key in coerced input.
+  auto& duplicates = report.duplicate_issues;
+  const auto duplicate = std::ranges::lower_bound(duplicates, first);
   std::optional<Issue> rejected;
-  if (report.options.reject_duplicate_keys) {
-    const auto found = std::ranges::find(issues, IssueKind::invalid_json, &Issue::kind);
-    if (found != issues.end()) {
-      rejected.emplace(std::move(*found));
-    }
+  if (duplicate != duplicates.end()) {
+    rejected.emplace(std::move(report.issues[*duplicate]));
   }
   if (!rejected && report.on_recovery) {
     decode_report trial{.stopped = truncated};
@@ -416,8 +434,10 @@ decode_cursor::recover(const std::size_t first) const {
   }
   report.issues.resize(first);
   hosts.erase(reasons, hosts.end());
+  duplicates.erase(duplicate, duplicates.end());
   if (rejected) {
-    if (admit(rejected->kind)) {
+    if (admit(rejected->kind, true)) {
+      duplicates.push_back(report.issues.size());
       report.issues.push_back(std::move(*rejected));
     }
     return attempt::rejected;
