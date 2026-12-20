@@ -64,7 +64,7 @@ bound[0].invoke(R"({"a":2,"b":3})")->text;  // "5"
   `SCREAMING_SNAKE_CASE`, `name`, `alias`, `flatten`, `transparent` newtype
   wrappers, `skip`, `extra`, `skip_null` / `emit_null`, `ignore_unknown`,
   `default_on_error` with fallback logging). Declarative constraints (`range`,
-  `multiple_of`, `length`, `items`, `properties`, `pattern`), decode-time
+  `multiple_of`, `length`, `items`, `properties`), decode-time
   `normalize`, and custom validators (`check<&fn>`, `[[= validator]]`,
   standalone `validate()`). Canonical JSON encoding (`encode`, `encode_pretty`,
   `encode_into`, `encode_checked`) and `encode_verbatim`. Multi-error JSONPath
@@ -77,6 +77,8 @@ bound[0].invoke(R"({"a":2,"b":3})")->text;  // "5"
   optional `SchemaMode::compact` reference sharing, `anyOf` / `oneOf`,
   `default`, `title`, `description`, `format`, `deprecated`, custom keywords
   (`keyword` / `keyword_string`), and MCP-compatible titled enum schemas.
+  The generated schema includes `pattern`, but the decoder doesn't enforce it.
+  Use a custom validator to check the pattern during decoding.
 - **LLM & MCP Tool Calling:** Bind free functions, namespaces, plain callables
   (`make_tool`), or stateful class toolboxes (`std::shared_ptr<T>`) with
   `[[= schemacpp::tool{...}]]`; auto-generated `input_schema` and
