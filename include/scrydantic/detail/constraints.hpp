@@ -803,7 +803,7 @@ consteval bool object_has_checks(const std::meta::info type) {
   if (!validators_of(type).empty() || !member_validators_of(type).empty()) {
     return true;
   }
-  for (const auto member : data_members_of(type)) {
+  for (const auto member : data_members_of(type, true)) {
     if (is_flattened(member) ? object_has_checks(plain_type(std::meta::type_of(member)))
                              : !checked_constraints_of(member).empty() ||
                                    !validators_of(member).empty()) {
@@ -840,7 +840,7 @@ consteval bool value_has_checks(const std::meta::info reflected,
       return true;
     }
     return std::ranges::any_of(
-        data_members_of(type), [&](const std::meta::info member) {
+        data_members_of(type, true), [&](const std::meta::info member) {
           return value_has_checks(value_type_of(member), visited);
         });
   }

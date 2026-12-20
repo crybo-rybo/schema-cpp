@@ -211,12 +211,18 @@ consteval std::vector<std::meta::info> all_members_of(const std::meta::info type
                                               std::meta::access_context::unchecked());
 }
 
-// Only the class checker needs to see internal members. Filtering here keeps
-// their types out of reflection, construction checks, defaults and patches.
-consteval std::vector<std::meta::info> data_members_of(const std::meta::info type) {
+consteval bool is_extra(const std::meta::info member) {
+  return !std::meta::annotations_of_with_type(member, ^^extra_t).empty();
+}
+
+// Internal members have no wire representation. A map of extra properties
+// participates in validation and schema traversal but has no key of its own.
+consteval std::vector<std::meta::info>
+data_members_of(const std::meta::info type, const bool include_extra = false) {
   auto members = all_members_of(type);
-  std::erase_if(members, [](const std::meta::info member) {
-    return !std::meta::annotations_of_with_type(member, ^^skip_t).empty();
+  std::erase_if(members, [include_extra](const std::meta::info member) {
+    return !std::meta::annotations_of_with_type(member, ^^skip_t).empty() ||
+           (!include_extra && is_extra(member));
   });
   return members;
 }
@@ -247,23 +253,9 @@ consteval bool iterates_in_key_order(const std::meta::info map) {
 
 // The runtime writer and schema defaults use the same canonical key order.
 // Sort iterators for unordered maps or custom comparators, leaving values in place.
-template <typename Map, typename Write>
-constexpr bool append_map_entries(std::string& output, const Map& value, Write write) {
-  output.push_back('{');
-  bool first = true;
-  const auto visit = [&](const auto& entry) {
-    if (!first) {
-      output.push_back(',');
-    }
-    first = false;
-    return write(entry.first, entry.second);
-  };
+template <typename Map> constexpr auto ordered_entries(const Map& value) {
   if constexpr (iterates_in_key_order(^^Map)) {
-    for (const auto& entry : value) {
-      if (!visit(entry)) {
-        return false;
-      }
-    }
+    return std::views::all(value);
   } else {
     std::vector<typename Map::const_iterator> entries{};
     entries.reserve(value.size());
@@ -272,10 +264,22 @@ constexpr bool append_map_entries(std::string& output, const Map& value, Write w
     }
     std::ranges::sort(entries, {},
                       [](const auto& it) { return std::string_view{(*it).first}; });
-    for (const auto& it : entries) {
-      if (!visit(*it)) {
-        return false;
-      }
+    return std::move(entries) |
+           std::views::transform([](const auto& it) -> decltype(auto) { return *it; });
+  }
+}
+
+template <typename Map, typename Write>
+constexpr bool append_map_entries(std::string& output, const Map& value, Write write) {
+  output.push_back('{');
+  bool first = true;
+  for (const auto& [key, mapped] : ordered_entries(value)) {
+    if (!first) {
+      output.push_back(',');
+    }
+    first = false;
+    if (!write(key, mapped)) {
+      return false;
     }
   }
   output.push_back('}');
@@ -654,11 +658,13 @@ struct declared_field {
 
 consteval void append_declared_fields(std::vector<declared_field>& fields,
                                       const std::meta::info type,
-                                      std::vector<std::meta::info>& path) {
-  for (const auto member : data_members_of(type)) {
+                                      std::vector<std::meta::info>& path,
+                                      const bool include_extra) {
+  for (const auto member : data_members_of(type, include_extra)) {
     if (is_flattened(member)) {
       path.push_back(member);
-      append_declared_fields(fields, plain_type(std::meta::type_of(member)), path);
+      append_declared_fields(fields, plain_type(std::meta::type_of(member)), path,
+                             include_extra);
       path.pop_back();
     } else {
       fields.push_back({.member = member, .path = path});
@@ -667,10 +673,11 @@ consteval void append_declared_fields(std::vector<declared_field>& fields,
 }
 
 // Declaration-order fields with flattened members expanded in place.
-consteval std::vector<declared_field> declared_fields_of(const std::meta::info type) {
+consteval std::vector<declared_field>
+declared_fields_of(const std::meta::info type, const bool include_extra = false) {
   std::vector<declared_field> fields{};
   std::vector<std::meta::info> path{};
-  append_declared_fields(fields, plain_type(type), path);
+  append_declared_fields(fields, plain_type(type), path, include_extra);
   return fields;
 }
 
@@ -791,6 +798,110 @@ template <const std::meta::info* Path, std::size_t Depth, std::size_t At = 0>
   } else {
     return declaring_object<Path, Depth, At + 1>(
         std::forward_like<decltype(object)>(object.[:Path[At]:]));
+  }
+}
+
+consteval field_layout extra_field_of(const std::meta::info type) {
+  for (const auto& field : declared_fields_of(type, true)) {
+    if (is_extra(field.member)) {
+      return field_of(field, 0);
+    }
+  }
+  return {};
+}
+
+template <typename Type> inline constexpr auto extra_field_v = extra_field_of(^^Type);
+
+template <typename Type>
+inline constexpr bool has_extra_v = extra_field_v<Type>.member != std::meta::info{};
+
+template <typename Type>
+[[nodiscard]] constexpr auto& extra_store(Type& object) noexcept {
+  constexpr auto field = extra_field_v<std::remove_cv_t<Type>>;
+  return declaring_object<field.path, field.depth>(object).[:field.member:];
+}
+
+// Interleave dynamic properties with the sorted fields and optional discriminator.
+// Even an omitted field reserves its name, so visit the boundary before skip_null.
+template <typename Type, bool Tagged, typename Write, typename Before>
+constexpr bool append_named_entries(std::string& output, const Type& value, Write write,
+                                    Before before) {
+  output.push_back('{');
+  bool first = true;
+  const auto emit = [&](std::string_view key, const auto& member) {
+    if (!first) {
+      output.push_back(',');
+    }
+    first = false;
+    return write(key, member);
+  };
+  constexpr auto tag_key = tag_key_of(^^Type);
+  constexpr auto tag = tag_of(^^Type).value_or("");
+  bool pending = Tagged;
+  const auto write_tag = [&] {
+    if (!pending) {
+      return true;
+    }
+    pending = false;
+    return before(tag_key, emit) && emit(tag_key, tag);
+  };
+  template for (constexpr field_layout field : field_layouts_v<Type>) {
+    constexpr std::string_view key = field.key_view();
+    if (key > tag_key && !write_tag()) {
+      return false;
+    }
+    if (!before(key, emit)) {
+      return false;
+    }
+    const auto& owner = declaring_object<field.path, field.depth>(value);
+    bool present = true;
+    if constexpr (field.omit_null) {
+      present = owner.[:field.member:].has_value();
+    }
+    if (present && !emit(key, owner.[:field.member:])) {
+      return false;
+    }
+  }
+  if (!write_tag() || !before(std::nullopt, emit)) {
+    return false;
+  }
+  output.push_back('}');
+  return true;
+}
+
+template <typename Type, bool Tagged, typename Write, typename Reject>
+constexpr bool append_object_entries(std::string& output, const Type& value,
+                                     Write write, Reject reject) {
+  if constexpr (has_extra_v<Type>) {
+    auto entries = ordered_entries(extra_store(value));
+    auto next = entries.begin();
+    const auto flush = [&](const std::optional<std::string_view> before,
+                           const auto& emit) {
+      while (next != entries.end()) {
+        const auto& [key, mapped] = *next;
+        if (before && key >= *before) {
+          if (key == *before) {
+            return reject(key);
+          }
+          break;
+        }
+        if constexpr (alias_count_v<Type> != 0) {
+          if (std::ranges::binary_search(decode_keys_v<Type>, std::string_view{key}, {},
+                                         &input_key::key)) {
+            return reject(key);
+          }
+        }
+        if (!emit(key, mapped)) {
+          return false;
+        }
+        ++next;
+      }
+      return true;
+    };
+    return append_named_entries<Type, Tagged>(output, value, write, flush);
+  } else {
+    return append_named_entries<Type, Tagged>(output, value, write,
+                                              [](auto, const auto&) { return true; });
   }
 }
 
@@ -1073,7 +1184,7 @@ private:
     stack.push_back(index);
     auto low = index;
     check_scope(node.type);
-    for (const auto& field : declared_fields_of(node.type)) {
+    for (const auto& field : declared_fields_of(node.type, true)) {
       check_scope(field.member);
       low = std::min(low, visit_value(std::meta::type_of(field.member)));
     }

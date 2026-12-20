@@ -124,54 +124,23 @@ consteval bool append_default_object(std::string& output, const Type& value,
   if (depth == max_json_depth) {
     return false;
   }
-  output.push_back('{');
-  bool first = true;
-  const auto separate = [&output, &first] {
-    if (!first) {
-      output.push_back(',');
-    }
-    first = false;
-  };
-  constexpr std::string_view key_of_tag = tag_key_of(^^Type);
-  bool tag_pending = Tagged;
-  const auto write_tag = [&] {
-    if (tag_pending) {
-      separate();
-      append_json_string(output, key_of_tag);
-      output.push_back(':');
-      append_json_string(output, tag_of(^^Type).value_or(""));
-      tag_pending = false;
-    }
-  };
-  if (Tagged && !(is_utf8(tag_of(^^Type).value_or("")) && is_utf8(key_of_tag))) {
-    return false;
-  }
-  template for (constexpr field_layout field : field_layouts_v<Type>) {
-    constexpr std::meta::info member = field.member;
-    constexpr std::string_view key = field.key_view();
-    if (!is_utf8(key)) {
-      return false;
-    }
-    if (key > key_of_tag) {
-      write_tag();
-    }
-    const auto& owner = declaring_object<field.path, field.depth>(value);
-    bool present = true;
-    if constexpr (field.omit_null) {
-      present = owner.[:member:].has_value();
-    }
-    if (present) {
-      separate();
-      append_json_string(output, key);
-      output.push_back(':');
-      if (!append_default(output, owner.[:member:], depth + 1)) {
-        return false;
-      }
-    }
-  }
-  write_tag();
-  output.push_back('}');
-  return true;
+  return append_object_entries<Type, Tagged>(
+      output, value,
+      [&output, depth](std::string_view key, const auto& member) {
+        if (!is_utf8(key)) {
+          return false;
+        }
+        append_json_string(output, key);
+        output.push_back(':');
+        if constexpr (std::same_as<std::remove_cvref_t<decltype(member)>,
+                                   std::string_view>) {
+          append_json_string(output, member);
+          return is_utf8(member);
+        } else {
+          return append_default(output, member, depth + 1);
+        }
+      },
+      [](auto) { return false; });
 }
 
 template <typename Variant>

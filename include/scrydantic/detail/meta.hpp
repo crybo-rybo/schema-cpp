@@ -243,8 +243,8 @@ private:
 
   // Skips unnamed members on in-progress flattened classes until check_member runs.
   static consteval std::vector<declared_field>
-  keyed_fields(const std::meta::info type) {
-    auto fields = declared_fields_of(type);
+  keyed_fields(const std::meta::info type, const bool include_extra = false) {
+    auto fields = declared_fields_of(type, include_extra);
     std::erase_if(fields, [](const declared_field& field) {
       return !std::meta::has_identifier(field.member);
     });
@@ -545,8 +545,10 @@ private:
     const auto member = annotations.entity;
     const auto here =
         std::meta::has_identifier(member) ? member_path(path, type, member) : path;
-    if (annotations.has<^^skip_t>()) {
-      return at_path(here, "a transparent member cannot carry scrydantic::skip");
+    if (annotations.has<^^skip_t>() || annotations.has<^^extra_t>()) {
+      return at_path(
+          here,
+          "a transparent member cannot carry scrydantic::skip or scrydantic::extra");
     }
     if (annotations.has<^^alias>()) {
       return at_path(here,
@@ -735,19 +737,27 @@ private:
     return reason.empty() ? reason : problem(path, type, reason);
   }
 
-  static consteval std::string check_skipped(const annotation_set& annotations,
+  static consteval std::string check_storage(const annotation_set& annotations,
                                              const std::string& here) {
-    if (!std::meta::has_default_member_initializer(annotations.entity)) {
-      return at_path(here, "scrydantic::skip requires a default member initializer");
-    }
-    if (annotations.duplicate<^^skip_t>()) {
-      return at_path(here, "has more than one scrydantic::skip annotation");
+    const bool internal = annotations.has<^^skip_t>();
+    const auto marker = internal ? (^^skip_t) : (^^extra_t);
+    const std::string label = internal ? "scrydantic::skip" : "scrydantic::extra";
+    if (annotations.duplicate(marker)) {
+      return at_path(here, "has more than one " + label + " annotation");
     }
     for (const auto annotation : annotations.values) {
       if (const auto other = own_annotation_name(annotation);
-          !other.empty() && !annotation_matches(annotation, ^^skip_t)) {
-        return at_path(here, "cannot combine scrydantic::skip with " + other);
+          !other.empty() && !annotation_matches(annotation, marker)) {
+        return at_path(here, "cannot combine " + label + " with " + other);
       }
+    }
+    if (internal && !std::meta::has_default_member_initializer(annotations.entity)) {
+      return at_path(here, "scrydantic::skip requires a default member initializer");
+    }
+    if (!internal &&
+        !is_map_template(plain_type(std::meta::type_of(annotations.entity)))) {
+      return at_path(here, "scrydantic::extra requires a std::map or "
+                           "std::unordered_map with std::string keys");
     }
     return {};
   }
@@ -760,8 +770,11 @@ private:
       return problem(path, owner, "has an unnamed member");
     }
     const auto here = member_path(path, owner, member);
-    if (annotations.has<^^skip_t>()) {
-      return check_skipped(annotations, here);
+    if (annotations.has<^^skip_t>() || annotations.has<^^extra_t>()) {
+      if (auto reason = check_storage(annotations, here);
+          !reason.empty() || annotations.has<^^skip_t>()) {
+        return reason;
+      }
     }
     const auto type = std::meta::dealias(std::meta::type_of(member));
     if (!std::meta::is_public(member)) {
@@ -915,7 +928,18 @@ private:
 
   static consteval std::string check_keys(const std::meta::info type,
                                           const std::string& path) {
-    const auto fields = keyed_fields(type);
+    auto fields = keyed_fields(type, true);
+    const auto extra_count = std::erase_if(
+        fields, [](const declared_field& field) { return is_extra(field.member); });
+    if (extra_count > 1) {
+      return problem(path, type,
+                     "has more than one scrydantic::extra member after flattening");
+    }
+    if (extra_count != 0 && ignores_unknown(type)) {
+      return problem(
+          path, type,
+          "cannot combine scrydantic::extra with scrydantic::ignore_unknown");
+    }
     const auto keys = accepted_keys(fields, &declared_field::member);
     if (const auto conflict =
             first_duplicate(keys, [](const input_key& entry) { return entry.key; })) {

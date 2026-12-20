@@ -209,6 +209,7 @@ Annotation text used in schemas and tool descriptions must be valid UTF-8.
 | `skip` | defaulted data member | Keeps internal state out of the JSON contract. |
 | `skip_null` | class, optional member | Leaves out an empty optional instead of writing `null`, and lets the input leave it out. On a class, it applies to every optional member. |
 | `emit_null` | optional member | Writes `null` again for one member of a `skip_null` class. |
+| `extra` | string-keyed map member | Collects unknown properties and emits them at the same object level. |
 | `ignore_unknown` | class | Decoding ignores members the class does not declare, instead of rejecting them. |
 | `default_on_error` | class, optional-on-input member | Decoding keeps the member's default (or disengaged for a `skip_null` `std::optional`) when decoding its value fails, without reporting an issue. On a class, it applies to every member that is optional on input; required members stay strict. |
 | `flatten` | aggregate member | Makes the member's fields fields of the enclosing object. The member has no key of its own. |
@@ -251,6 +252,38 @@ Decoding keeps the initializer. The member has no JSON key, schema entry,
 field descriptor or generated patch member. Both `diff` and `apply_patch`
 leave it alone. A matching key in the input follows the model's policy for
 unknown keys. Class validators still receive the entire object.
+
+**Extension properties.** Use `extra` to keep properties that a newer
+producer added. The map holds exactly the unknown keys in the input, replacing
+any initializer. Editing a known field preserves them.
+
+```cpp
+struct Record {
+  int id;
+  [[= scrydantic::extra]] std::map<std::string, scrydantic::Json> extensions;
+};
+
+auto record = scrydantic::decode<Record>(R"({"z":[ 1 ],"id":5,"a":true})").value();
+record.id = 6;
+scrydantic::encode(record)->text;
+// {"a":true,"id":6,"z":[1]}
+scrydantic::encode_verbatim(record)->text;
+// {"a":true,"id":6,"z":[ 1 ]}
+```
+
+Use `std::map<std::string, T>` or `std::unordered_map<std::string, T>`.
+The schema uses the schema of `T` for `additionalProperties`. With
+`scrydantic::Json` that allows any JSON value, and `encode_verbatim` keeps the
+original spelling of each captured value. With a typed model, decoding and
+`validate` report its errors at the extension key, such as `$.quota.limit`.
+Decoding fails if the map treats two distinct property names as equal.
+
+An object can have one `extra` map across all flattened members. Keep other
+Scrydantic annotations off the map and omit `ignore_unknown` on the object.
+Encoding combines the declared and dynamic keys in sorted order. A dynamic key
+that matches a declared name, input alias or active variant tag fails encoding,
+even if `skip_null` would omit that field. Field visitors and descriptors
+cover the declared keys. Visit the map directly for extensions.
 
 **Naming rules.** Where the JSON spells its keys in another convention than
 the C++ does, `rename_all` on the class derives every key from the member's
@@ -1315,7 +1348,7 @@ keep their own error policy, with validation failures visible only to the host.
 
 ## Partial updates
 
-`patch_t<T>` generates a plain aggregate for updating a model. Every JSON key
+`patch_t<T>` generates a plain aggregate for updating a model. Every declared key
 can be omitted independently, even when the model requires it. A supplied
 value replaces the old one. An explicit `null` clears an optional and fails
 for a field that cannot hold null.
@@ -1369,8 +1402,10 @@ An omission has no standalone JSON value.
 The patch keeps JSON names, member schema annotations, constraints and member
 checks. Its schema has no required keys, field defaults or class-level
 annotations such as `title` and `description`. It rejects unknown keys even
-with `ignore_unknown` so that a typo cannot silently discard an update.
-It rejects invalid values even with `default_on_error`. A nested object is
+with `ignore_unknown` or `extra` so that a typo cannot silently discard an
+update. Neither `skip` members nor the extension map appear in the generated
+patch. At that object level, `diff` ignores them and `apply_patch` preserves
+them. The patch rejects invalid values even with `default_on_error`. A nested object is
 a complete replacement decoded by its own rules. A `flatten` member holds its own
 patch, so its fields can change independently under their usual keys.
 

@@ -251,7 +251,7 @@ template <typename Type>
       ++next;
     }
     if (next == end || next->key != key) {
-      undeclared(key);
+      undeclared(key, i);
     } else {
       if (!found[next->slot].match(view.value_at(i), next->key, here)) {
         unique = false;
@@ -262,16 +262,42 @@ template <typename Type>
   return unique;
 }
 
+template <typename Map>
+[[nodiscard]] bool read_extra(Map& values, const std::string_view key,
+                              const json_node node, const decode_cursor& parent) {
+  const auto here = parent.entry(key);
+  auto value = read_value<typename Map::mapped_type>(node, here);
+  if (!value) {
+    return false;
+  }
+  if (!values.try_emplace(std::string{key}, std::move(*value)).second) {
+    here.report(IssueKind::conflicting_member,
+                "cannot be distinguished from another key by the extension map");
+    return false;
+  }
+  return true;
+}
+
 // Linear merge of sorted object keys and the accepted input spellings.
 template <typename Type, bool Tagged>
 [[nodiscard]] bool pair_members(const json_node view, const decode_cursor& here,
-                                field_values<Type>& found) {
+                                field_values<Type>& found, Type& object,
+                                bool& extra_valid) {
   bool known = true;
-  const auto undeclared = [&here, &known](const std::string_view key) {
+  if constexpr (has_extra_v<Type>) {
+    extra_store(object).clear();
+  }
+  const auto undeclared = [&](const std::string_view key, const std::size_t index) {
     if constexpr (!ignores_unknown(^^Type)) {
       if ((!Tagged || key != tag_key_of(^^Type)) && !here.stopped()) {
-        report_unknown_key(key, here);
-        known = false;
+        if constexpr (has_extra_v<Type>) {
+          if (!read_extra(extra_store(object), key, view.value_at(index), here)) {
+            extra_valid = false;
+          }
+        } else {
+          report_unknown_key(key, here);
+          known = false;
+        }
       }
     }
   };
@@ -293,12 +319,12 @@ template <typename Type, bool Tagged>
           ++position;
           break;
         }
-        undeclared(key);
+        undeclared(key, position);
       }
       ++slot;
     }
     for (; position < size; ++position) {
-      undeclared(view.key_at(position));
+      undeclared(view.key_at(position), position);
     }
   }
   return known;
@@ -421,14 +447,16 @@ template <typename Root, std::meta::info Member>
 // non-flattening classes.
 template <typename Root, typename Flattened>
 [[nodiscard]] bool read_flattened(Flattened& object, const field_values<Root>& found,
-                                  const decode_cursor& here) {
-  bool valid = true;
+                                  const decode_cursor& here, const bool extra_valid) {
+  // Sibling validators may still run. Only the owner of a failed extension
+  // and its ancestors contain a partial map.
+  bool valid = !has_extra_v<Flattened> || extra_valid;
   template for (constexpr std::meta::info member : declared_members_v<Flattened>) {
     if (here.stopped()) {
       return false;
     }
     if constexpr (is_flattened(member)) {
-      if (!read_flattened<Root>(object.[:member:], found, here)) {
+      if (!read_flattened<Root>(object.[:member:], found, here, extra_valid)) {
         valid = false;
       }
     } else if (!read_member<Root, member>(object, found[field_position_v<Root, member>],
@@ -446,7 +474,9 @@ template <typename Type, bool Tagged>
     return false;
   }
   field_values<Type> found{};
-  bool valid = pair_members<Type, Tagged>(view, here, found);
+  bool extra_valid = true;
+  bool valid =
+      pair_members<Type, Tagged>(view, here, found, object, extra_valid) && extra_valid;
   template for (constexpr std::meta::info member : declared_members_v<Type>) {
     if (here.stopped()) {
       return false;
@@ -458,7 +488,7 @@ template <typename Type, bool Tagged>
       }
     }
     if constexpr (is_flattened(member)) {
-      if (!read_flattened<Type>(object.[:member:], found, here)) {
+      if (!read_flattened<Type>(object.[:member:], found, here, extra_valid)) {
         valid = false;
       }
     } else if (!read_member<Type, member>(object, found[field_position_v<Type, member>],

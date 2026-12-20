@@ -10,6 +10,7 @@
 #include <vector>
 
 namespace {
+namespace internal_tests {
 
 class Cache {
 public:
@@ -77,8 +78,6 @@ static_assert(scrydantic::keys_v<scrydantic::patch_t<Nested>> ==
               scrydantic::keys_v<Nested>);
 static_assert(scrydantic::keys_v<OnlyInternal>.empty());
 
-} // namespace
-
 TEST_CASE("skip preserves defaulted non-serializable state without publishing a key") {
   auto decoded = scrydantic::decode<Nested>(R"({"user":"Ada","id":3})");
   REQUIRE(decoded);
@@ -107,3 +106,6 @@ TEST_CASE("generated updates neither read nor overwrite skipped members") {
   CHECK(before.id == 2);
   CHECK_FALSE(scrydantic::decode<scrydantic::patch_t<Session>>(R"({"cache":1})"));
 }
+
+} // namespace internal_tests
+} // namespace

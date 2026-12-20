@@ -208,24 +208,27 @@ template <spelling Spelling, typename Sequence>
   return true;
 }
 
+template <spelling Spelling>
+[[nodiscard]] auto write_entry(encode_sink& sink, const std::size_t depth) {
+  return [&sink, depth]<typename Member>(std::string_view key, const Member& mapped) {
+    if (!write_string(sink, key)) [[unlikely]] {
+      return false;
+    }
+    sink.output.push_back(':');
+    if (!write_value<Member, Spelling>(sink, mapped, depth + 1)) [[unlikely]] {
+      return sink.at_member(key);
+    }
+    return true;
+  };
+}
+
 template <spelling Spelling, typename Map>
 [[nodiscard]] bool write_map(encode_sink& sink, const Map& value,
                              const std::size_t depth) {
   if (depth == max_json_depth) [[unlikely]] {
     return nested_too_deep(sink);
   }
-  return append_map_entries(
-      sink.output, value, [&sink, depth](const auto& key, const auto& mapped) {
-        if (!write_string(sink, key)) [[unlikely]] {
-          return false;
-        }
-        sink.output.push_back(':');
-        if (!write_value<typename Map::mapped_type, Spelling>(sink, mapped, depth + 1))
-            [[unlikely]] {
-          return sink.at_member(key);
-        }
-        return true;
-      });
+  return append_map_entries(sink.output, value, write_entry<Spelling>(sink, depth));
 }
 
 template <typename Type, bool Tagged>
@@ -269,14 +272,8 @@ member_prefix(const std::optional<std::string_view> opening, const std::string_v
 }
 
 template <typename Type, bool Tagged, spelling Spelling>
-[[nodiscard]] bool write_object(encode_sink& sink, const Type& value,
-                                const std::size_t depth) {
-  if (depth == max_json_depth) [[unlikely]] {
-    return nested_too_deep(sink);
-  }
-  if constexpr (!utf8_keys_v<Type, Tagged>) {
-    return not_utf8(sink);
-  }
+[[nodiscard]] bool write_fixed_object(encode_sink& sink, const Type& value,
+                                      const std::size_t depth) {
   constexpr auto opening = opening_key<Type, Tagged>();
   if constexpr (!opening) {
     sink.output.push_back('{');
@@ -325,6 +322,27 @@ template <typename Type, bool Tagged, spelling Spelling>
   }
   sink.output.push_back('}');
   return true;
+}
+
+template <typename Type, bool Tagged, spelling Spelling>
+[[nodiscard]] bool write_object(encode_sink& sink, const Type& value,
+                                const std::size_t depth) {
+  if (depth == max_json_depth) [[unlikely]] {
+    return nested_too_deep(sink);
+  }
+  if constexpr (!utf8_keys_v<Type, Tagged>) {
+    return not_utf8(sink);
+  }
+  if constexpr (has_extra_v<Type>) {
+    return append_object_entries<Type, Tagged>(
+        sink.output, value, write_entry<Spelling>(sink, depth),
+        [&sink](const std::string_view key) {
+          static_cast<void>(sink.fail("conflicts with a declared JSON key"));
+          return sink.at_member(key);
+        });
+  } else {
+    return write_fixed_object<Type, Tagged, Spelling>(sink, value, depth);
+  }
 }
 
 template <spelling Spelling, typename Variant>
@@ -445,6 +463,11 @@ template <typename Type>
     return false;
   }
   if constexpr (kind_of(^^Type) == value_kind::aggregate) {
+    if constexpr (has_extra_v<Type>) {
+      if (references_output(extra_store(value), output, depth)) {
+        return true;
+      }
+    }
     template for (constexpr field_layout field : field_layouts_v<Type>) {
       const auto& owner = declaring_object<field.path, field.depth>(value);
       if (references_output(owner.[:field.member:], output, depth + 1)) {

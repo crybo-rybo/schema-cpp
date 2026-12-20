@@ -331,7 +331,16 @@ consteval void append_object_schema(std::vector<char>& output, const schema_node
   }
   const auto fields = schema_fields_of(node.type);
   append_argument_dependencies(keywords, fields);
-  keywords.push_back({.key = "additionalProperties", .value = "false"});
+  if (const auto member = extra_field_of(node.type).member;
+      member != std::meta::info{}) {
+    keywords.push_back(
+        written_keyword("additionalProperties", [&](std::vector<char>& values) {
+          append_schema(values, mapped_of(std::meta::type_of(member)), {}, {},
+                        references);
+        }));
+  } else {
+    keywords.push_back({.key = "additionalProperties", .value = "false"});
+  }
   keywords.push_back(written_keyword("properties", [&](std::vector<char>& properties) {
     properties.push_back('{');
     append_object_keys(properties, node, fields, false, references);

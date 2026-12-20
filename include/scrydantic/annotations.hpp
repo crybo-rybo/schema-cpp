@@ -240,6 +240,11 @@ struct emit_null_t {};
 /// Restores `null` output for one std::optional member of a skip_null class.
 inline constexpr emit_null_t emit_null{};
 
+struct extra_t {};
+
+/// Stores otherwise unknown object properties in a string-keyed map.
+inline constexpr extra_t extra{};
+
 struct ignore_unknown_t {};
 
 /// Ignores unknown JSON object members on decode while keeping schemas closed.
