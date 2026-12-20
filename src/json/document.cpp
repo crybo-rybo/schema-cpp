@@ -953,88 +953,6 @@ void write_value(const Value& value, std::string& output) {
 
 } // namespace
 
-JsonKind Value::kind() const noexcept {
-  constexpr std::uint64_t kind_mask = duplicate_bit - 1U;
-  return static_cast<JsonKind>(meta_ & kind_mask);
-}
-
-bool Value::is_null() const noexcept { return kind() == JsonKind::null; }
-
-std::optional<bool> Value::boolean() const noexcept {
-  if (kind() != JsonKind::boolean) {
-    return std::nullopt;
-  }
-  return payload_.boolean;
-}
-
-std::optional<std::int64_t> Value::integer() const noexcept {
-  switch (kind()) {
-  case JsonKind::signed_integer:
-    return payload_.signed_integer;
-  case JsonKind::unsigned_integer:
-    if (payload_.unsigned_integer <=
-        static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
-      return static_cast<std::int64_t>(payload_.unsigned_integer);
-    }
-    return std::nullopt;
-  default:
-    return std::nullopt;
-  }
-}
-
-std::optional<std::int64_t> Value::signed_integer() const noexcept {
-  if (kind() != JsonKind::signed_integer) {
-    return std::nullopt;
-  }
-  return payload_.signed_integer;
-}
-
-std::optional<std::uint64_t> Value::unsigned_integer() const noexcept {
-  if (kind() != JsonKind::unsigned_integer) {
-    return std::nullopt;
-  }
-  return payload_.unsigned_integer;
-}
-
-std::optional<double> Value::number() const noexcept {
-  switch (kind()) {
-  case JsonKind::number:
-    return payload_.number;
-  case JsonKind::unsigned_integer:
-    return static_cast<double>(payload_.unsigned_integer);
-  case JsonKind::signed_integer:
-    return static_cast<double>(payload_.signed_integer);
-  default:
-    return std::nullopt;
-  }
-}
-
-std::optional<std::string_view> Value::string() const noexcept {
-  if (kind() != JsonKind::string) {
-    return std::nullopt;
-  }
-  return std::string_view{payload_.text, extent()};
-}
-
-Array Value::elements() const noexcept {
-  if (kind() != JsonKind::array) {
-    return {};
-  }
-  return {payload_.elements, extent()};
-}
-
-Object Value::members() const noexcept {
-  if (kind() != JsonKind::object) {
-    return {};
-  }
-  return {payload_.members, extent()};
-}
-
-std::size_t Value::size() const noexcept {
-  const JsonKind held = kind();
-  return held == JsonKind::array || held == JsonKind::object ? extent() : 0;
-}
-
 const Value* Value::find(const std::string_view key) const noexcept {
   const Object all = members();
   const auto found = std::ranges::lower_bound(all, key, {}, &Member::key);
@@ -1042,10 +960,6 @@ const Value* Value::find(const std::string_view key) const noexcept {
     return nullptr;
   }
   return &found->value;
-}
-
-std::string_view Value::source() const noexcept {
-  return source_.empty() ? std::string_view{"null"} : source_;
 }
 
 std::expected<Document, Rejection> parse(const std::string_view text) {

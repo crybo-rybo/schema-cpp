@@ -149,6 +149,7 @@ set(
   include/scrydantic/detail/json_number.hpp
   include/scrydantic/detail/json_text.hpp
   include/scrydantic/detail/json_utf.hpp
+  include/scrydantic/detail/json_value.hpp
   include/scrydantic/error.hpp
   include/scrydantic/json.hpp
   include/scrydantic/version.hpp

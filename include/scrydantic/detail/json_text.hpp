@@ -4,8 +4,8 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
-#include <scrydantic/detail/json_utf.hpp> // IWYU pragma: export
-#include <scrydantic/error.hpp>
+#include <scrydantic/detail/json_utf.hpp>   // IWYU pragma: export
+#include <scrydantic/detail/json_value.hpp> // IWYU pragma: export
 #include <scrydantic/json.hpp>
 #include <string>
 #include <string_view>
@@ -32,48 +32,62 @@ enum class json_validity : std::uint8_t {
 // Appends `text` as a canonical JSON string; returns false (unchanged) if not UTF-8.
 [[nodiscard]] bool append_utf8_json_string(std::string& output, std::string_view text);
 
-// The caller adds its own message prefix and, for decoding, a root issue.
-struct json_parse_error {
-  std::string description{};
-  JsonLocation location{};
-};
-
 // Borrowed handle to a parsed Value; avoids JsonView's two atomic ref-count ops per
-// node. Valid while any JsonView into its Document lives; default-constructed is null.
+// node. A pointer to a stack value is valid for the lifetime of that value.
+// A document node needs a live owner. A default-constructed handle is empty.
 class json_node {
 public:
   json_node() noexcept = default;
+  explicit json_node(const json::Value* value) noexcept : value_{value} {}
 
   [[nodiscard]] static std::expected<JsonView, json_parse_error>
   parse(std::string_view text);
 
   /// Check this subtree, with positions relative to the original document.
-  [[nodiscard]] std::optional<json_parse_error> duplicate_error() const;
+  [[nodiscard]] std::optional<json_parse_error> duplicate_error() const {
+    return value_->duplicate_error();
+  }
 
   // Default-constructed view yields null.
   explicit json_node(const JsonView& view) noexcept;
 
   [[nodiscard]] explicit operator bool() const noexcept { return value_ != nullptr; }
 
-  [[nodiscard]] JsonKind kind() const noexcept;
-  [[nodiscard]] std::optional<bool> boolean() const noexcept;
-  [[nodiscard]] std::optional<std::int64_t> signed_integer() const noexcept;
-  [[nodiscard]] std::optional<std::uint64_t> unsigned_integer() const noexcept;
-  [[nodiscard]] std::optional<double> number() const noexcept;
-  [[nodiscard]] std::optional<std::string_view> string() const noexcept;
-  [[nodiscard]] std::size_t size() const noexcept;
-  [[nodiscard]] json_node find(std::string_view name) const noexcept;
-  [[nodiscard]] std::string_view source() const noexcept;
+  [[nodiscard]] JsonKind kind() const noexcept { return value_->kind(); }
+  [[nodiscard]] std::optional<bool> boolean() const noexcept {
+    return value_->boolean();
+  }
+  [[nodiscard]] std::optional<std::int64_t> signed_integer() const noexcept {
+    return value_->signed_integer();
+  }
+  [[nodiscard]] std::optional<std::uint64_t> unsigned_integer() const noexcept {
+    return value_->unsigned_integer();
+  }
+  [[nodiscard]] std::optional<double> number() const noexcept {
+    return value_->number();
+  }
+  [[nodiscard]] std::optional<std::string_view> string() const noexcept {
+    return value_->string();
+  }
+  [[nodiscard]] std::size_t size() const noexcept { return value_->size(); }
+  [[nodiscard]] json_node find(const std::string_view name) const noexcept {
+    return json_node{value_->find(name)};
+  }
+  [[nodiscard]] std::string_view source() const noexcept { return value_->source(); }
   [[nodiscard]] Json to_json() const;
 
-  [[nodiscard]] json_node at(std::size_t index) const noexcept;
-  [[nodiscard]] std::string_view key_at(std::size_t index) const noexcept;
-  [[nodiscard]] json_node value_at(std::size_t index) const noexcept;
+  [[nodiscard]] json_node at(const std::size_t index) const noexcept {
+    return json_node{&value_->elements()[index]};
+  }
+  [[nodiscard]] std::string_view key_at(const std::size_t index) const noexcept {
+    return value_->members()[index].key;
+  }
+  [[nodiscard]] json_node value_at(const std::size_t index) const noexcept {
+    return json_node{&value_->members()[index].value};
+  }
 
 private:
-  explicit json_node(const void* const value) noexcept : value_{value} {}
-
-  const void* value_{};
+  const json::Value* value_{};
 };
 
 // Canonical double format: positional for decimal exponents -4..15, else `1E-7`;
