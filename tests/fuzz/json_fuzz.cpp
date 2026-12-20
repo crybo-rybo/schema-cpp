@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <expected>
 #include <format>
 #include <print>
 #include <scrydantic/detail/json_text.hpp>
@@ -235,6 +236,23 @@ void check_depth(const json::Value& document, const std::string_view input) {
   }
 }
 
+void check_borrowed(const std::string_view input,
+                    const std::expected<json::Document, json::Rejection>& parsed) {
+  scrydantic::detail::json_input scratch;
+  const auto borrowed = scratch.parse(input);
+  if (borrowed.has_value() != parsed.has_value()) {
+    fail("borrowed parse disagrees with owning parse", input);
+  }
+  if (borrowed) {
+    if (borrowed->source() != parsed->source() ||
+        borrowed->to_json().text != json::write(*parsed)) {
+      fail("borrowed input describes a different tree", input);
+    }
+  } else if (borrowed.error().location.offset != parsed.error().offset) {
+    fail("borrowed and owning parse disagree on the rejected byte", input);
+  }
+}
+
 } // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
@@ -243,6 +261,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
   check_quoting(input);
 
   const auto parsed = json::parse(input);
+  check_borrowed(input, parsed);
   const auto compacted = scrydantic::compact_json(input);
   if (parsed.has_value() != json::validate(input)) {
     fail("validate disagrees with parse", input);

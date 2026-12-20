@@ -8,6 +8,7 @@
 #include <scrydantic/detail/json_text.hpp>
 #include <scrydantic/error.hpp>
 #include <scrydantic/json.hpp>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -23,19 +24,19 @@ inline constexpr std::size_t max_depth = max_json_depth;
 // Bump arena with non-moving doubling chunks; pointers stay valid across Arena moves.
 class Arena {
 public:
-  // First chunk is allocated lazily on first take().
-  explicit Arena(const std::size_t first_chunk) noexcept : next_chunk_{first_chunk} {}
+  // A supplied initial buffer must be max_align_t aligned. Heap chunks are lazy.
+  explicit Arena(const std::size_t first_chunk,
+                 const std::span<char> local = {}) noexcept
+      : base_{local.data()}, capacity_{local.size()}, next_chunk_{first_chunk} {}
 
   Arena(Arena&& other) noexcept
-      : chunks_{std::exchange(other.chunks_, nullptr)},
-        base_{std::exchange(other.base_, nullptr)},
+      : chunks_{std::move(other.chunks_)}, base_{std::exchange(other.base_, nullptr)},
         used_{std::exchange(other.used_, 0)},
         capacity_{std::exchange(other.capacity_, 0)}, next_chunk_{other.next_chunk_} {}
 
   Arena& operator=(Arena&& other) noexcept {
     if (this != &other) {
-      release();
-      chunks_ = std::exchange(other.chunks_, nullptr);
+      chunks_ = std::move(other.chunks_);
       base_ = std::exchange(other.base_, nullptr);
       used_ = std::exchange(other.used_, 0);
       capacity_ = std::exchange(other.capacity_, 0);
@@ -47,7 +48,7 @@ public:
   Arena(const Arena&) = delete;
   Arena& operator=(const Arena&) = delete;
 
-  ~Arena() { release(); }
+  [[nodiscard]] Chunks take_chunks() && noexcept { return std::move(chunks_); }
 
   // Uninitialized storage; arena never destroys elements and aligns to chunk_alignment.
   template <class T> [[nodiscard]] T* allocate(const std::size_t count) {
@@ -61,16 +62,10 @@ private:
   static constexpr std::size_t max_chunk = std::size_t{1} << 20U;
   static constexpr std::size_t chunk_alignment = alignof(std::max_align_t);
 
-  // Header of a chunk whose payload bytes immediately follow it.
-  struct alignas(chunk_alignment) Chunk {
-    Chunk* next{};
-  };
-
   [[nodiscard]] void* take(std::size_t bytes, std::align_val_t alignment);
   void add_chunk(std::size_t bytes);
-  void release() noexcept;
 
-  Chunk* chunks_{};
+  Chunks chunks_{};
   char* base_{};
   std::size_t used_{};
   std::size_t capacity_{};

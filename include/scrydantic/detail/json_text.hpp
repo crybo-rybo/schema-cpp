@@ -1,8 +1,10 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <optional>
 #include <scrydantic/detail/json_utf.hpp>   // IWYU pragma: export
 #include <scrydantic/detail/json_value.hpp> // IWYU pragma: export
@@ -88,6 +90,33 @@ public:
 
 private:
   const json::Value* value_{};
+};
+
+namespace json {
+
+struct Chunk;
+struct ReleaseChunks {
+  void operator()(Chunk* head) const noexcept;
+};
+using Chunks = std::unique_ptr<Chunk, ReleaseChunks>;
+
+} // namespace json
+
+// Scratch space for one synchronous typed decode. The node borrows both the
+// input text and this nonmoving storage. It can never become a public JsonView.
+class json_input {
+public:
+  json_input() noexcept = default;
+  json_input(const json_input&) = delete;
+  json_input& operator=(const json_input&) = delete;
+
+  [[nodiscard]] std::expected<json_node, json_parse_error>
+  parse(std::string_view text) &;
+
+private:
+  json::Value root_{};
+  json::Chunks chunks_{};
+  alignas(std::max_align_t) std::array<char, 1024> local_;
 };
 
 // Canonical double format: positional for decimal exponents -4..15, else `1E-7`;

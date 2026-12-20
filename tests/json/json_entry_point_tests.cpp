@@ -27,6 +27,9 @@ namespace core = scrydantic::detail;
 // Every entry point's verdict on `input`, each checked against the document's.
 [[nodiscard]] bool core_accepts(const std::string_view input) {
   const auto document = json::parse(input);
+  core::json_input scratch;
+  const auto borrowed = scratch.parse(input);
+  REQUIRE(borrowed.has_value() == document.has_value());
   const auto viewed = JsonView::parse(scrydantic::Json{.text = std::string{input}});
   const auto compacted = scrydantic::compact_json(input);
   std::string appended{};
@@ -41,6 +44,8 @@ namespace core = scrydantic::detail;
   if (!document) {
     // The whole error: the document's rejection, for the host and the model.
     const auto error = json::describe(input, document.error());
+    CHECK(borrowed.error().description == error.description);
+    CHECK(borrowed.error().location == error.location);
     CHECK(viewed.error().message == "JSON text is not valid: " + error.description);
     CHECK(viewed.error().location == error.location);
     CHECK(viewed.error().model_message == viewed.error().message);
@@ -49,6 +54,7 @@ namespace core = scrydantic::detail;
     return false;
   }
   const auto written = json::write(*document);
+  CHECK(borrowed->to_json().text == written);
   CHECK(viewed->to_json().text == written);
   CHECK(appended == written);
   const auto reparsed = JsonView::parse(*compacted);
@@ -463,7 +469,34 @@ TEST_CASE("a borrowed node reads what its view reads") {
     const auto view = JsonView::parse(text);
     REQUIRE(view);
     check_same_value(*view, core::json_node{*view});
+    core::json_input scratch;
+    const auto borrowed = scratch.parse(text);
+    REQUIRE(borrowed);
+    check_same_value(*view, *borrowed);
+    CHECK(borrowed->source().data() == text.data() + text.find_first_not_of(' '));
   }
+}
+
+TEST_CASE("borrowed input keeps object, array and sort stacks intact across spills") {
+  std::string object{"{"};
+  for (int index = 80; index > 0; --index) {
+    object += '"' + std::to_string(index) + R"(":[1,2,3],)";
+  }
+  object += R"("\u0031":"last\nvalue"})";
+  std::string input = "[";
+  for (int index = 0; index < 128; ++index) {
+    input += R"({"key":0},)";
+  }
+  input += object + ']';
+  const auto view = JsonView::parse(input);
+  REQUIRE(view);
+  core::json_input scratch;
+  const auto borrowed = scratch.parse(input);
+  REQUIRE(borrowed);
+  check_same_value(*view, *borrowed);
+  const auto duplicate = borrowed->duplicate_error();
+  REQUIRE(duplicate);
+  CHECK(duplicate->location.offset == input.find(R"("\u0031")"));
 }
 
 TEST_CASE("a borrowed node finds no value where its view finds none") {
