@@ -837,37 +837,83 @@ struct DecimalParts {
   return dst;
 }
 
-} // namespace
-
-std::optional<double> parse_double(const char* first, const char* last) noexcept {
-  double value{};
-  const auto [ptr, error] =
-      std::from_chars(first, last, value, std::chars_format::general);
-  if (error != std::errc{} || ptr != last) {
-    return std::nullopt;
+[[nodiscard]] char* spell_scientific_shortest(char* dst, const std::string_view digits,
+                                              const int leading) noexcept {
+  *dst++ = digits[0];
+  if (digits.size() > 1U) {
+    *dst++ = '.';
+    std::memcpy(dst, digits.data() + 1, digits.size() - 1U);
+    dst += digits.size() - 1U;
   }
-  return value;
+  *dst++ = 'e';
+  unsigned int mag = 0;
+  if (leading < 0) {
+    *dst++ = '-';
+    mag = static_cast<unsigned int>(-leading);
+  } else {
+    *dst++ = '+';
+    mag = static_cast<unsigned int>(leading);
+  }
+  if (mag >= 100U) {
+    *dst++ = static_cast<char>('0' + (mag / 100U));
+    mag %= 100U;
+  }
+  const std::size_t pair = static_cast<std::size_t>(mag) * 2U;
+  dst[0] = digit_pairs[pair];
+  dst[1] = digit_pairs[pair + 1U];
+  return dst + 2;
 }
 
-void append_double(std::string& output, const double value) {
-  // Whole doubles in (-2^53, 2^53) format directly as integers without Schubfach.
+[[nodiscard]] bool use_shortest_positional(const std::size_t count,
+                                           const int leading) noexcept {
+  const int sci_exp_digits = (leading >= 100 || leading <= -100) ? 3 : 2;
+  const int sci_len =
+      static_cast<int>(count) + (count > 1U ? 1 : 0) + 2 + sci_exp_digits;
+  int pos_len = 0;
+  if (leading < 0) {
+    pos_len = 1 - leading + static_cast<int>(count);
+  } else if (leading + 1 >= static_cast<int>(count)) {
+    pos_len = leading + 1;
+  } else {
+    pos_len = static_cast<int>(count) + 1;
+  }
+  return pos_len <= sci_len;
+}
+
+enum class DoubleStyle : std::uint8_t { canonical, shortest };
+
+[[nodiscard]] bool try_append_whole(std::string& output, const double value,
+                                    const DoubleStyle style) {
   constexpr double max_exact_whole = 9007199254740992.0;
-  if (value != 0.0 && value > -max_exact_whole && value < max_exact_whole) {
-    const auto integer = static_cast<std::int64_t>(value);
-    if (static_cast<double>(integer) == value) {
-      std::array<char, 24> whole;
-      char* const end = whole.data() + whole.size();
-      const bool negative = integer < 0;
-      const std::uint64_t mag =
-          negative ? (std::uint64_t{0} - static_cast<std::uint64_t>(integer))
-                   : static_cast<std::uint64_t>(integer);
-      char* start = write_uint(end, mag);
-      if (negative) {
-        *--start = '-';
-      }
-      output.append(start, end);
-      return;
-    }
+  if (value == 0.0 || value <= -max_exact_whole || value >= max_exact_whole) {
+    return false;
+  }
+  const auto integer = static_cast<std::int64_t>(value);
+  if (static_cast<double>(integer) != value) {
+    return false;
+  }
+  const bool negative = integer < 0;
+  const std::uint64_t mag =
+      negative ? (std::uint64_t{0} - static_cast<std::uint64_t>(integer))
+               : static_cast<std::uint64_t>(integer);
+  constexpr std::uint64_t shortest_zero_cutoff = 100000U;
+  if (style == DoubleStyle::shortest && mag >= shortest_zero_cutoff &&
+      (mag % shortest_zero_cutoff) == 0U) {
+    return false;
+  }
+  std::array<char, 24> whole;
+  char* const end = whole.data() + whole.size();
+  char* start = write_uint(end, mag);
+  if (negative) {
+    *--start = '-';
+  }
+  output.append(start, end);
+  return true;
+}
+
+void format_double(std::string& output, const double value, const DoubleStyle style) {
+  if (try_append_whole(output, value, style)) {
+    return;
   }
   constexpr std::uint64_t sign_bit = std::uint64_t{1} << 63U;
   const auto bits = std::bit_cast<std::uint64_t>(value);
@@ -878,6 +924,19 @@ void append_double(std::string& output, const double value) {
     } else {
       output.push_back('0');
     }
+    return;
+  }
+  // In [2^53, 2^74), std::to_chars prints exact unrounded integers when fixed
+  // notation is no longer than scientific; delegate this rare band to match it.
+  constexpr std::uint64_t to_chars_int_lo = 0x4340000000000000ULL; // 2^53
+  constexpr std::uint64_t to_chars_int_hi = 0x4490000000000000ULL; // 2^74
+  if (style == DoubleStyle::shortest && abs_bits >= to_chars_int_lo &&
+      abs_bits < to_chars_int_hi) [[unlikely]] {
+    std::array<char, 32> ref_buf;
+    const auto [end, ec] =
+        std::to_chars(ref_buf.data(), ref_buf.data() + ref_buf.size(), value);
+    static_cast<void>(ec);
+    output.append(ref_buf.data(), end);
     return;
   }
   DecimalParts parts = schubfach(abs_bits);
@@ -899,12 +958,36 @@ void append_double(std::string& output, const double value) {
   if ((bits & sign_bit) != 0U) {
     *dst++ = '-';
   }
-  if (leading >= min_positional_exponent && leading <= max_positional_exponent) {
-    dst = spell_positional(dst, digits, leading);
+  if (style == DoubleStyle::canonical) {
+    dst = (leading >= min_positional_exponent && leading <= max_positional_exponent)
+              ? spell_positional(dst, digits, leading)
+              : spell_scientific(dst, digits, leading);
   } else {
-    dst = spell_scientific(dst, digits, leading);
+    dst = use_shortest_positional(digits.size(), leading)
+              ? spell_positional(dst, digits, leading)
+              : spell_scientific_shortest(dst, digits, leading);
   }
   output.append(out_buf.data(), dst);
+}
+
+} // namespace
+
+std::optional<double> parse_double(const char* first, const char* last) noexcept {
+  double value{};
+  const auto [ptr, error] =
+      std::from_chars(first, last, value, std::chars_format::general);
+  if (error != std::errc{} || ptr != last) {
+    return std::nullopt;
+  }
+  return value;
+}
+
+void append_double(std::string& output, const double value) {
+  format_double(output, value, DoubleStyle::canonical);
+}
+
+void append_double_shortest(std::string& output, const double value) {
+  format_double(output, value, DoubleStyle::shortest);
 }
 
 } // namespace schemacpp::detail::json
@@ -917,6 +1000,14 @@ void append_canonical_json_number(std::string& output, const double value) {
     return;
   }
   json::append_double(output, value);
+}
+
+void append_shortest_json_number(std::string& output, const double value) {
+  if (!std::isfinite(value)) {
+    output.append("null", 4);
+    return;
+  }
+  json::append_double_shortest(output, value);
 }
 
 } // namespace schemacpp::detail

@@ -15,4 +15,7 @@ namespace schemacpp::detail::json {
 // else scientific with 'E' and no '+'; -0.0 writes "-0".
 void append_double(std::string& output, double value);
 
+// Appends shortest round-trip decimal matching std::to_chars(first, last, value).
+void append_double_shortest(std::string& output, double value);
+
 } // namespace schemacpp::detail::json

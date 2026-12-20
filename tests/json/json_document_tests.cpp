@@ -13,11 +13,14 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <random>
+#include <schemacpp/detail/json_text.hpp>
 #include <schemacpp/json.hpp>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -445,4 +448,76 @@ TEST_CASE("json quoting escapes only what JSON requires") {
   json::append_quoted(appended, "y");
   CHECK(appended == R"(x"y")");
   CHECK(canonical("\"\\u001f\\u007f\\/\"") == "\"\\u001F\x7f/\"");
+}
+
+namespace {
+
+[[nodiscard]] std::vector<double> shortest_double_cases() {
+  std::vector<double> values{0.0, -0.0, std::numeric_limits<double>::denorm_min(),
+                             std::numeric_limits<double>::min(),
+                             std::numeric_limits<double>::max()};
+  for (int exp = -1074; exp < 1024; ++exp) {
+    const double power = std::ldexp(1.0, exp);
+    values.insert(values.end(),
+                  {power, std::nextafter(power, 0.0),
+                   std::nextafter(power, std::numeric_limits<double>::max())});
+  }
+  for (int step = 0; step < 32; ++step) {
+    values.push_back(std::ldexp(1.0, 54) + (4.0 * static_cast<double>(step)));
+    values.push_back(std::ldexp(1.0, 73) + std::ldexp(static_cast<double>(step), 21));
+  }
+  const auto parsed = [](const std::string& text) {
+    double value{};
+    std::from_chars(text.data(), text.data() + text.size(), value);
+    return value;
+  };
+  for (int exp = -323; exp <= 308; ++exp) {
+    values.push_back(parsed("1e" + std::to_string(exp)));
+  }
+  for (const std::string_view coeff :
+       {"1", "12", "123", "1234", "12345", "123456", "1234567", "99999"}) {
+    for (int exp = -8; exp <= 22; ++exp) {
+      values.push_back(parsed(std::string{coeff} + "e" + std::to_string(exp)));
+    }
+  }
+  std::mt19937_64 rng{20261220ULL};
+  for (int i = 0; i < 6000; ++i) {
+    const auto value = std::bit_cast<double>(rng());
+    if (std::isfinite(value)) {
+      values.push_back(value);
+    }
+  }
+  for (const double value : std::vector<double>{values}) {
+    values.push_back(-value);
+  }
+  return values;
+}
+
+} // namespace
+
+TEST_CASE("append_shortest_json_number matches std::to_chars bit-for-bit") {
+  std::string non_finite{};
+  schemacpp::detail::append_shortest_json_number(
+      non_finite, std::numeric_limits<double>::quiet_NaN());
+  CHECK(non_finite == "null");
+  non_finite.clear();
+  schemacpp::detail::append_shortest_json_number(
+      non_finite, std::numeric_limits<double>::infinity());
+  CHECK(non_finite == "null");
+
+  std::size_t mismatches = 0;
+  std::string got{};
+  std::array<char, 32> ref_buf{};
+  for (const double value : shortest_double_cases()) {
+    got.clear();
+    schemacpp::detail::append_shortest_json_number(got, value);
+    const auto [end, ec] =
+        std::to_chars(ref_buf.data(), ref_buf.data() + ref_buf.size(), value);
+    REQUIRE(ec == std::errc{});
+    const std::string_view expected{ref_buf.data(), end};
+    if (got != expected && ++mismatches <= 5) {
+      UNSCOPED_INFO("value=" << value << " expected=" << expected << " got=" << got);
+    }
+  }
+  CHECK(mismatches == 0);
 }

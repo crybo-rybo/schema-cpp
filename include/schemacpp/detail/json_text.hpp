@@ -140,4 +140,8 @@ private:
 // non-finite writes null.
 void append_canonical_json_number(std::string& output, double value);
 
+// Shortest round-trip double matching std::to_chars(first, last, value);
+// non-finite writes null.
+void append_shortest_json_number(std::string& output, double value);
+
 } // namespace schemacpp::detail

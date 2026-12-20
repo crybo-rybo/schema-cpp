@@ -1423,7 +1423,7 @@ public:
 
 private:
   [[nodiscard]] bool read_literal(const std::string_view word) noexcept {
-    if (static_cast<std::size_t>(end_ - cursor_) < word.size() ||
+    if (std::cmp_less(end_ - cursor_, word.size()) ||
         std::memcmp(cursor_, word.data(), word.size()) != 0) {
       return false;
     }
@@ -1436,50 +1436,77 @@ private:
            character == 'f' || character == 'n' || character == 'r' || character == 't';
   }
 
-  [[nodiscard]] bool read_string(const bool allow_escapes,
-                                 std::string_view& raw) noexcept {
-    if (cursor_ == end_ || *cursor_ != '"') {
-      return false;
-    }
-    const char* const start = ++cursor_;
-    while (cursor_ != end_) {
-      if (std::cmp_greater_equal(end_ - cursor_, word_size)) {
-        const std::uint64_t mask = non_plain_mask(load_word(cursor_));
-        if (mask == 0U) {
-          cursor_ += word_size;
-          continue;
+  template <bool AllowEscapes> [[nodiscard]] bool step_non_plain() noexcept {
+    const auto byte = static_cast<unsigned char>(*cursor_);
+    if (byte == '\\') {
+      ++cursor_;
+      if constexpr (!AllowEscapes) {
+        return false;
+      } else {
+        if (cursor_ == end_ || !is_canonical_escape(*cursor_)) {
+          return false;
         }
-        cursor_ += first_marked_byte(mask);
-      }
-      const auto byte = static_cast<unsigned char>(*cursor_);
-      if (byte == '"') {
-        raw = {start, static_cast<std::size_t>(cursor_ - start)};
         ++cursor_;
         return true;
       }
-      if (byte == '\\') {
+    }
+    if (byte < 0x20U) {
+      return false;
+    }
+    const auto length =
+        utf8_sequence_length({cursor_, static_cast<std::size_t>(end_ - cursor_)});
+    if (length == 0) {
+      return false;
+    }
+    cursor_ += length;
+    return true;
+  }
+
+  // Caller has already verified `*cursor_ == '"'`.
+  template <bool AllowEscapes> [[nodiscard]] bool scan_string_body() noexcept {
+    ++cursor_;
+    while (std::cmp_greater_equal(end_ - cursor_, word_size)) {
+      const std::uint64_t mask = non_plain_mask(load_word(cursor_));
+      if (mask == 0U) {
+        cursor_ += word_size;
+        continue;
+      }
+      cursor_ += first_marked_byte(mask);
+      if (*cursor_ == '"') [[likely]] {
         ++cursor_;
-        if (!allow_escapes || cursor_ == end_ || !is_canonical_escape(*cursor_)) {
-          return false;
-        }
+        return true;
+      }
+      if (!step_non_plain<AllowEscapes>()) {
+        return false;
+      }
+    }
+    while (cursor_ != end_) {
+      const auto byte = static_cast<unsigned char>(*cursor_);
+      if (byte == '"') {
+        ++cursor_;
+        return true;
+      }
+      if (byte >= 0x20U && byte < 0x80U && byte != '\\') [[likely]] {
         ++cursor_;
         continue;
       }
-      if (byte < 0x20U) {
+      if (!step_non_plain<AllowEscapes>()) {
         return false;
-      }
-      if (byte < 0x80U) {
-        ++cursor_;
-      } else {
-        const auto length =
-            utf8_sequence_length({cursor_, static_cast<std::size_t>(end_ - cursor_)});
-        if (length == 0) {
-          return false;
-        }
-        cursor_ += length;
       }
     }
     return false;
+  }
+
+  [[nodiscard]] bool read_plain_key(std::string_view& raw) noexcept {
+    if (*cursor_ != '"') {
+      return false;
+    }
+    const char* const start = cursor_ + 1;
+    if (!scan_string_body<false>()) {
+      return false;
+    }
+    raw = {start, static_cast<std::size_t>((cursor_ - 1) - start)};
+    return true;
   }
 
   [[nodiscard]] bool no_exponent() const noexcept {
@@ -1578,19 +1605,17 @@ private:
       --depth_;
       return true;
     }
-    bool has_prev = false;
     std::string_view prev_key{};
     while (cursor_ != end_) {
       std::string_view key{};
-      if (!read_string(false, key) || cursor_ == end_ || *cursor_ != ':') {
+      if (!read_plain_key(key) || cursor_ == end_ || *cursor_ != ':') {
         return false;
       }
       ++cursor_;
-      if (has_prev && !fast_less_key(prev_key, key)) {
+      if (prev_key.data() != nullptr && !fast_less_key(prev_key, key)) {
         return false;
       }
       prev_key = key;
-      has_prev = true;
       if (!read_value() || cursor_ == end_) {
         return false;
       }
@@ -1610,14 +1635,13 @@ private:
     if (cursor_ == end_) {
       return false;
     }
-    std::string_view unused{};
     switch (*cursor_) {
     case '{':
       return read_object();
     case '[':
       return read_array();
     case '"':
-      return read_string(true, unused);
+      return scan_string_body<true>();
     case 't':
       return read_literal("true");
     case 'f':
