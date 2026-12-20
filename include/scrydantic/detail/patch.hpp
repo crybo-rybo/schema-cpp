@@ -5,7 +5,11 @@
 #include <scrydantic/annotations.hpp>
 #include <scrydantic/detail/meta.hpp>
 #include <scrydantic/detail/model.hpp>
+#include <scrydantic/detail/validate.hpp>
+#include <scrydantic/error.hpp>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace scrydantic::detail {
@@ -61,16 +65,32 @@ template <typename Model> struct synthesized_patch {
 };
 
 template <typename Model, typename Patch>
-constexpr void replace_members(Model& candidate, const Patch& changes) {
-  template for (constexpr std::meta::info member : declared_members_v<Patch>) {
+constexpr void replace_members(Model& candidate, Patch&& changes) {
+  using Plain = std::remove_cvref_t<Patch>;
+  template for (constexpr std::meta::info member : declared_members_v<Plain>) {
     constexpr auto original = patch_source(member);
-    const auto& change = changes.[:member:];
+    auto& change = changes.[:member:];
     if constexpr (is_flattened(member)) {
-      replace_members(candidate.[:original:], change);
+      detail::replace_members(candidate.[:original:], std::forward_like<Patch>(change));
     } else if (change) {
-      candidate.[:original:] = *change;
+      candidate.[:original:] = std::forward_like<Patch>(*change);
     }
   }
+}
+
+template <typename Model, typename Patch>
+[[nodiscard]] constexpr Status apply_changes(Model& value, Patch&& changes) {
+  if constexpr (has_checks_v<Model>) {
+    Model candidate = value;
+    detail::replace_members(candidate, std::forward<Patch>(changes));
+    if (auto status = detail::validate_root(candidate); !status) {
+      return status;
+    }
+    value = std::move(candidate);
+  } else {
+    detail::replace_members(value, std::forward<Patch>(changes));
+  }
+  return {};
 }
 
 } // namespace scrydantic::detail

@@ -1095,18 +1095,35 @@ auto status = scrydantic::decode<UpdateUser>(R"({"age":32,"nickname":null})")
 // On success, user is {"Ada", 32, std::nullopt}.
 ```
 
-Each JSON field has an outer `std::optional` for presence. With a hand-built
-`UpdateUser change{}`, `change.nickname.reset()` omits the key,
-`change.nickname.emplace()` sends `null`, and `change.nickname = "Ace"`
-sets a nickname. Encoding preserves all three choices, even with `skip_null`.
+Start a hand-built patch with `UpdateUser change{}`. Every field begins
+omitted. The generated members still use an outer `std::optional` for
+presence, so existing optional syntax works alongside the helpers.
 
-`change.nickname = std::nullopt` also omits the key. An explicit `null`
-leaves the outer optional engaged, so `if (change.nickname)` is true.
-In a `for_each_field` visitor, use `if (value)` and `encode(*value)` for
-present fields. The outer optional cannot be encoded on its own when it
-wraps another optional or a variant with `std::monostate`.
-Starting with `UpdateUser change{}` avoids the `-Wmissing-field-initializers`
-warning a partial initializer like `UpdateUser{.age = 32}` can trigger.
+| Operation | Equivalent optional syntax | Encoded patch |
+| --- | --- | --- |
+| `scrydantic::omit_field(change.nickname)` | `change.nickname.reset()` | `{}` |
+| `scrydantic::clear_field(change.nickname)` | `change.nickname.emplace()` | `{"nickname":null}` |
+| `scrydantic::set_field(change.nickname, "Ace")` | `change.nickname = "Ace"` | `{"nickname":"Ace"}` |
+
+`change.nickname = std::nullopt` omits the key. An explicit null leaves
+the outer optional engaged, even with `skip_null`. You can call
+`clear_field` for a model member of type `std::optional<T>` or a
+`std::variant` with a `std::monostate` alternative. A call such as
+`clear_field(change.age)` fails to compile.
+
+```cpp
+scrydantic::for_each_change(change, [](std::string_view key, const auto& value) {
+  if (auto json = scrydantic::encode(value)) {
+    std::println("{} = {}", key, json->text);
+  }
+});
+```
+
+`for_each_change` visits supplied replacements in declaration order with
+their final JSON keys. It removes the presence layer, so an explicit null
+is an encodable nullable value. To inspect omissions too, use
+`for_each_field` or `for_each_key_value` and test the outer optional.
+An omission has no standalone JSON value.
 
 The patch keeps JSON names, member schema annotations, constraints and member
 checks. Its schema has no required keys, field defaults or class-level
@@ -1124,7 +1141,12 @@ on an updated copy, including unchanged fields and class validators.
 A validation failure leaves the original untouched. Supplied members are
 checked during both decoding and application. Models without checks update
 only the supplied fields in place and can be patched at compile time.
-Both paths copy the supplied values. If an assignment throws during an
+
+Pass an lvalue patch to copy its supplied values and reuse it. With
+`apply_patch(user, std::move(change))`, replacements move into the model
+or its validation copy. Treat the patch as moved from even on validation
+failure. A checked model still pays for copying the original on a small
+edit. Assignment exceptions propagate. If an assignment throws during an
 in-place update or the final move into the original, earlier assignments
 may already have taken effect.
 

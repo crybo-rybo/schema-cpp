@@ -24,6 +24,7 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 /// Reflected P2996 JSON codec, validator, and JSON Schema generator.
 namespace scrydantic {
@@ -157,21 +158,42 @@ template <typename Type>
 /// An aggregate with one independently omittable replacement per JSON field.
 template <typename Type> using patch_t = detail::patch_type<Type>;
 
+/// Omits a patch field, leaving its target unchanged.
+template <typename Type>
+constexpr void omit_field(std::optional<Type>& field) noexcept {
+  field.reset();
+}
+
+/// Supplies a replacement of the original member type.
+template <typename Type>
+constexpr void set_field(std::optional<Type>& field, std::type_identity_t<Type> value) {
+  field.emplace(std::move(value));
+}
+
+/// Supplies an explicit null for an optional member.
+template <typename Type>
+constexpr void clear_field(std::optional<std::optional<Type>>& field) {
+  field.emplace();
+}
+
+/// Supplies an explicit null for a variant with a null alternative.
+template <typename... Types>
+  requires(std::is_same_v<Types, std::monostate> || ...)
+constexpr void clear_field(std::optional<std::variant<Types...>>& field) {
+  field.emplace(std::in_place_type<std::monostate>);
+}
+
 /// Validation failures leave the model unchanged. Models without checks update
 /// in place, so a throwing assignment can leave earlier changes applied.
 template <typename Type>
 [[nodiscard]] constexpr Status apply_patch(Type& value, const patch_t<Type>& changes) {
-  if constexpr (detail::has_checks_v<Type>) {
-    Type candidate = value;
-    detail::replace_members(candidate, changes);
-    if (auto status = detail::validate_root(candidate); !status) {
-      return status;
-    }
-    value = std::move(candidate);
-  } else {
-    detail::replace_members(value, changes);
-  }
-  return {};
+  return detail::apply_changes(value, changes);
+}
+
+/// Consumes supplied values, even if the updated model fails validation.
+template <typename Type>
+[[nodiscard]] constexpr Status apply_patch(Type& value, patch_t<Type>&& changes) {
+  return detail::apply_changes(value, std::move(changes));
 }
 
 /// JSON keys of a reflected object type in lexical (encode) order, excluding variant
@@ -230,6 +252,19 @@ constexpr void for_each_key_value(const Type& object, Visitor&& visit) {
 template <typename Type, typename Visitor>
 constexpr void for_each_key_value(Type& object, Visitor&& visit) {
   detail::visit_fields<false>(object, visit);
+}
+
+/// Visits only supplied patch fields, with the final JSON key and a const
+/// reference to the replacement (including an explicit null).
+template <typename Patch, typename Visitor>
+  requires(detail::kind_of(^^Patch) == detail::value_kind::aggregate &&
+           detail::patch_model_of(^^Patch) != std::meta::info{})
+constexpr void for_each_change(const Patch& changes, Visitor&& visit) {
+  scrydantic::for_each_key_value(changes, [&](std::string_view key, const auto& field) {
+    if (field) {
+      visit(key, *field);
+    }
+  });
 }
 
 /// JSON names of a scoped enum's enumerators in declaration order.
