@@ -6,7 +6,6 @@
 #include <expected>
 #include <iterator>
 #include <optional>
-#include <ranges>
 #include <scrydantic/decode_options.hpp>
 #include <scrydantic/detail/json_text.hpp>
 #include <scrydantic/detail/json_value.hpp>
@@ -254,18 +253,34 @@ private:
   std::size_t index_{};
 };
 
-template <typename Reason>
-[[nodiscard]] std::string issue_lines(const decode_report& report, Reason reason_of) {
-  auto text = std::views::iota(0UZ, report.issues.size()) |
-              std::views::transform([&](const std::size_t index) {
-                const auto& issue = report.issues[index];
-                auto path = json_path(issue.path);
-                if (issue.from_default) {
-                  path.insert(0, "default ");
-                }
-                return located(path, reason_of(index));
-              }) |
-              std::views::join_with('\n') | std::ranges::to<std::string>();
+enum class issue_text { model, host, result };
+
+// Host reasons follow issue order, including after recovery. Merge the two
+// lists as we write, keeping private reasons out of model responses.
+[[nodiscard]] inline std::string issue_lines(const decode_report& report,
+                                             const issue_text target) {
+  std::string text{};
+  auto host = report.host_reasons.begin();
+  for (std::size_t index = 0; index < report.issues.size(); ++index) {
+    if (index != 0) {
+      text.push_back('\n');
+    }
+    const auto& issue = report.issues[index];
+    if (target == issue_text::result) {
+      text.append("result ");
+    } else if (issue.from_default) {
+      text.append("default ");
+    }
+    text.append(json_path(issue.path));
+    text.push_back(' ');
+    if (target != issue_text::model && host != report.host_reasons.end() &&
+        host->first == index) {
+      text.append(host->second);
+      ++host;
+    } else {
+      text.append(issue.reason);
+    }
+  }
   if (report.stopped) {
     text.append("\nfurther issues past the first " + std::to_string(max_issues) +
                 " were not reported");
@@ -278,24 +293,12 @@ template <typename Reason>
   if (report.issues.size() > max_issues) {
     report.issues.resize(max_issues);
   }
-  auto model_text =
-      issue_lines(report, [&](const std::size_t index) -> std::string_view {
-        return report.issues[index].reason;
-      });
-  auto host_text =
-      report.host_reasons.empty()
-          ? model_text
-          : issue_lines(report, [&](const std::size_t index) -> std::string_view {
-              const auto host =
-                  std::ranges::find(report.host_reasons, index,
-                                    &std::pair<std::size_t, std::string>::first);
-              return host == report.host_reasons.end() ? report.issues[index].reason
-                                                       : host->second;
-            });
-  // The client cannot fix an application default. In a mixed report keep
-  // all issues for the host, without suggesting a retry to the model.
-  if (std::ranges::any_of(report.issues, &Issue::from_default)) {
-    model_text.clear();
+  auto host_text = issue_lines(report, issue_text::host);
+  // A client cannot fix an application default, even in a mixed report.
+  std::string model_text{};
+  if (!std::ranges::any_of(report.issues, &Issue::from_default)) {
+    model_text = report.host_reasons.empty() ? host_text
+                                             : issue_lines(report, issue_text::model);
   }
   return Error{
       .message = std::move(host_text),
@@ -342,24 +345,8 @@ decode_cursor::recover(const std::size_t first) const {
   return attempt::fallback;
 }
 
-// Built inline rather than via issue_lines(): modifying issue_lines() altered GCC 16
-// TU-wide inlining into the encoder.
 [[nodiscard]] inline Error invalid_result_error(const decode_report& report) {
-  std::string message{};
-  for (std::size_t index = 0; index < report.issues.size(); ++index) {
-    const auto host = std::ranges::find(report.host_reasons, index,
-                                        &std::pair<std::size_t, std::string>::first);
-    message.append(index == 0 ? "result " : "\nresult ");
-    message.append(located(json_path(report.issues[index].path),
-                           host == report.host_reasons.end()
-                               ? std::string_view{report.issues[index].reason}
-                               : std::string_view{host->second}));
-  }
-  if (report.stopped) {
-    message.append("\nfurther issues past the first " + std::to_string(max_issues) +
-                   " were not reported");
-  }
-  return Error{.message = std::move(message),
+  return Error{.message = issue_lines(report, issue_text::result),
                .stage = ErrorStage::result_validation,
                .truncated = report.stopped};
 }
