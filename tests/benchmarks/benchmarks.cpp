@@ -18,10 +18,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <format>
 #include <optional>
-#include <print>
 #include <scrydantic/scrydantic.hpp>
 #include <string>
 #include <string_view>
@@ -29,8 +27,6 @@
 #include <vector>
 
 namespace bench {
-
-thread_local std::size_t allocations{};
 
 struct[[= scrydantic::tag{"text"}]] Text {
   std::string text{};
@@ -167,21 +163,9 @@ void append_unordered(std::string& text, const scrydantic::JsonView& view) {
   return text;
 }
 
-// Only one operation counts, after setup and before checking the result. The
-// driver runs the allocation executable with --skip-benchmarks and reads the
-// tab-separated records from stdout separately from Catch2's report.
-void measure(const std::string& name, const std::size_t bytes, auto operation,
-             auto check) {
-  {
-    CAPTURE(name);
-    const auto before = bench::allocations;
-    const auto result = operation();
-    const auto calls = bench::allocations - before;
-    REQUIRE(check(result));
-    if (std::getenv("SCRYDANTIC_COUNTS") != nullptr) {
-      std::println("{}\t{}\t{}", name, bytes, calls);
-    }
-  }
+void measure(const std::string& name, auto operation, auto check) {
+  CAPTURE(name);
+  REQUIRE(check(operation()));
   BENCHMARK(std::string{name}) { return operation(); };
 }
 
@@ -215,10 +199,10 @@ template <typename Row> void numbers(const std::string& name, const bool quoted)
            std::ranges::all_of(*rows, [](const Row& row) { return row.x == 2.75; });
   };
   measure(
-      name + ", text", text.size(),
+      name + ", text",
       [&] { return scrydantic::decode<std::vector<Row>>(text, options); }, check);
   measure(
-      name + ", view", text.size(),
+      name + ", view",
       [&] { return scrydantic::decode<std::vector<Row>>(view, options); }, check);
 }
 
@@ -235,7 +219,7 @@ void replacement(const std::string& name, const std::size_t size) {
   scrydantic::patch_t<Record> patch{};
   patch.text = std::string(size, 'x');
   measure(
-      name, size,
+      name,
       [&] {
         Record empty{};
         scrydantic::apply_patch(empty, patch).value();
@@ -326,19 +310,16 @@ TEST_CASE("JSON core", "[json]") {
   const auto check = [&](const auto& view) {
     return view && view->to_json().text == text.text;
   };
+  measure("JsonView::parse", [&] { return scrydantic::JsonView::parse(text); }, check);
   measure(
-      "JsonView::parse", text.text.size(),
-      [&] { return scrydantic::JsonView::parse(text); }, check);
-  measure(
-      "is_valid_json", text.text.size(),
-      [&] { return scrydantic::is_valid_json(text.text); },
+      "is_valid_json", [&] { return scrydantic::is_valid_json(text.text); },
       [](bool valid) { return valid; });
   measure(
-      "JsonView::parse and to_json", text.text.size(),
+      "JsonView::parse and to_json",
       [&] { return scrydantic::JsonView::parse(text).value().to_json(); },
       [&](const auto& json) { return json.text == text.text; });
   measure(
-      "JsonView::parse, keys out of order", unordered.text.size(),
+      "JsonView::parse, keys out of order",
       [&] { return scrydantic::JsonView::parse(unordered); }, check);
 }
 
@@ -355,38 +336,37 @@ TEST_CASE("reflected codec", "[codec]") {
            encoded(scrydantic::encode(*value));
   };
   measure(
-      "encode (canonical)", text.text.size(),
-      [&] { return scrydantic::encode(conversation); }, encoded);
+      "encode (canonical)", [&] { return scrydantic::encode(conversation); }, encoded);
   measure(
-      "encode_verbatim", text.text.size(),
-      [&] { return scrydantic::encode_verbatim(conversation); }, encoded);
+      "encode_verbatim", [&] { return scrydantic::encode_verbatim(conversation); },
+      encoded);
   std::string buffer{};
   buffer.reserve(text.text.size());
   const auto appended = [&](const auto& status) {
     return status && buffer == text.text;
   };
   measure(
-      "encode_into", text.text.size(),
+      "encode_into",
       [&] {
         buffer.clear();
         return scrydantic::encode_into(conversation, buffer);
       },
       appended);
   measure(
-      "encode_verbatim_into", text.text.size(),
+      "encode_verbatim_into",
       [&] {
         buffer.clear();
         return scrydantic::encode_verbatim_into(conversation, buffer);
       },
       appended);
   measure(
-      "decode from text", text.text.size(),
-      [&] { return scrydantic::decode<bench::Conversation>(text); }, decoded);
+      "decode from text", [&] { return scrydantic::decode<bench::Conversation>(text); },
+      decoded);
   measure(
-      "decode from a parsed view", text.text.size(),
+      "decode from a parsed view",
       [&] { return scrydantic::decode<bench::Conversation>(view); }, decoded);
   measure(
-      "decode from text, keys out of order", unordered.text.size(),
+      "decode from text, keys out of order",
       [&] { return scrydantic::decode<bench::Conversation>(unordered); }, decoded);
 }
 
@@ -405,12 +385,9 @@ TEST_CASE("bound tool calls", "[tools]") {
            json->text ==
                R"({"name":"loop","points":[{"x":5,"y":6},{"x":3,"y":4},{"x":1,"y":2}]})";
   };
+  measure("synthesized arguments", [&] { return add(simple.text); }, sum);
   measure(
-      "synthesized arguments", simple.text.size(), [&] { return add(simple.text); },
-      sum);
-  measure(
-      "aggregate arguments and result", route.text.size(),
-      [&] { return reverse(route.text); }, reversed);
+      "aggregate arguments and result", [&] { return reverse(route.text); }, reversed);
 
   // The host already has the arguments as part of a larger document.
   const auto message = scrydantic::JsonView::parse(
@@ -420,17 +397,14 @@ TEST_CASE("bound tool calls", "[tools]") {
   const auto calls = message.find("calls").value();
   const auto add_arguments = calls.at(0).value().find("arguments").value();
   const auto reverse_arguments = calls.at(1).value().find("arguments").value();
+  measure("synthesized, from a view", [&] { return add(add_arguments); }, sum);
   measure(
-      "synthesized, from a view", simple.text.size(),
-      [&] { return add(add_arguments); }, sum);
+      "synthesized, view written out", [&] { return add(add_arguments.to_json()); },
+      sum);
   measure(
-      "synthesized, view written out", simple.text.size(),
-      [&] { return add(add_arguments.to_json()); }, sum);
+      "aggregate, from a view", [&] { return reverse(reverse_arguments); }, reversed);
   measure(
-      "aggregate, from a view", route.text.size(),
-      [&] { return reverse(reverse_arguments); }, reversed);
-  measure(
-      "aggregate, view written out", route.text.size(),
+      "aggregate, view written out",
       [&] { return reverse(reverse_arguments.to_json()); }, reversed);
 }
 
@@ -447,10 +421,10 @@ TEST_CASE("scalar controls and failures", "[codec][numbers]") {
            result.error().issues.back().kind == scrydantic::IssueKind::wrong_type;
   };
   measure(
-      "issue cap, text", bad.size(),
+      "issue cap, text",
       [&] { return scrydantic::decode<std::vector<Constrained>>(bad); }, capped);
   measure(
-      "issue cap, view", bad.size(),
+      "issue cap, view",
       [&] { return scrydantic::decode<std::vector<Constrained>>(view); }, capped);
 }
 
@@ -463,7 +437,7 @@ TEST_CASE("patch replacements", "[codec][patch]") {
   scrydantic::patch_t<Checked> patch{};
   patch.revision = 1;
   measure(
-      "scalar edit, large checked model", large,
+      "scalar edit, large checked model",
       [&] { return scrydantic::apply_patch(value, patch); },
       [&](const auto& status) {
         return status && value.revision == 1 && value.text.size() == large;
@@ -474,7 +448,7 @@ TEST_CASE("enum lookup", "[codec][enum]") {
   const auto text = repeated_array(R"("c63")");
   const auto view = scrydantic::JsonView::parse(text).value();
   measure(
-      "enum 64, last name, view", text.size(),
+      "enum 64, last name, view",
       [&] { return scrydantic::decode<std::vector<Code>>(view); },
       [](const auto& values) {
         return values && values->size() == number_count &&
@@ -498,11 +472,7 @@ TEST_CASE("wide object", "[codec][wide]") {
   const auto decoded = [&](const auto& value) {
     return value && encoded(scrydantic::encode(*value));
   };
-  measure("wide encode", text.size(), [&] { return scrydantic::encode(row); }, encoded);
-  measure(
-      "wide decode, text", text.size(), [&] { return scrydantic::decode<Wide>(text); },
-      decoded);
-  measure(
-      "wide decode, view", text.size(), [&] { return scrydantic::decode<Wide>(view); },
-      decoded);
+  measure("wide encode", [&] { return scrydantic::encode(row); }, encoded);
+  measure("wide decode, text", [&] { return scrydantic::decode<Wide>(text); }, decoded);
+  measure("wide decode, view", [&] { return scrydantic::decode<Wide>(view); }, decoded);
 }

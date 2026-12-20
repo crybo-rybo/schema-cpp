@@ -2,6 +2,8 @@
 // kind of value, that it is spelled as encode() spells that value, and the
 // defaults a schema leaves out.
 
+#include "mentions.hpp"
+
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
@@ -16,6 +18,7 @@
 #include <scrydantic/annotations.hpp>
 #include <scrydantic/codec.hpp>
 #include <scrydantic/detail/json_number.hpp>
+#include <scrydantic/diagnostics.hpp>
 #include <scrydantic/json.hpp>
 #include <string>
 #include <string_view>
@@ -521,3 +524,79 @@ TEST_CASE("an absent member decodes to the default its schema states") {
   CHECK(search->keywords.empty());
   CHECK(search->limit == 3);
 }
+
+namespace default_audit {
+using scrydantic::default_diagnostic;
+
+struct Zero {
+  [[= scrydantic::range{.min = 1}]] int count{};
+};
+static_assert(mentions(default_diagnostic<Zero>(), "Zero::count"));
+static_assert(mentions(default_diagnostic<Zero>(), "must be at least 1"));
+static_assert(scrydantic::SupportedValue<Zero>);
+
+struct Boundaries {
+  [[= scrydantic::range{.min = 1}]] int n{1};
+  [[= scrydantic::range{.min = 1}]] int required;
+  [[= scrydantic::multiple_of{0.25}]] double precise{0.75};
+  [[= scrydantic::length{.min = 2, .max = 2}]] std::string label{"β星"};
+  [[= scrydantic::items{.min = 2, .max = 2}]] std::vector<int> values{1, 2};
+  [[= scrydantic::range{.min = 1}]] std::optional<int> absent{};
+  [[ = scrydantic::skip_null, = scrydantic::range{.min = 1} ]] std::optional<int>
+      ignored{0};
+  [[= scrydantic::multiple_of{2.0}]] double inf{
+      std::numeric_limits<double>::infinity()};
+  [[= scrydantic::range{.exclusive_min = 9007199254740992ULL}]] std::uint64_t exact{
+      9007199254740993ULL};
+};
+static_assert(default_diagnostic<Boundaries>().empty());
+
+struct TooShort {
+  [[= scrydantic::length{.min = 2}]] std::string label{"星"};
+};
+struct TooMany {
+  [[= scrydantic::items{.max = 1}]] std::vector<int> values{1, 2};
+};
+struct Steps {
+  [[= scrydantic::multiple_of{0.25}]] double value{0.625};
+};
+struct Rounded {
+  [[= scrydantic::range{.exclusive_min = 16777216.0}]] float value{
+      static_cast<float>(16777217)};
+};
+static_assert(mentions(default_diagnostic<TooShort>(),
+                       "label default must have at least 2 characters"));
+static_assert(mentions(default_diagnostic<TooMany>(),
+                       "values default must have at most 1 item"));
+static_assert(mentions(default_diagnostic<Steps>(), "must be a multiple of 0.25"));
+static_assert(mentions(default_diagnostic<Rounded>(), "must be greater than"));
+
+struct Fixed {
+  [[= scrydantic::flatten]] Zero inner{.count = 1};
+};
+struct Overrides {
+  [[= scrydantic::flatten]] Fixed fixed{.inner = {.count = 0}};
+};
+int dynamic_count() { return 0; }
+struct Dynamic {
+  [[= scrydantic::range{.min = 1}]] int count{dynamic_count()};
+  [[= scrydantic::range{.min = 1}]] int other{1};
+};
+struct Nested {
+  Dynamic unknown;
+  std::vector<Zero> rows;
+};
+scrydantic::Status application_check(const int&) {
+  return scrydantic::fail("rejected");
+}
+struct Business {
+  [[= scrydantic::check<&application_check>]] int n{};
+  [[= scrydantic::range{.min = 1}]] std::optional<int> present{0};
+};
+static_assert(default_diagnostic<Fixed>().empty());
+static_assert(mentions(default_diagnostic<Overrides>(), "Zero::count"));
+static_assert(default_diagnostic<Dynamic>().empty());
+static_assert(mentions(default_diagnostic<Nested>(), "Zero::count"));
+static_assert(mentions(default_diagnostic<Business>(),
+                       "present default must be at least 1"));
+} // namespace default_audit

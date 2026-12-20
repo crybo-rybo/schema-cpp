@@ -268,40 +268,42 @@ TEST_CASE("bound tool parameters normalize supplied values") {
   CHECK(result->text == R"("Ada")");
 }
 
+void bad_copy(int);
+struct WrongInt {
+  [[= normalize<&bad_copy>]] int count;
+};
 struct Wrong {
   [[= normalize<&canonical>]] std::string name;
 };
-
 struct Null {
   [[= normalize<static_cast<void (*)(int&)>(nullptr)>]] int field;
 };
-
 struct NotFunction {
   [[= normalize<1>]] int field;
 };
-
 struct Multiple {
   [[ = normalize<&trim>, = normalize<&redact> ]] std::string name;
 };
-
 struct Misplaced {
   [[ = scrydantic::flatten, = normalize<&increment> ]] Counts counts;
 };
 
-static_assert(!scrydantic::SupportedValue<Wrong>);
-static_assert(!scrydantic::SupportedValue<Null>);
-static_assert(!scrydantic::SupportedValue<NotFunction>);
-static_assert(!scrydantic::Decodable<Multiple>);
-static_assert(!scrydantic::Decodable<Misplaced>);
+static_assert(!scrydantic::SupportedValue<Wrong> && !scrydantic::SupportedValue<Null> &&
+              !scrydantic::SupportedValue<NotFunction> &&
+              !scrydantic::Decodable<Multiple> && !scrydantic::Decodable<Misplaced>);
+static_assert(
+    mentions(scrydantic::decodable_diagnostic<WrongInt>(),
+             "a normalizer here takes int& and returns void or scrydantic::Status"));
 static_assert(mentions(scrydantic::decodable_diagnostic<Wrong>(),
                        "a normalizer here takes"));
 static_assert(mentions(scrydantic::decodable_diagnostic<Null>(),
                        "null function pointer"));
 static_assert(mentions(scrydantic::decodable_diagnostic<NotFunction>(),
                        "pointer to a function"));
-static_assert(mentions(scrydantic::decodable_diagnostic<Multiple>(),
-                       "more than one scrydantic::normalize"));
-static_assert(mentions(scrydantic::decodable_diagnostic<Misplaced>(),
-                       "on the flattened class"));
+static_assert(mentions(scrydantic::supported_value_diagnostic<Multiple>(),
+                       "has more than one scrydantic::normalize annotation"));
+static_assert(
+    mentions(scrydantic::supported_value_diagnostic<Misplaced>(),
+             "place scrydantic::normalize on the flattened class or its fields"));
 
 } // namespace normalization_tests

@@ -14,8 +14,5 @@ function(scrydantic_example NAME)
   endif()
 endfunction()
 
-scrydantic_example(catalog_id)
 scrydantic_example(configuration)
-scrydantic_example(partial_update)
-scrydantic_example(tool_envelope)
 scrydantic_example(tool_host)

@@ -1,5 +1,6 @@
 // One owning domain type is checked through the same representation at every path.
 #include "multi_tu/domain.hpp"
+#include "test_helpers.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 #include <map>
@@ -39,11 +40,7 @@ static_assert(
     scrydantic::schema_v<Id> ==
     R"({"format":"catalog-id","maxLength":12,"minLength":4,"type":"string"})");
 
-void one_issue(const scrydantic::Error& error, IssueKind kind, std::string_view path) {
-  REQUIRE(error.issues.size() == 1);
-  CHECK(error.issues.front().kind == kind);
-  CHECK(scrydantic::json_path(error.issues.front().path) == path);
-}
+using test_helpers::expect_one_issue;
 
 TEST_CASE("an adapter constructs an owning value after checking its wire type") {
   const auto decoded = scrydantic::decode<Id>(R"("id-7")");
@@ -67,21 +64,21 @@ TEST_CASE("an adapter constructs an owning value after checking its wire type") 
 TEST_CASE("adapter failures distinguish syntax, type, constraints and conversion") {
   const auto invalid = scrydantic::decode<Id>("{");
   REQUIRE_FALSE(invalid);
-  one_issue(invalid.error(), IssueKind::invalid_json, "$");
+  expect_one_issue(invalid.error(), IssueKind::invalid_json, "$");
   const auto wrong = scrydantic::decode<Id>("7");
   REQUIRE_FALSE(wrong);
-  one_issue(wrong.error(), IssueKind::wrong_type, "$");
+  expect_one_issue(wrong.error(), IssueKind::wrong_type, "$");
   const auto short_id = scrydantic::decode<Id>(R"("bad")");
   REQUIRE_FALSE(short_id);
-  one_issue(short_id.error(), IssueKind::violated_constraint, "$");
+  expect_one_issue(short_id.error(), IssueKind::violated_constraint, "$");
   const auto rejected = scrydantic::decode<Id>(R"("no-1")");
   REQUIRE_FALSE(rejected);
-  one_issue(rejected.error(), IssueKind::failed_check, "$");
+  expect_one_issue(rejected.error(), IssueKind::failed_check, "$");
   CHECK(rejected.error().model_message == "$ must start with id-");
   CHECK(rejected.error().message == "$ invalid catalog prefix");
   const auto nested = scrydantic::decode<Item>(R"({"id":"no-2"})");
   REQUIRE_FALSE(nested);
-  one_issue(nested.error(), IssueKind::failed_check, "$.id");
+  expect_one_issue(nested.error(), IssueKind::failed_check, "$.id");
   CHECK(nested.error().model_message == "$.id must start with id-");
   CHECK(nested.error().message == "$.id invalid catalog prefix");
 }
@@ -90,7 +87,7 @@ TEST_CASE("outbound adapter failures preserve paths and host confidentiality") {
   const auto invalid = Id::load("x");
   const auto status = scrydantic::validate(invalid);
   REQUIRE_FALSE(status);
-  one_issue(status.error(), IssueKind::violated_constraint, "$");
+  expect_one_issue(status.error(), IssueKind::violated_constraint, "$");
   CHECK_FALSE(scrydantic::encode_checked(invalid));
   CHECK(scrydantic::encode(invalid)); // The same unchecked policy as ordinary fields.
   const auto hidden = Id::load("id-hidden");
@@ -101,7 +98,7 @@ TEST_CASE("outbound adapter failures preserve paths and host confidentiality") {
   const Item item{hidden};
   const auto checked = scrydantic::validate(item);
   REQUIRE_FALSE(checked);
-  one_issue(checked.error(), IssueKind::failed_check, "$.id");
+  expect_one_issue(checked.error(), IssueKind::failed_check, "$.id");
   CHECK(checked.error().model_message == "$.id cannot be exported");
   const auto encoded = scrydantic::encode_verbatim(item);
   REQUIRE_FALSE(encoded);
@@ -154,7 +151,7 @@ TEST_CASE("adapted fields preserve patch presence and transactional validation")
   scrydantic::set_field(bad.primary, Id::load("x"));
   const auto rejected = scrydantic::apply_patch(items, std::move(bad));
   REQUIRE_FALSE(rejected);
-  one_issue(rejected.error(), IssueKind::violated_constraint, "$.primary");
+  expect_one_issue(rejected.error(), IssueKind::violated_constraint, "$.primary");
   CHECK(items.primary.text() == "id-3");
   const auto difference = scrydantic::diff(Directory{}, items);
   REQUIRE(difference.primary);
@@ -227,7 +224,8 @@ TEST_CASE("adapter definitions fail concept checks with a targeted diagnostic") 
   CHECK(scrydantic::supported_value_diagnostic<Aggregate>().contains("conflicts"));
   CHECK(scrydantic::supported_value_diagnostic<Domain<0>>().contains("wire_type"));
   CHECK(scrydantic::supported_value_diagnostic<Domain<1>>().contains("borrowed text"));
-  CHECK(scrydantic::supported_value_diagnostic<Domain<2>>().contains("cyclic"));
+  CHECK(scrydantic::supported_value_diagnostic<Domain<2>>().contains(
+      "has a cyclic scrydantic::adapter wire_type"));
   CHECK(scrydantic::supported_value_diagnostic<Domain<3>>().contains("from_wire"));
   CHECK(scrydantic::supported_value_diagnostic<Domain<4>>().contains("to_wire"));
   CHECK(scrydantic::tools_diagnostic<^^missing>().contains("default-constructible"));

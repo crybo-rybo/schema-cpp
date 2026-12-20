@@ -170,41 +170,27 @@ template <typename Model> void check_equivalent() {
 
 } // namespace compact_schema
 
-TEST_CASE("compact schemas share repeated aggregates and preserve their meaning") {
+TEST_CASE("compact schemas share repeated and recursive aggregates without changing "
+          "meaning") {
   using namespace compact_schema;
-  SECTION("the smallest object still saves space") {
-    check_equivalent<Repeated<Blue>>();
-  }
-  SECTION("nested repetitions") {
-    check_equivalent<Level3>();
-    const auto deep = JsonView::parse(scrydantic::schema_v<Level7, compact>);
-    REQUIRE(deep);
-    REQUIRE(deep->find("$defs"));
-    CHECK(deep->find("$defs")->size() == 7);
-  }
-  SECTION("flattened, renamed, constrained and defaulted uses") {
-    check_equivalent<Team>();
-    check_equivalent<Defaults>();
-    CHECK(scrydantic::schema_v<Defaults, compact>.contains(
-        R"("default":{"id":3,"text":"Ann"})"));
-  }
-  SECTION("tagged and plain uses are distinct") { check_equivalent<Paint>(); }
-  SECTION("same-width integer template arguments never collide") {
-    check_equivalent<Crates>();
-  }
-}
+  check_equivalent<Repeated<Blue>>();
+  check_equivalent<Level3>();
+  check_equivalent<Team>();
+  check_equivalent<Defaults>();
+  check_equivalent<Paint>();
+  check_equivalent<Crates>();
+  CHECK(JsonView::parse(scrydantic::schema_v<Level7, compact>)->find("$defs")->size() ==
+        7);
+  CHECK(scrydantic::schema_v<Defaults, compact>.contains(
+      R"("default":{"id":3,"text":"Ann"})"));
 
-TEST_CASE("compact schemas preserve recursive roots and nested definitions") {
-  using namespace compact_schema;
   constexpr auto root = scrydantic::schema_v<Tree, compact>;
   CHECK(root.contains(R"("children":{"items":{"$ref":"#"})"));
   CHECK(root.contains(R"("first":{"$ref":"#/$defs/0"})"));
   constexpr auto forest = scrydantic::schema_v<std::vector<Tree>, compact>;
   CHECK(forest.contains(R"("items":{"$ref":"#/$defs/compact_schema.Tree"})"));
   CHECK(forest.contains(R"("last":{"$ref":"#/$defs/0"})"));
-  const auto parsed = JsonView::parse(forest);
-  REQUIRE(parsed);
-  CHECK(parsed->to_json().text == forest);
+  CHECK(JsonView::parse(forest)->to_json().text == forest);
 }
 
 namespace compact_schema {

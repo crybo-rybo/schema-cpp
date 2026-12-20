@@ -140,36 +140,29 @@ find_package(Threads REQUIRED)
 add_executable(
   scrydantic_tests
   codec/adapter_tests.cpp
-  codec/alias_tests.cpp
   codec/codec_boundary_tests.cpp
   codec/codec_tests.cpp
   codec/coercion_tests.cpp
   codec/compact_schema_tests.cpp
   codec/constraint_tests.cpp
   codec/container_tests.cpp
-  codec/default_diagnostic_tests.cpp
   codec/default_on_error_tests.cpp
-  codec/encode_into_tests.cpp
   codec/enumerator_name_tests.cpp
   codec/enumerator_title_tests.cpp
-  codec/extra_tests.cpp
   codec/field_metadata_tests.cpp
   codec/flatten_tests.cpp
   codec/json_schema_tests.cpp
   codec/kind_variant_tests.cpp
-  codec/literal_tests.cpp
   codec/map_tests.cpp
+  codec/member_mapping_tests.cpp
   codec/member_validator_tests.cpp
-  codec/model_contract_tests.cpp
   codec/normalization_tests.cpp
   codec/number_spelling_tests.cpp
   codec/patch_tests.cpp
-  codec/reflection_lookup_tests.cpp
   codec/rename_all_tests.cpp
   codec/schema_annotation_tests.cpp
   codec/schema_default_tests.cpp
   codec/schema_keyword_tests.cpp
-  codec/skip_tests.cpp
   codec/tag_key_tests.cpp
   codec/transparent_tests.cpp
   codec/validate_tests.cpp
@@ -206,16 +199,11 @@ catch_discover_tests(
 # the tests when enabled but are not registered with CTest: their numbers mean
 # something only from an optimized build (benchmarks/benchmarks.cpp says how).
 if(SCRYDANTIC_BUILD_BENCHMARKS)
-  # Link the same cases twice so counting allocations never affects timings.
-  add_library(scrydantic_benchmark_cases OBJECT benchmarks/benchmarks.cpp)
+  add_executable(scrydantic_benchmarks benchmarks/benchmarks.cpp)
   target_link_libraries(
-    scrydantic_benchmark_cases
-    PUBLIC Catch2::Catch2WithMain scrydantic::scrydantic scrydantic_project_options
+    scrydantic_benchmarks
+    PRIVATE Catch2::Catch2WithMain scrydantic::scrydantic scrydantic_project_options
   )
-  add_executable(scrydantic_benchmarks)
-  target_link_libraries(scrydantic_benchmarks PRIVATE scrydantic_benchmark_cases)
-  add_executable(scrydantic_allocations EXCLUDE_FROM_ALL benchmarks/allocations.cpp)
-  target_link_libraries(scrydantic_allocations PRIVATE scrydantic_benchmark_cases)
 endif()
 
 # A binding must generate code from the declarations its own translation unit

@@ -77,19 +77,24 @@ struct Borrowed {
 };
 
 static_assert(scrydantic::SupportedValue<Choice>);
-static_assert(!scrydantic::SupportedValue<std::variant<Ordered, Pair>>);
-static_assert(!scrydantic::SupportedValue<std::variant<Flat, Defaults>>);
-static_assert(!scrydantic::SupportedValue<Fixed>);
-static_assert(!scrydantic::SupportedValue<Override>);
-static_assert(!scrydantic::SupportedValue<OverridePositions>);
-static_assert(!scrydantic::Decodable<Infinite>);
-static_assert(scrydantic::Encodable<Borrowed>);
-static_assert(scrydantic::Encodable<std::span<int, 2>>);
-static_assert(!scrydantic::SupportedValue<std::span<int>>);
-static_assert(!scrydantic::Decodable<std::span<int>>);
-static_assert(!scrydantic::SupportedValue<std::span<const int>>);
-static_assert(!scrydantic::Decodable<std::span<const int, 3>>);
-static_assert(!scrydantic::Decodable<Borrowed>);
+static_assert(
+    mentions(scrydantic::supported_value_diagnostic<std::variant<Ordered, Pair>>(),
+             "that share the JSON kind array"));
+static_assert(mentions(scrydantic::decodable_diagnostic<std::span<const int>>(),
+                       "is an encode-only borrowed span"));
+static_assert(mentions(scrydantic::supported_value_diagnostic<std::tuple<int, char>>(),
+                       "[1]: char is a character type"));
+static_assert(!scrydantic::SupportedValue<std::variant<Flat, Defaults>> &&
+              !scrydantic::SupportedValue<Fixed> &&
+              !scrydantic::SupportedValue<Override> &&
+              !scrydantic::SupportedValue<OverridePositions> &&
+              !scrydantic::Decodable<Infinite> && scrydantic::Encodable<Borrowed> &&
+              scrydantic::Encodable<std::span<int, 2>> &&
+              !scrydantic::SupportedValue<std::span<int>> &&
+              !scrydantic::Decodable<std::span<int>> &&
+              !scrydantic::SupportedValue<std::span<const int>> &&
+              !scrydantic::Decodable<std::span<const int, 3>> &&
+              !scrydantic::Decodable<Borrowed>);
 static_assert(scrydantic::schema_v<Ordered> ==
               R"({"items":{"type":"integer"},"type":"array","uniqueItems":true})");
 static_assert(scrydantic::schema_v<Hashed> == scrydantic::schema_v<Ordered>);

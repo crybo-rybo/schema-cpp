@@ -1,9 +1,8 @@
 # Scrydantic guide
 
-Include `<scrydantic/scrydantic.hpp>` for all public APIs in the `scrydantic`
-namespace. The examples below use qualified names. For specific headers,
-compiled examples and upgrades from 0.8.1, see
-[Compatibility and migration](compatibility.md).
+Everything is in `<scrydantic/scrydantic.hpp>`, in the `scrydantic` namespace
+(or `<scrydantic/json.hpp>` for the C++23 JSON core alone). Examples below use
+qualified names in code.
 
 - [Models](#models)
 - [Adapting a domain type](#adapting-a-domain-type)
@@ -86,61 +85,29 @@ struct Reading {
 
 To make an optional member also optional on input, see `skip_null` below.
 
-**Literal values.** Use `literal<Value>` for a fixed protocol field. A literal
-has no mutable state. Its static `value` is the integer, boolean or UTF-8
-string (as a `std::string_view`) that it writes. The same type works at the
-root, in a patch or as a tool input field or result.
+**Literal values.** `literal<Value>` is a stateless fixed-value field (integer,
+boolean, or UTF-8 string exposed via `literal::value`) that emits `"const"` in
+schemas and requires an exact match on decode. With a default initializer it
+may be omitted; without one it is required. A variant counts a literal as its
+JSON kind.
 
 ```cpp
 struct Envelope {
   scrydantic::literal<"2.0"> jsonrpc;
   scrydantic::literal<2> revision{};
-  scrydantic::literal<true> enabled{};
 };
-
-auto request = scrydantic::decode<Envelope>(R"({"jsonrpc":"2.0"})");
-scrydantic::encode(*request)->text;
-// {"enabled":true,"jsonrpc":"2.0","revision":2}
 ```
 
-`jsonrpc` is required and its schema is `{"const":"2.0","type":"string"}`.
-The initializers allow `revision` and `enabled` to be absent. If present, each
-value must match its constant. For example, `"1.0"` for `jsonrpc` produces
-`$.jsonrpc must equal "2.0"`. A variant counts a literal as its JSON kind.
+**Sets and tuples.** `std::set` and `std::unordered_set` emit
+`"uniqueItems":true`, reject duplicate inputs at the offending index (including
+after coercion), and support `items` bounds. Encoding sorts scalars by value
+and other elements by canonical JSON bytes (failing if two distinct C++ values
+encode identically). Standard C++ ordering/hash requirements apply to element
+types, including adapted types.
 
-**Distinct elements and fixed positions.** A set emits `"uniqueItems":true`.
-Decoding inserts elements in input order. A repeated value, as determined
-by the set's comparison or equality function, produces an issue at the index
-of the repeat. This also applies after coercion. Use `items` to bound the count.
-
-The usual C++ key requirements apply. Supply a strict weak ordering for
-`std::set`, or a hash and matching equality for `std::unordered_set`. This
-includes adapted types, since the container compares the C++ values.
-
-```cpp
-auto ids = scrydantic::decode<std::unordered_set<int>>("[10,2,3]");
-scrydantic::encode(*ids)->text; // [2,3,10]
-auto repeated = scrydantic::decode<std::set<int>>("[1,2,1]");
-repeated.error().message; // $[2] duplicates an earlier item
-
-using Label = std::pair<int, std::string>;
-auto label = scrydantic::decode<Label>(R"([1,"one"])");
-```
-
-Encoding sorts numbers and booleans by value and strings by their bytes.
-Other set elements are sorted by their encoded JSON bytes, so even an
-aggregate without `operator<` has a stable output order. Custom comparison
-and hash functions do not change that order. If distinct C++ elements would
-emit identical JSON bytes, encoding reports the duplicate at its sorted
-index. This check uses the actual output bytes, including any spelling
-preserved by `encode_verbatim`. When validating a set built in C++, issue
-indices follow the container's iteration order.
-
-A pair or tuple requires exactly one element per position. Its schema uses
-JSON Schema 2020-12 `prefixItems`, sets both `minItems` and `maxItems` to the
-length, and sets `items` to `false`. The empty tuple accepts only `[]` and
-omits `prefixItems`. A wrong length is an error on the array itself. An
-invalid element of `Label` has a path such as `$[1]`.
+`std::pair` and `std::tuple` emit JSON Schema 2020-12 `prefixItems` with
+`items: false` and exact `minItems`/`maxItems` (omitting `prefixItems` for an
+empty tuple). Wrong lengths report at the array; element issues report by index.
 
 **Maps.** Use a map when the input supplies the keys.
 
@@ -195,10 +162,9 @@ A type whose default value would be infinite, such as one that holds a plain
 ## Adapting a domain type
 
 Specialize `scrydantic::adapter<T>` for a non-aggregate class with its own
-construction rules. The [catalog example](../examples/catalog_id.cpp)
-uses a product ID whose constructor is private. Its JSON representation is
-a string with a length constraint. A transparent wrapper gives the type
-its schema and checks.
+invariants or private constructor. Define the specialization in a shared header
+visible to all translation units before first use, with a complete unqualified
+`wire_type` (`SupportedValue`) and static `from_wire` / `to_wire` functions:
 
 ```cpp
 struct [[= scrydantic::transparent]] ProductCode {
@@ -217,53 +183,26 @@ template <> struct scrydantic::adapter<ProductId> {
   }
 
   static scrydantic::Result<ProductCode> to_wire(const ProductId& id) {
-    if (id.text().empty()) {
-      return scrydantic::fail("must identify a product", "empty product ID");
-    }
     return ProductCode{id.text()};
   }
 };
-
-static_assert(scrydantic::schema_v<ProductId> == scrydantic::schema_v<ProductCode>);
 ```
 
-Define the specialization in a shared header after the types are complete,
-before querying any concept, schema or operation that uses the type. All
-translation units must see the same definition. The wire type must be a
-complete, unqualified `SupportedValue`. The two functions must return the
-exact `Result` types above. An adapter cannot replace a built-in type,
-aggregate, enumeration or transparent wrapper. Cyclic adapter definitions
-are rejected.
-
-- Decoding first decodes the wire type with the current options, path and
-  constraints. Then `from_wire` receives the value. Return an owning object
-  that remains usable after the wire value is destroyed. A refused conversion
-  gives a `failed_check` issue at the current path.
-- Encoding calls `to_wire` and writes its value with the selected spelling.
-  For example, a `Json` representation preserves its source in
-  `encode_verbatim`. A failed conversion stops writing with a host error.
-- `validate` converts to the wire type and checks its constraints and
-  validators. Use `encode_checked` for that check before writing. As with
-  bound tool results, checking and writing can each call `to_wire`, so keep
-  that conversion deterministic and free of side effects. Errors in tool
-  results stay private to the host.
-
-Put representation constraints on the wire type. A member `check` on the
-domain value can enforce an application rule after conversion. Scrydantic
-does not call converters to generate schema defaults. An initializer still
-applies on omission, and `validate_defaults` can check it at runtime.
-
-A decoded domain type must support move construction and assignment. It
-can lack a default constructor at the root and in containers such as
-`std::vector` and `std::optional`. The containing aggregate still needs
-a usable default constructor. Give a member an initializer, or use an
-optional when null is meaningful. For a tool parameter that lacks a default
-constructor, use such an argument struct or give the parameter a default
-argument. Use the same adapted type for results, mapped values and patch
-replacements. An omitted patch field leaves the old ID alone, and a null
-replacement clears an optional ID. If the representation already uses
-`std::optional` or a variant with `std::monostate`, another optional around
-the domain value would make JSON null ambiguous and is rejected.
+- **Schema & constraints:** `schema_v<T>` matches `schema_v<wire_type>`. Put
+  representation constraints on `wire_type`; member `check` runs on the adapted
+  value after conversion. Schema defaults are not generated through adapters.
+- **Decode / encode / validate:** Decoding decodes and checks `wire_type`, then
+  calls `from_wire` (refusals become `failed_check` at the current path).
+  Encoding calls `to_wire` and writes using the requested spelling. `validate`
+  and `encode_checked` convert via `to_wire` and validate `wire_type`, so keep
+  `to_wire` deterministic and side-effect-free.
+- **Type rules:** Adapters cannot override built-in types, aggregates, enums,
+  or transparent wrappers, and cycles are rejected. Decoded domain types must
+  be move-constructible and move-assignable (they need not be
+  default-constructible at the root or in containers, though an enclosing
+  aggregate still needs a default constructor via member initializers or
+  `std::optional`). Wrapping a nullable `wire_type` in `std::optional` is
+  rejected as ambiguous.
 
 ## Annotations
 
@@ -956,34 +895,12 @@ A member whose type is recursive states its own `description`, `default`,
 `title`, and custom keywords beside the `$ref`. JSON Schema 2019-09 and later
 read a keyword there, and draft-07 ignores it.
 
-**Compact schemas.** If the reader understands local `$defs`, `$ref` and
-sibling keywords (JSON Schema 2019-09 or later), opt into sharing repeated
-objects at compile time. This can reduce both the schema size and the compiler
-work needed to build it.
-
-```cpp
-struct Place { std::string city; int postal_code; };
-struct Trip { Place from; Place to; };
-
-using scrydantic::SchemaMode::compact;
-constexpr auto trip = scrydantic::schema_v<Trip, compact>;
-// One definition under "$defs" and two uses of {"$ref":"#/$defs/0"}.
-static_assert(trip.size() < scrydantic::schema_v<Trip>.size());
-```
-
-Each document numbers repeated object shapes in depth-first declaration order.
-A tagged variant alternative and a plain use count separately. Recursive
-references keep their usual names and a recursive root still uses `#`. Resolve
-each reference in its own document, since the numbers can change when the
-model changes.
-
-The generator shares an object body only when the references and definition
-save space. For a shared body it places class metadata next to each reference,
-with the same member overrides as the inline schema. A custom `keyword` or
-`keyword_string` used by the schema keeps the document in standard mode,
-because it can change reference scope or point at an inline location.
-`input_schema_v<Args, compact>` uses the same rules. The option affects only
-schema generation. Field descriptors still refer to `schema_v<T>`.
+**Compact schemas.** Pass `SchemaMode::compact` to `schema_v` or
+`input_schema_v` to share repeated object shapes in local `$defs` (requires
+JSON Schema 2019-09+ `$ref` sibling keyword support). Definitions are numbered
+per document in declaration order; recursive references keep their usual names,
+and models using custom `keyword`/`keyword_string` annotations stay in standard
+mode. Field descriptors still use `schema_v<T>`.
 
 A `Json` can hold any JSON value, so its schema is the empty schema `{}`, which
 accepts every value. It has one wherever it sits: as a member, an element, a
@@ -1029,31 +946,11 @@ exactly loses digits. `encode_verbatim(value)` is the same, except that a
 `Json` member is copied byte for byte, preserving payloads built by your
 program or decoded from input. Tool results are encoded this way.
 
-To reuse a string, pass it to `encode_into(value, output)` or
-`encode_verbatim_into(value, output)`. Both return a `Status` and append one
-value in the corresponding spelling. They leave separators to the caller.
-
-```cpp
-std::string output;
-output.reserve(4096);
-for (const auto& reading : readings) {
-  output.clear(); // Keep the capacity for the next message.
-  if (auto status = scrydantic::encode_into(reading, output)) {
-    std::println("{}", output);
-  } else {
-    std::println("{}", status.error().message);
-  }
-}
-```
-
-On failure, including a thrown exception, the string retains its original
-contents. Its capacity can grow. An input string or view into the output is
-read before appending, using temporary storage when necessary. Refresh any
-views into the buffer after a call that may grow it. Reserving enough space
-avoids reallocating the output. Canonicalizing a `Json` member and sorting
-unordered map keys can still allocate. An adapter may read private state
-that refers to the destination, so appending an adapted value also uses a
-temporary string.
+To reuse an output buffer across calls, pass a `std::string&` to
+`encode_into(value, output)` or `encode_verbatim_into(value, output)`. Both
+append one value, return `Status`, and restore the buffer's prior contents on
+failure. Clear the buffer between calls to reuse capacity. Inputs that alias
+the output buffer are handled safely via temporary storage when needed.
 
 ## Decoding and errors
 
@@ -1149,38 +1046,12 @@ while decoding a parsed view have no input position. A malformed structure
 inside a coerced string produces a type issue at the string's path and leaves
 the outer location empty.
 
-**Duplicate keys.** By default the last occurrence of a key wins. To reject
-repetitions, enable `reject_duplicate_keys` on `JsonParseOptions` for direct
-parsing, or on `DecodeOptions` for decoding and typed tool arguments.
-
-```cpp
-constexpr auto text = R"({"degrees":0,"\u0064egrees":3})";
-auto parsed = scrydantic::JsonView::parse(text, {.reject_duplicate_keys = true});
-auto decoded = scrydantic::decode<Reading>(text, {.reject_duplicate_keys = true});
-```
-
-Both calls reject the second `"degrees"`. Names are compared after unescaping
-within each object, including objects nested in arrays and raw `Json` fields.
-Distinct aliases are separate names. Syntax errors take precedence. The check
-visits each object before its children, following sorted keys and array order.
-In the first offending object the diagnostic names the first key to repeat in
-source order and points to the opening quote of that second occurrence.
-
-The same policy works with `Json`, text and previously parsed views. A view
-retains evidence of repeated keys, so only its subtree needs checking and no
-text is reparsed. Positions count from the original document. Passing
-`view.to_json()` instead produces fresh canonical text with unique keys and
-loses that evidence. `view.source()` retains the original spellings.
-
-`decode`, `bind`, `bind_handler` and `make_tool` report an `invalid_json`
-issue at the root before a typed handler can run. A host passing arguments
-directly to a custom raw handler can check them with `JsonView::parse` first.
-With `coerce_structures`, the same check applies when a string becomes an
-array or object. Such an issue points to the string's path, gives the position
-within the decoded string in its message, and leaves `error.location` empty.
-`default_on_error` cannot suppress a duplicate rejection, even if the
-current field has reached its issue limit. Strings that the decoder never
-converts, including values beyond a stopped traversal, stay ordinary text.
+**Duplicate keys.** By default the last occurrence of a key wins. Set
+`reject_duplicate_keys = true` on `JsonParseOptions` or `DecodeOptions` to
+reject repeated decoded keys (including escaped equivalents such as `"a"` and
+`"\u0061"`, nested objects, raw `Json` fields, previously parsed `JsonView`s,
+and coerced structures). Syntax errors take precedence; `default_on_error`
+cannot suppress a duplicate rejection. Distinct aliases are separate names.
 
 **Decoding text-only sources.** Some sources carry every value as text: the
 variables of a URL, the fields of a form, environment variables, command-line
@@ -1275,34 +1146,12 @@ auto prefs = scrydantic::decode<Preferences>(text, {}, [](const scrydantic::Erro
 Like `ignore_unknown` and `DecodeOptions`, `default_on_error` does not change
 `encode`, `encode_verbatim`, `schema_v`, `input_schema_v`, or `fields_v`.
 
-**Checking defaults at runtime.** A model initializer might call a function,
-or a validator might depend on a value known only at runtime. With
-`validate_defaults`, a missing or recovered member goes through typed
-validation before the enclosing class checks run. Enabling this option
-does not repeat checks on supplied values.
-
-```cpp
-const scrydantic::DecodeOptions checked{.validate_defaults = true};
-auto prefs = scrydantic::decode<Preferences>(text, checked);
-if (!prefs) {
-  std::println("{}", prefs.error().message);
-}
-```
-
-This also works for parsed views and for arguments to `bind`, `make_tool`
-and `bind_handler`. An invalid fallback prevents the handler from running.
-The recovery callback still reports the rejected input. The returned error
-marks the initializer's issues with `from_default` and keeps their kinds
-and paths. Its `message` labels those issues with `default`. If an
-initializer fails, `model_message` stays empty even when the report also
-contains input errors. Use the individual issues to distinguish the two.
-
-Flattened members use the outer object's actual defaults. An omitted
-`skip_null` field is cleared. An entire nested object supplied by an
-initializer is validated as a complete C++ value. C++ function default
-arguments are different. Reflection cannot read their values, so an
-omitted parameter still uses the function's own default without checking
-it. Use a model initializer when the value needs checking.
+**Checking defaults at runtime.** Set `DecodeOptions{.validate_defaults = true}`
+(on `decode`, `bind`, `make_tool`, or `bind_handler`) to validate omitted and
+recovered member initializers before class validators run. Failing defaults set
+`Issue::from_default = true`, prefix `message` with `default`, and leave
+`model_message` empty. C++ function default arguments cannot be inspected by
+reflection, so use a model member initializer when defaults must be checked.
 
 `Result<T>` is `std::expected<T, Error>`, and `Status` is `Result<void>`. Check
 a result before you use its value or its error. At `-O2`, GCC can give a false
@@ -1338,9 +1187,13 @@ A constraint that cannot hold does not compile: `range{.min = -1}` on an
 unsigned member, `range{.max = 0.1}` on a `float` (write `0.1f`), or
 `multiple_of{0.1}`, since no `double` is exactly one tenth.
 
-**Normalizing input.** Put `normalize<&fn>` on a member to transform its
-supplied value before constraints and `check`. For example, this name must
-have at least one character left after trimming spaces.
+**Normalizing input.** `[[= scrydantic::normalize<&fn>]]` transforms a supplied
+value during `decode` before constraints and validators run (`fn` takes `T&`
+and returns `void` or `Status`; one normalizer per declaration). On a member or
+tool parameter it unwraps `std::optional` and `std::indirect` (skipped when
+omitted or null); on a class or transparent wrapper it runs after members
+decode and rechecks nested values before class validators. Normalization does
+not affect schemas, `validate`, or `encode`.
 
 ```cpp
 inline void trim(std::string& text) {
@@ -1353,31 +1206,6 @@ struct Person {
   std::string name;
 };
 ```
-
-Use one function per declaration. It takes `T&` and returns `void` or
-`Status`. Return `scrydantic::fail(model_text, host_text)` for a
-`failed_check` issue at the current path. A recoverable field keeps its
-original initializer on rejection, including when the function has already
-changed the temporary value. Keep external side effects out of normalizers.
-
-- Members and tool parameters receive the decoded value inside `std::optional`
-  and `std::indirect`. A missing key or empty optional skips the function.
-  A patch normalizes supplied replacements. Applying it never normalizes
-  the destination. Input limits such as fixed array capacity and a map's
-  `properties` maximum still apply before reading the elements. The
-  normalized value must satisfy the declared bounds too.
-- A class normalizer runs after its members have decoded successfully,
-  before class `check` functions and `validator` methods. A transparent
-  wrapper follows the same order. For `flatten`, annotate the nested class
-  or its individual fields.
-- A function can change a whole object or collection. Scrydantic rechecks
-  its nested values, including defaults, after such a change. Nested
-  validators may therefore run twice. A normalized float that changes is
-  checked at its new value. An unchanged float retains the original
-  pre-rounding checks.
-
-Normalization leaves the schema unchanged. `validate`, `encode` and the
-checked encoders use the value you supply without normalizing it.
 
 A validator is a function that takes `const T&` and returns a `Status`.
 `check<&fn>` runs it on a member after the member decodes and meets its
@@ -1453,27 +1281,11 @@ schema-only keywords such as `pattern`. Encoding handles JSON representation
 checks such as undeclared enum values and invalid UTF-8. For a type without
 constraints, validators or adapters, the validation call compiles to nothing.
 
-**Checked encoding.** Use `encode_checked` to validate a complete value once
-and write canonical JSON on success. For a raw `Json` field,
-`encode_verbatim_checked` preserves its original spelling. Both return
-the original validation issues and model-safe message, or a host-side
-encoding error when the value cannot be written.
-
-```cpp
-struct Retry {
-  [[= scrydantic::range{.min = 1}]] int attempts{};
-  scrydantic::Json payload{.text = "{}"};
-};
-Retry retry{};
-auto rejected = scrydantic::encode_checked(retry); // $.attempts must be at least 1
-retry.attempts = 2;
-auto ok = scrydantic::encode_checked(retry);       // {"attempts":2,"payload":{}}
-retry.payload.text = "[";
-auto malformed = scrydantic::encode_checked(retry); // invalid JSON at $.payload
-```
-
-Ordinary `encode` and `encode_verbatim` still skip validators. Tool results
-keep their own error policy, with validation failures visible only to the host.
+**Checked encoding.** `encode_checked(value)` and
+`encode_verbatim_checked(value)` run `validate` before encoding, returning the
+validation error (with `issues` and `model_message`) if invalid or an encoding
+error if the value cannot be serialized. Ordinary `encode` and
+`encode_verbatim` skip validators.
 
 ## Partial updates
 
@@ -1569,22 +1381,9 @@ auto changes = scrydantic::diff(original, edited);
 auto applied = scrydantic::apply_patch(original, std::move(changes));
 ```
 
-The model itself needs no equality operator. Each replacement type must be
-copy-constructible and equality-comparable, including any nested object.
-A direct `Json` member compares its exact text. Floating-point equality
-treats both signs of zero as equal and NaN as changed even against itself.
-Encoding still rejects non-finite values. `diff` performs no validation.
-`apply_patch` checks the candidate as usual.
-
-[Run the partial update example](../examples/partial_update.cpp) to see
-supplied keys, a reusable edit and a rejected change that leaves the
-booking intact.
-
-```sh
-cmake --preset dev
-cmake --build --preset dev --target scrydantic_partial_update_example
-build/dev/examples/scrydantic_partial_update_example
-```
+The model itself needs no equality operator, though each replacement field type
+must be copy-constructible and equality-comparable (`Json` compares exact text;
+NaN counts as changed). `diff` does not validate; `apply_patch` does.
 
 The same patch type also works as the argument to `make_tool<UpdateUser>`.
 
@@ -2001,10 +1800,9 @@ set->tools();                       // every tool, in the order given, to list
 A set does not change once it is made. To add or remove tools, take them back
 with `release()`, which leaves the set empty, and make a new set from them.
 
-**Parsed arguments.** The [tool envelope example](../examples/tool_envelope.cpp)
-checks the message, name and arguments before invoking a tool. It handles a
-missing name, malformed input, refusal, success and host-only failures.
-For a host with a validated set named `tools`, the core of the dispatch is
+**Parsed arguments.** When the host parses a request envelope with `JsonView`,
+pass the arguments subtree directly to `tools.invoke` to avoid re-serializing
+and reparsing:
 
 ```cpp
 auto message = scrydantic::JsonView::parse(text);
