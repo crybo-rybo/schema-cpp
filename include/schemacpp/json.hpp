@@ -27,6 +27,18 @@ struct Json {
   std::string text{};
 };
 
+/// Unvalidated serialized JSON object boundary value (validated by consuming
+/// operations).
+struct JsonObject {
+  std::string text{"{}"};
+};
+
+/// Unvalidated serialized JSON array boundary value (validated by consuming
+/// operations).
+struct JsonArray {
+  std::string text{"[]"};
+};
+
 /// Optional checks after the JSON grammar has been accepted.
 struct JsonParseOptions {
   /// Reject repeated decoded names within an object. Otherwise the last wins.

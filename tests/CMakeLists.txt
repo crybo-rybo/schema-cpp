@@ -153,6 +153,7 @@ add_executable(
   codec/enumerator_title_tests.cpp
   codec/field_metadata_tests.cpp
   codec/flatten_tests.cpp
+  codec/json_kind_tests.cpp
   codec/json_schema_tests.cpp
   codec/kind_variant_tests.cpp
   codec/map_tests.cpp

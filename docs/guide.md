@@ -48,6 +48,7 @@ constructors of its own. Its members can be any of these types:
 | `std::variant<A, B, ...>` | the alternative that the value's JSON kind selects; aggregates with a `tag` are objects that also carry the tag, under `"type"` or the key a `tag_key` names |
 | `std::monostate`, as a variant alternative | `null` |
 | `schemacpp::Json` | any JSON value, held as its source text by default |
+| `schemacpp::JsonObject`, `schemacpp::JsonArray` | a JSON object or array, held as its source text by default |
 
 `std::int8_t` and `std::uint8_t` are character types in C++, so they are
 rejected. Use `std::int16_t`. `char` and the other character types are rejected
@@ -94,6 +95,16 @@ For storage, you can instead set
 [`DecodeOptions{.canonicalize_json = true}`](#decoding-and-errors) when reading
 the message. A verbatim write then copies the canonical text. It cannot
 restore the original key order or lost digits.
+
+Use `schemacpp::JsonObject` or `schemacpp::JsonArray` when an opaque value must
+be a JSON object (such as a schema or `_meta` bag) or array while keeping raw
+JSON text behavior. They emit `{"type":"object"}` and `{"type":"array"}`,
+default to `"{}"` and `"[]"`, report other JSON kinds (including `null`) as
+`wrong_type` issues during `decode`, `validate`, and `encode_checked` (while
+`encode` and `encode_verbatim` reject them with a path-qualified error
+message), and work in containers, optionals, `std::variant`, patches, and
+tools. Primitive kinds already have native C++ types (`bool`, integers,
+`double`, `std::string`, `literal`).
 
 **Which members are required.** A member without a default member initializer
 must be present in the input. A member with one, even `{}`, is optional, and

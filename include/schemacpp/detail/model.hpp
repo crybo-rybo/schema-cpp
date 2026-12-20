@@ -51,6 +51,8 @@ enum class value_kind : std::uint8_t {
   bytes,
   bytes_view,
   json,
+  json_object,
+  json_array,
   literal,
   enumeration,
   optional,
@@ -63,6 +65,15 @@ enum class value_kind : std::uint8_t {
   adapted,
   aggregate,
 };
+
+consteval bool is_raw_json(const value_kind kind) {
+  return kind == value_kind::json || kind == value_kind::json_object ||
+         kind == value_kind::json_array;
+}
+
+consteval bool is_typed_json(const value_kind kind) {
+  return kind == value_kind::json_object || kind == value_kind::json_array;
+}
 
 consteval std::meta::info plain_type(const std::meta::info type) {
   return std::meta::dealias(std::meta::remove_cvref(std::meta::dealias(type)));
@@ -249,6 +260,12 @@ consteval value_kind kind_of(const std::meta::info reflected) {
   }
   if (type == (^^schemacpp::Json)) {
     return value_kind::json;
+  }
+  if (type == (^^schemacpp::JsonObject)) {
+    return value_kind::json_object;
+  }
+  if (type == (^^schemacpp::JsonArray)) {
+    return value_kind::json_array;
   }
   if (std::meta::is_enum_type(type)) {
     return value_kind::enumeration;
@@ -671,30 +688,32 @@ consteval alternative_kind alternative_kind_of(const std::meta::info alternative
     return alternative_kind::null;
   }
   const auto type = unwrap_transparent(alternative);
-  switch (kind_of(type)) {
-  case value_kind::literal:
+  const auto kind = kind_of(type);
+  if (kind == value_kind::literal) {
     return alternative_kind_of(std::meta::substitute((^^literal_scalar), {type}));
-  case value_kind::boolean:
-    return alternative_kind::boolean;
-  case value_kind::integer:
-    return alternative_kind::integer;
-  case value_kind::floating:
-    return alternative_kind::number;
-  case value_kind::string:
-  case value_kind::string_view:
-  case value_kind::bytes:
-  case value_kind::bytes_view:
-  case value_kind::enumeration:
-    return alternative_kind::string;
-  case value_kind::sequence:
-  case value_kind::tuple:
-    return alternative_kind::array;
-  case value_kind::map:
-  case value_kind::aggregate:
-    return alternative_kind::object;
-  default:
-    return alternative_kind::none;
   }
+  constexpr std::array kinds{
+      std::pair{value_kind::boolean, alternative_kind::boolean},
+      std::pair{value_kind::integer, alternative_kind::integer},
+      std::pair{value_kind::floating, alternative_kind::number},
+      std::pair{value_kind::string, alternative_kind::string},
+      std::pair{value_kind::string_view, alternative_kind::string},
+      std::pair{value_kind::bytes, alternative_kind::string},
+      std::pair{value_kind::bytes_view, alternative_kind::string},
+      std::pair{value_kind::enumeration, alternative_kind::string},
+      std::pair{value_kind::sequence, alternative_kind::array},
+      std::pair{value_kind::tuple, alternative_kind::array},
+      std::pair{value_kind::json_array, alternative_kind::array},
+      std::pair{value_kind::map, alternative_kind::object},
+      std::pair{value_kind::aggregate, alternative_kind::object},
+      std::pair{value_kind::json_object, alternative_kind::object},
+  };
+  for (const auto& [value, mapped] : kinds) {
+    if (value == kind) {
+      return mapped;
+    }
+  }
+  return alternative_kind::none;
 }
 
 consteval bool is_tagged_alternative(const std::meta::info alternative) {

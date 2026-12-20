@@ -68,10 +68,13 @@ template <typename Model> struct synthesized_patch {
 
 template <typename Value>
 constexpr bool same_patch_value(const Value& before, const Value& after) {
-  if constexpr (std::same_as<Value, Json>) {
+  if constexpr (is_raw_json(kind_of(^^Value))) {
     return before.text == after.text;
   } else if constexpr (std::equality_comparable<Value>) {
     return before == after;
+  } else if constexpr (kind_of(^^Value) == value_kind::optional) {
+    return before.has_value() == after.has_value() &&
+           (!before || same_patch_value(*before, *after));
   } else {
     static_assert(false,
                   "schemacpp::diff requires equality-comparable replacement values");

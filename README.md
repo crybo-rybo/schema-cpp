@@ -135,7 +135,8 @@ auto err = registry->invoke("search_docs", invalid_args);
   `std::pair` / `std::tuple`, `std::map` / `std::unordered_map` /
   `std::flat_map`, recursive models via `std::indirect`, protocol `literal`
   values, untagged and tagged `std::variant` unions (`tag`, `tag_key`,
-  `default_tag`), raw `Json` passthrough, and custom `adapter<T>` conversions.
+  `default_tag`), raw `Json` / `JsonObject` / `JsonArray` passthrough, and
+  custom `adapter<T>` conversions.
 - **Serde-style attributes:** `rename_all` (`camel_case`, `pascal_case`,
   `kebab_case`, `screaming_snake_case`), `name`, `alias`, `flatten`,
   `transparent` newtype wrappers, `skip`, `extra`, `skip_null` / `emit_null`,

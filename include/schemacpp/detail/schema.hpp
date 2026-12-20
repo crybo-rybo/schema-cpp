@@ -563,6 +563,10 @@ consteval void append_leaf_schema(std::vector<char>& output, const std::meta::in
   }
   case value_kind::json:
     return append_schema_object(output, std::move(keywords));
+  case value_kind::json_object:
+    return append_typed_schema(output, "object", std::move(keywords));
+  case value_kind::json_array:
+    return append_typed_schema(output, "array", std::move(keywords));
   case value_kind::enumeration:
     return append_enum_schema(output, type, std::move(keywords), in_sequence_items);
   default:

@@ -895,7 +895,9 @@ consteval bool value_has_checks(const std::meta::info reflected,
   const auto type = plain_type(reflected);
   switch (kind_of(type)) {
   case value_kind::adapted:
-    return true; // Conversion to the representation is itself fallible.
+  case value_kind::json_object:
+  case value_kind::json_array:
+    return true; // Conversion or JSON kind validation can reject a value.
   case value_kind::optional:
   case value_kind::indirect:
   case value_kind::sequence:
