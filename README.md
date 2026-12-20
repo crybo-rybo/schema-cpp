@@ -1,4 +1,9 @@
-# schemacpp
+# ![schemacpp](docs/schemacpp.webp)
+
+<p align="center">
+  <a href="https://github.com/crybo-rybo/schemacpp/actions/workflows/ci.yml"><img src="https://github.com/crybo-rybo/schemacpp/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI on main"></a>
+  <a href="https://github.com/crybo-rybo/schemacpp/releases/latest"><img src="https://img.shields.io/github/v/release/crybo-rybo/schemacpp?color=ff914d" alt="Latest release"></a>
+</p>
 
 Pydantic-style JSON serialization, strict data validation, compile-time JSON
 Schema generation, and LLM / MCP (Model Context Protocol) tool calling for
@@ -112,6 +117,10 @@ for a complete multi-tool host.
 
 ## Add it to your project
 
+v0.9.0 is the first release under the schemacpp name. If you're upgrading,
+use `<schemacpp/schemacpp.hpp>` and the `schemacpp` namespace. Build options
+and version macros now use the `SCHEMACPP_` prefix.
+
 With FetchContent:
 
 ```cmake
@@ -119,14 +128,14 @@ include(FetchContent)
 FetchContent_Declare(
   schemacpp
   GIT_REPOSITORY https://github.com/crybo-rybo/schemacpp.git
-  GIT_TAG v0.8.1
+  GIT_TAG v0.9.0
 )
 FetchContent_MakeAvailable(schemacpp)
 target_link_libraries(my_app PRIVATE schemacpp::schemacpp)
 ```
 
 Or install it (`cmake --install build/dev --prefix <prefix>`) and use
-`find_package(schemacpp 0.8 CONFIG REQUIRED)`.
+`find_package(schemacpp 0.9 CONFIG REQUIRED)`.
 
 The `schemacpp::schemacpp` target turns on C++26 and `-freflection` for you.
 For a C++23 target that only needs JSON, link `schemacpp::json` instead. It
