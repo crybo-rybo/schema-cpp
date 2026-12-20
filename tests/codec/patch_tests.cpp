@@ -4,6 +4,7 @@
 #include <limits>
 #include <optional>
 #include <schemacpp/codec.hpp>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -266,6 +267,59 @@ TEST_CASE("diff compares raw JSON by text and floating values by C++ equality") 
   CHECK(nonreflexive.value.has_value());
   CHECK_FALSE(nonreflexive.raw);
   CHECK_FALSE(schemacpp::encode(nonreflexive));
+}
+
+struct CheckedWindow {
+  std::string payload;
+  int min{0};
+  int max{10};
+
+  [[= schemacpp::validator]] schemacpp::Status ordered() const {
+    if (min > max) {
+      return schemacpp::fail("min must not exceed max");
+    }
+    if (min < -100) {
+      throw std::runtime_error("validator threw");
+    }
+    return {};
+  }
+};
+
+TEST_CASE("checked apply_patch leaves unchanged buffers in place and rolls back") {
+  CheckedWindow window{.payload = std::string(4096, 'p'), .min = 1, .max = 5};
+  const void* const payload_ptr = window.payload.data();
+
+  schemacpp::patch_t<CheckedWindow> valid{};
+  valid.min = 3;
+  REQUIRE(schemacpp::apply_patch(window, valid));
+  CHECK(window.min == 3);
+  CHECK(window.max == 5);
+  CHECK(window.payload.data() == payload_ptr);
+
+  schemacpp::patch_t<CheckedWindow> rvalue_valid{};
+  rvalue_valid.max = 8;
+  REQUIRE(schemacpp::apply_patch(window, std::move(rvalue_valid)));
+  CHECK(window.max == 8);
+  CHECK(window.payload.data() == payload_ptr);
+
+  // Class validator failure rolls back both lvalue and rvalue patches.
+  schemacpp::patch_t<CheckedWindow> invalid{};
+  invalid.min = 20;
+  invalid.payload = std::string(4096, 'q');
+  CHECK_FALSE(schemacpp::apply_patch(window, invalid));
+  CHECK(window.min == 3);
+  CHECK(window.payload.data() == payload_ptr);
+  CHECK_FALSE(schemacpp::apply_patch(window, std::move(invalid)));
+  CHECK(window.min == 3);
+  CHECK(window.payload.data() == payload_ptr);
+
+  // A throwing validator also rolls back engaged fields.
+  schemacpp::patch_t<CheckedWindow> throwing{};
+  throwing.min = -200;
+  throwing.payload = std::string(4096, 'z');
+  CHECK_THROWS_AS(schemacpp::apply_patch(window, throwing), std::runtime_error);
+  CHECK(window.min == 3);
+  CHECK(window.payload.data() == payload_ptr);
 }
 
 } // namespace patch_workflows
