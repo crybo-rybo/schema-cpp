@@ -14,6 +14,7 @@
 // test name or tag selects a subset: [json], [codec], or [tools].
 
 #include <algorithm>
+#include <array>
 #include <catch2/benchmark/catch_benchmark.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
@@ -459,12 +460,24 @@ TEST_CASE("patch replacements", "[codec][patch]") {
   replacement("small replacement", 8);
   replacement("large replacement", large);
 
+  // Alternate two revisions so that every timed edit changes the value, as the
+  // allocation sample's does. An unchanged-value shortcut cannot skew it.
   Checked value{std::string(large, 'x'), 0};
-  scrydantic::patch_t<Checked> patch{};
-  patch.revision = 1;
+  std::array<scrydantic::patch_t<Checked>, 2> patches{};
+  patches[0].revision = 1;
+  patches[1].revision = 2;
+  for (const auto& patch : patches) {
+    REQUIRE(scrydantic::apply_patch(value, patch));
+    REQUIRE(value.revision == *patch.revision);
+  }
+  std::size_t next = 0;
   measure(
       "scalar edit, large checked model", large,
-      [&] { return scrydantic::apply_patch(value, patch); },
+      [&] {
+        const auto& patch = patches[next];
+        next ^= 1U;
+        return scrydantic::apply_patch(value, patch);
+      },
       [&](const auto& status) {
         return status && value.revision == 1 && value.text.size() == large;
       });

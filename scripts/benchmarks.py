@@ -16,7 +16,7 @@ from statistics import median
 
 BUILD = Path("build/release")
 PROBE_FLAGS = ["-std=c++26", "-freflection", "-Iinclude"]
-FIXTURE_VERSION = 1
+FIXTURE_VERSION = 2
 
 
 def output(*args, **kwargs):
