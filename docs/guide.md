@@ -1535,10 +1535,14 @@ scrydantic::for_each_field(booking, [](const auto& field, const auto& value) {
 });
 ```
 
-To work with the declarations alone, index through `declaration_order_v<T>`
-at run time or with `template for`:
+Without an object, use `declaration_order_v<T>` to look up descriptors at
+run time or inspect member types with `template for`.
 
 ```cpp
+for (const std::size_t index : scrydantic::declaration_order_v<Booking>) {
+  std::println("{}", scrydantic::fields_v<Booking>[index].key);
+}
+
 template for (constexpr std::size_t index :
               scrydantic::declaration_order_v<Booking>) {
   constexpr std::meta::info member = scrydantic::field_members_v<Booking>[index];
