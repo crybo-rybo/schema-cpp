@@ -60,6 +60,7 @@ schemacpp_add_header_checks(
 # version test is here too, because version.hpp is one of the core's headers.
 add_executable(
   schemacpp_json_tests
+  json/json_base64_tests.cpp
   json/json_compact_tests.cpp
   json/json_entry_point_tests.cpp
   json/json_document_tests.cpp
@@ -140,6 +141,7 @@ find_package(Threads REQUIRED)
 add_executable(
   schemacpp_tests
   codec/adapter_tests.cpp
+  codec/bytes_tests.cpp
   codec/codec_boundary_tests.cpp
   codec/codec_tests.cpp
   codec/coercion_tests.cpp

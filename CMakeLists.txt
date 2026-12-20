@@ -145,6 +145,7 @@ target_link_libraries(
 )
 set(
   SCHEMACPP_JSON_PUBLIC_HEADERS
+  include/schemacpp/detail/json_bytes.hpp
   include/schemacpp/detail/json_compact.hpp
   include/schemacpp/detail/json_number.hpp
   include/schemacpp/detail/json_text.hpp

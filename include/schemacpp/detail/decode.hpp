@@ -1038,6 +1038,19 @@ template <typename Type>
       return here.fail(IssueKind::wrong_type, "must be a string");
     }
     return std::string{*view.string()};
+  } else if constexpr (kind_of(^^Type) == value_kind::bytes) {
+    if (view.kind() != JsonKind::string) {
+      return here.fail(IssueKind::wrong_type, "must be a base64 string");
+    }
+    auto decoded = decode_base64(*view.string());
+    if (!decoded) {
+      return here.fail(IssueKind::violated_constraint, "must be valid base64");
+    }
+    if constexpr (std::same_as<Type, std::vector<std::byte>>) {
+      return std::move(*decoded);
+    } else {
+      return Type{decoded->begin(), decoded->end()};
+    }
   } else {
     return here.options().canonicalize_json ? view.to_json()
                                             : Json{.text = std::string{view.source()}};

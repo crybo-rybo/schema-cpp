@@ -166,6 +166,11 @@ consteval bool append_default_leaf(std::string& output, const Type& value) {
   } else if constexpr (kind == value_kind::string) {
     append_json_string(output, value);
     return is_utf8(value);
+  } else if constexpr (kind == value_kind::bytes) {
+    output.push_back('"');
+    append_base64(output, value);
+    output.push_back('"');
+    return true;
   } else if constexpr (kind == value_kind::literal) {
     output.append(literal_json_v<Type>);
     return true;

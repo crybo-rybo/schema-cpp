@@ -32,6 +32,7 @@ constructors of its own. Its members can be any of these types:
 | integers, such as `int` or `std::uint64_t` | an integer within the type's range |
 | `float`, `double` | a finite number |
 | `std::string` | a string |
+| `std::vector<std::byte>` | a standard RFC 4648 padded base64 string (`"contentEncoding":"base64"`) |
 | `schemacpp::literal<Value>` | a fixed string, integer or boolean |
 | a scoped `enum class` | the enumerator's name, as a string: its identifier, or the `name` annotation it carries |
 | `std::optional<T>` | `T` or `null` |
@@ -54,7 +55,22 @@ too. Encoding also accepts `std::string_view`, `std::span<T>`,
 `std::span<const T>`, and reference members. These borrow data for the
 duration of the call. They have no schema and decoding cannot fill them.
 A span of either fixed or dynamic extent encodes as an array without copying
-its elements into an owning container.
+its elements into an owning container, except `std::span<const std::byte>` and
+`std::span<std::byte>`, which encode as a base64 string.
+
+**Binary data.** Use `std::vector<std::byte>` for raw bytes (images, audio,
+hashes, keys) and `std::string` for UTF-8 text. `std::vector<std::byte>`
+encodes with the standard RFC 4648 alphabet and `=` padding, emits
+`{"contentEncoding":"base64","type":"string"}`, and accepts
+`keyword_string{"contentMediaType", "..."}` for a MIME type. Decoding is strict:
+non-strings report `wrong_type`, and characters outside `A-Za-z0-9+/`, missing
+or misplaced `=` padding, impossible lengths, or non-zero trailing pad bits
+report `violated_constraint` at the member's path. Neither `length` (which
+counts UTF-8 code points on `std::string` and emits `minLength`/`maxLength` on
+encoded characters) nor `items` (which applies to JSON arrays) applies to
+`std::vector<std::byte>`; use `schemacpp::check<&fn>` to bound the decoded byte
+count. The same `constexpr` codec is available in `<schemacpp/json.hpp>` as
+`encode_base64` and `decode_base64`.
 
 By default, a decoded `Json` member holds the value's original text
 without surrounding whitespace. Key order, internal whitespace, duplicate keys,
@@ -2289,6 +2305,9 @@ result, see [For library authors](#for-library-authors).
   `constexpr` pass, matching what `encode` accepts in strings (including empty
   text, quotes, control characters, and embedded NULs). Unlike
   `is_valid_json(text)`, it checks UTF-8 encoding rather than the JSON grammar.
+- `encode_base64(bytes)` and `decode_base64(text)` are `constexpr` strict RFC
+  4648 Section 4 base64 helpers (standard alphabet, mandatory `=` padding,
+  canonical zero pad bits) using the same rules as `std::vector<std::byte>`.
 - `escape_json_string(text)` and `format_json_number(value)` spell a string or
   a number for JSON built by hand. For some whole doubles at or above 2^53 in
   magnitude, `encode(value)` keeps the integer digits where `format_json_number`

@@ -48,6 +48,8 @@ enum class value_kind : std::uint8_t {
   floating,
   string,
   string_view,
+  bytes,
+  bytes_view,
   json,
   literal,
   enumeration,
@@ -170,6 +172,29 @@ consteval adapter_info adapter_of(const std::meta::info type) {
       std::meta::substitute((^^adapter_info_v), {plain_type(type)}));
 }
 
+consteval value_kind bytes_kind_of(const std::meta::info type) {
+  if (is_specialization_of(type, ^^std::vector) &&
+      plain_type(std::meta::template_arguments_of(type)[0]) == (^^std::byte)) {
+    return value_kind::bytes;
+  }
+  if (is_specialization_of(type, ^^std::span) &&
+      plain_type(std::meta::template_arguments_of(type)[0]) == (^^std::byte)) {
+    return value_kind::bytes_view;
+  }
+  return value_kind::unsupported;
+}
+
+consteval value_kind class_kind_of(const std::meta::info type) {
+  if (!std::meta::is_class_type(type) || !is_complete_class(type)) {
+    return value_kind::unsupported;
+  }
+  if (std::meta::is_aggregate_type(type)) {
+    return has_annotation(type, ^^transparent_t) ? value_kind::transparent
+                                                 : value_kind::aggregate;
+  }
+  return adapter_of(type).present ? value_kind::adapted : value_kind::unsupported;
+}
+
 consteval value_kind template_kind_of(const std::meta::info type) {
   if (is_specialization_of(type, ^^literal)) {
     return value_kind::literal;
@@ -179,6 +204,9 @@ consteval value_kind template_kind_of(const std::meta::info type) {
   }
   if (is_specialization_of(type, ^^std::indirect)) {
     return value_kind::indirect;
+  }
+  if (const auto bytes = bytes_kind_of(type); bytes != value_kind::unsupported) {
+    return bytes;
   }
   if (sequence_kind_of(type) != sequence_kind::none) {
     return value_kind::sequence;
@@ -197,16 +225,7 @@ consteval value_kind template_kind_of(const std::meta::info type) {
   if (is_specialization_of(type, ^^std::variant)) {
     return value_kind::variant;
   }
-  if (std::meta::is_class_type(type) && is_complete_class(type)) {
-    if (std::meta::is_aggregate_type(type)) {
-      return has_annotation(type, ^^transparent_t) ? value_kind::transparent
-                                                   : value_kind::aggregate;
-    }
-    if (adapter_of(type).present) {
-      return value_kind::adapted;
-    }
-  }
-  return value_kind::unsupported;
+  return class_kind_of(type);
 }
 
 consteval value_kind kind_of(const std::meta::info reflected) {
@@ -663,6 +682,8 @@ consteval alternative_kind alternative_kind_of(const std::meta::info alternative
     return alternative_kind::number;
   case value_kind::string:
   case value_kind::string_view:
+  case value_kind::bytes:
+  case value_kind::bytes_view:
   case value_kind::enumeration:
     return alternative_kind::string;
   case value_kind::sequence:
@@ -1444,6 +1465,7 @@ consteval std::string leaf_name(const std::meta::info type) {
         std::pair{(^^wchar_t), "wchar_t"}, std::pair{(^^char8_t), "char8_t"},
         std::pair{(^^char16_t), "char16_t"}, std::pair{(^^char32_t), "char32_t"},
         std::pair{(^^float), "float"}, std::pair{(^^double), "double"},
+        std::pair{(^^std::byte), "byte"},
         std::pair{plain_type(^^std::string), "string"}}) {
     if (type == leaf) {
       return name;
