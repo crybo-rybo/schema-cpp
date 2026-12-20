@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <charconv>
+#include <bit>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -68,6 +68,26 @@ public:
 
   static void set_source(Value& value, const std::string_view source) noexcept {
     value.source_ = source;
+  }
+
+  [[nodiscard]] static bool raw_boolean(const Value& value) noexcept {
+    return value.payload_.boolean;
+  }
+
+  [[nodiscard]] static std::int64_t raw_signed(const Value& value) noexcept {
+    return value.payload_.signed_integer;
+  }
+
+  [[nodiscard]] static std::uint64_t raw_unsigned(const Value& value) noexcept {
+    return value.payload_.unsigned_integer;
+  }
+
+  [[nodiscard]] static double raw_number(const Value& value) noexcept {
+    return value.payload_.number;
+  }
+
+  [[nodiscard]] static std::string_view raw_string(const Value& value) noexcept {
+    return {value.payload_.text, value.extent()};
   }
 };
 
@@ -165,13 +185,22 @@ constexpr std::uint64_t byte_highs = 0x8080808080808080U;
   return bytes_below(word ^ (byte_ones * byte), 1U);
 }
 
-[[nodiscard]] constexpr bool word_needs_escape(const std::uint64_t word) noexcept {
-  return (bytes_below(word, 0x20U) | bytes_equal(word, '"') |
-          bytes_equal(word, '\\')) != 0;
+[[nodiscard]] constexpr std::uint64_t escape_mask(const std::uint64_t word) noexcept {
+  return bytes_below(word, 0x20U) | bytes_equal(word, '"') | bytes_equal(word, '\\');
 }
 
-[[nodiscard]] constexpr bool word_is_plain(const std::uint64_t word) noexcept {
-  return (word & byte_highs) == 0 && !word_needs_escape(word);
+[[nodiscard]] constexpr std::uint64_t
+non_plain_mask(const std::uint64_t word) noexcept {
+  return (word & byte_highs) | escape_mask(word);
+}
+
+[[nodiscard]] constexpr std::size_t
+first_marked_byte(const std::uint64_t mask) noexcept {
+  if constexpr (std::endian::native == std::endian::little) {
+    return static_cast<std::size_t>(std::countr_zero(mask)) >> 3U;
+  } else {
+    return static_cast<std::size_t>(std::countl_zero(mask)) >> 3U;
+  }
 }
 
 // Sizing for owning parses (input copy + nodes + unescaped strings in one chunk).
@@ -672,9 +701,13 @@ private:
     const char* run = cursor_;
     bool escaped = false;
     while (cursor_ != end_) {
-      if (remaining() >= word_size && word_is_plain(load_word(cursor_))) {
-        cursor_ += word_size;
-        continue;
+      if (remaining() >= word_size) {
+        const std::uint64_t mask = non_plain_mask(load_word(cursor_));
+        if (mask == 0U) {
+          cursor_ += word_size;
+          continue;
+        }
+        cursor_ += first_marked_byte(mask);
       }
       const auto byte = static_cast<unsigned char>(*cursor_);
       if (byte == '"') {
@@ -967,11 +1000,60 @@ static_assert(fault_kinds.size() == fault_reasons.size());
   return (static_cast<unsigned char>(byte) & 0xC0U) == 0x80U;
 }
 
-template <class Integer> void append_integer(std::string& output, const Integer value) {
-  std::array<char, 24> buffer{};
-  const auto written =
-      std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
-  output.append(buffer.data(), written.ptr);
+constexpr std::string_view digit_pairs =
+    "00010203040506070809101112131415161718192021222324252627282930313233343536373839"
+    "40414243444546474849505152535455565758596061626364656667686970717273747576777879"
+    "8081828384858687888990919293949596979899";
+
+void append_unsigned(std::string& output, std::uint64_t value, const bool negative) {
+  std::array<char, 24> buffer;
+  char* const end = buffer.data() + buffer.size();
+  char* cursor = end;
+  while (value >= 100U) {
+    const auto pair = static_cast<std::size_t>((value % 100U) * 2U);
+    value /= 100U;
+    cursor -= 2;
+    cursor[0] = digit_pairs[pair];
+    cursor[1] = digit_pairs[pair + 1U];
+  }
+  if (value >= 10U) {
+    const auto pair = static_cast<std::size_t>(value * 2U);
+    cursor -= 2;
+    cursor[0] = digit_pairs[pair];
+    cursor[1] = digit_pairs[pair + 1U];
+  } else {
+    *--cursor = static_cast<char>('0' + value);
+  }
+  if (negative) {
+    *--cursor = '-';
+  }
+  output.append(cursor, end);
+}
+
+void append_integer(std::string& output, const std::uint64_t value) {
+  append_unsigned(output, value, false);
+}
+
+void append_integer(std::string& output, const std::int64_t value) {
+  const bool negative = value < 0;
+  const std::uint64_t magnitude =
+      negative ? (std::uint64_t{0} - static_cast<std::uint64_t>(value))
+               : static_cast<std::uint64_t>(value);
+  append_unsigned(output, magnitude, negative);
+}
+
+void append_plain_quoted(std::string& output, const std::string_view text) {
+  const std::size_t old_size = output.size();
+  const std::size_t total = old_size + text.size() + 2U;
+  output.resize_and_overwrite(
+      total, [old_size, text](char* const buffer, const std::size_t) noexcept {
+        buffer[old_size] = '"';
+        if (!text.empty()) {
+          std::memcpy(buffer + old_size + 1U, text.data(), text.size());
+        }
+        buffer[old_size + 1U + text.size()] = '"';
+        return old_size + text.size() + 2U;
+      });
 }
 
 [[nodiscard]] const char* short_escape(const unsigned char byte) noexcept {
@@ -1037,33 +1119,35 @@ void write_object(const Object members, std::string& output) {
   output.push_back('}');
 }
 
-void write_scalar(const Value& value, std::string& output) {
-  // Check integer kinds before number(), which accepts integers too.
-  if (const auto flag = value.boolean()) {
-    output.append(*flag ? "true" : "false");
-  } else if (const auto negative = value.signed_integer()) {
-    append_integer(output, *negative);
-  } else if (const auto natural = value.unsigned_integer()) {
-    append_integer(output, *natural);
-  } else if (const auto number = value.number()) {
-    append_double(output, *number);
-  } else if (const auto text = value.string()) {
-    append_quoted(output, *text);
-  } else {
-    output.append("null");
-  }
-}
-
 void write_value(const Value& value, std::string& output) {
   switch (value.kind()) {
+  case JsonKind::null:
+    output.append("null", 4);
+    break;
+  case JsonKind::boolean:
+    if (Builder::raw_boolean(value)) {
+      output.append("true", 4);
+    } else {
+      output.append("false", 5);
+    }
+    break;
+  case JsonKind::signed_integer:
+    append_integer(output, Builder::raw_signed(value));
+    break;
+  case JsonKind::unsigned_integer:
+    append_integer(output, Builder::raw_unsigned(value));
+    break;
+  case JsonKind::number:
+    append_double(output, Builder::raw_number(value));
+    break;
+  case JsonKind::string:
+    append_quoted(output, Builder::raw_string(value));
+    break;
   case JsonKind::array:
     write_array(value.elements(), output);
     break;
   case JsonKind::object:
     write_object(value.members(), output);
-    break;
-  default:
-    write_scalar(value, output);
     break;
   }
 }
@@ -1220,42 +1304,92 @@ void write(const Value& value, std::string& output) { write_value(value, output)
 
 std::string write(const Value& value) {
   std::string output{};
+  const JsonKind kind = value.kind();
+  if (kind == JsonKind::array || kind == JsonKind::object) {
+    output.reserve(value.source().size());
+  } else if (kind == JsonKind::string) {
+    output.reserve(Builder::raw_string(value).size() + 2U);
+  }
   write_value(value, output);
   return output;
 }
 
-void append_quoted(std::string& output, const std::string_view text) {
-  output.push_back('"');
-  const auto* run = text.data();
-  const auto* const end = text.data() + text.size();
-  for (const auto* cursor = run; cursor != end;) {
-    if (std::cmp_greater_equal(end - cursor, word_size) &&
-        !word_needs_escape(load_word(cursor))) {
-      cursor += word_size;
-      continue;
+namespace {
+
+[[nodiscard]] const char* find_first_escape(const char* cursor,
+                                            const char* const end) noexcept {
+  while (cursor != end) {
+    if (std::cmp_greater_equal(end - cursor, word_size)) {
+      const std::uint64_t mask = escape_mask(load_word(cursor));
+      if (mask == 0U) {
+        cursor += word_size;
+        continue;
+      }
+      return cursor + first_marked_byte(mask);
     }
     if (needs_escape(*cursor)) {
-      output.append(run, cursor);
-      append_escape(output, static_cast<unsigned char>(*cursor));
-      run = cursor + 1;
+      return cursor;
     }
     ++cursor;
+  }
+  return end;
+}
+
+[[nodiscard]] const char* find_first_non_plain(const char* cursor,
+                                               const char* const end) noexcept {
+  while (cursor != end) {
+    if (std::cmp_greater_equal(end - cursor, word_size)) {
+      const std::uint64_t mask = non_plain_mask(load_word(cursor));
+      if (mask == 0U) {
+        cursor += word_size;
+        continue;
+      }
+      return cursor + first_marked_byte(mask);
+    }
+    const auto byte = static_cast<unsigned char>(*cursor);
+    if (byte >= 0x80U || needs_escape(*cursor)) {
+      return cursor;
+    }
+    ++cursor;
+  }
+  return end;
+}
+
+} // namespace
+
+void append_quoted(std::string& output, const std::string_view text) {
+  const auto* const begin = text.data();
+  const auto* const end = begin + text.size();
+  const auto* cursor = find_first_escape(begin, end);
+  if (cursor == end) [[likely]] {
+    append_plain_quoted(output, text);
+    return;
+  }
+  output.reserve(output.size() + text.size() + 3U);
+  output.push_back('"');
+  const auto* run = begin;
+  while (cursor != end) {
+    output.append(run, cursor);
+    append_escape(output, static_cast<unsigned char>(*cursor));
+    run = cursor + 1;
+    cursor = find_first_escape(run, end);
   }
   output.append(run, end);
   output.push_back('"');
 }
 
 bool append_quoted_utf8(std::string& output, const std::string_view text) {
+  const auto* const begin = text.data();
+  const auto* const end = begin + text.size();
+  const auto* cursor = find_first_non_plain(begin, end);
+  if (cursor == end) [[likely]] {
+    append_plain_quoted(output, text);
+    return true;
+  }
   const auto size = output.size();
   output.push_back('"');
-  const auto* run = text.data();
-  const auto* const end = text.data() + text.size();
-  for (const auto* cursor = run; cursor != end;) {
-    if (std::cmp_greater_equal(end - cursor, word_size) &&
-        word_is_plain(load_word(cursor))) {
-      cursor += word_size;
-      continue;
-    }
+  const auto* run = begin;
+  while (cursor != end) {
     const auto byte = static_cast<unsigned char>(*cursor);
     if (byte >= 0x80U) {
       const auto length = utf8_sequence_length({cursor, end});
@@ -1264,14 +1398,13 @@ bool append_quoted_utf8(std::string& output, const std::string_view text) {
         return false;
       }
       cursor += length;
-      continue;
-    }
-    if (needs_escape(*cursor)) {
+    } else {
       output.append(run, cursor);
       append_escape(output, byte);
       run = cursor + 1;
+      cursor = run;
     }
-    ++cursor;
+    cursor = find_first_non_plain(cursor, end);
   }
   output.append(run, end);
   output.push_back('"');

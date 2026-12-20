@@ -1,6 +1,9 @@
 #pragma once
 
+#include <bit>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <string_view>
 
 // Shared UTF-8 validation for the JSON core, compact_json(), and codec.
@@ -64,7 +67,55 @@ utf8_sequence_length(const std::string_view text) noexcept {
   return expected.length;
 }
 
+[[nodiscard]] inline bool is_utf8_runtime(const char* cursor,
+                                          const char* const end) noexcept {
+  constexpr std::uint64_t high_bits = 0x8080808080808080ULL;
+  while (end - cursor >= 32) {
+    std::uint64_t w0 = 0;
+    std::uint64_t w1 = 0;
+    std::uint64_t w2 = 0;
+    std::uint64_t w3 = 0;
+    std::memcpy(&w0, cursor, 8);
+    std::memcpy(&w1, cursor + 8, 8);
+    std::memcpy(&w2, cursor + 16, 8);
+    std::memcpy(&w3, cursor + 24, 8);
+    if (((w0 | w1 | w2 | w3) & high_bits) != 0U) {
+      break;
+    }
+    cursor += 32;
+  }
+  while (cursor != end) {
+    if (end - cursor >= 8) {
+      std::uint64_t word = 0;
+      std::memcpy(&word, cursor, 8);
+      const std::uint64_t high = word & high_bits;
+      if (high == 0U) {
+        cursor += 8;
+        continue;
+      }
+      if constexpr (std::endian::native == std::endian::little) {
+        cursor += static_cast<std::size_t>(std::countr_zero(high)) >> 3U;
+      } else {
+        cursor += static_cast<std::size_t>(std::countl_zero(high)) >> 3U;
+      }
+    } else if (static_cast<unsigned char>(*cursor) < 0x80U) {
+      ++cursor;
+      continue;
+    }
+    const auto length =
+        utf8_sequence_length({cursor, static_cast<std::size_t>(end - cursor)});
+    if (length == 0) {
+      return false;
+    }
+    cursor += length;
+  }
+  return true;
+}
+
 [[nodiscard]] constexpr bool is_utf8(std::string_view text) noexcept {
+  if !consteval {
+    return is_utf8_runtime(text.data(), text.data() + text.size());
+  }
   while (!text.empty()) {
     std::size_t length = 1;
     if (static_cast<unsigned char>(text.front()) >= 0x80U) {

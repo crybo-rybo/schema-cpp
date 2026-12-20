@@ -1,9 +1,7 @@
 #include "json/core.hpp" // IWYU pragma: keep
 
 #include "json/document.hpp"
-#include "json/number.hpp"
 
-#include <cmath>
 #include <cstddef>
 #include <functional>
 #include <schemacpp/detail/json_text.hpp>
@@ -67,14 +65,6 @@ bool append_utf8_json_string(std::string& output, const std::string_view text) {
   return json::append_quoted_utf8(output, text);
 }
 
-void append_canonical_json_number(std::string& output, const double value) {
-  if (!std::isfinite(value)) {
-    output.append("null");
-    return;
-  }
-  json::append_double(output, value);
-}
-
 namespace {
 
 // The input comes from one of the canonical writers. Skip quoted spans
@@ -97,7 +87,8 @@ Json pretty_json(Json compact, const std::size_t indent) {
     return compact;
   }
   std::string output;
-  output.reserve(text.size());
+  output.reserve(indent == 0 ? text.size() + (text.size() / 4U)
+                             : (text.size() * 2U) + 16U);
   std::string line{"\n"};
   std::size_t first = 0;
   const auto copy_to = [&](const std::size_t end) {

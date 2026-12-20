@@ -4,7 +4,10 @@
 
 #include "json/document.hpp"
 
+#include <array>
+#include <bit>
 #include <catch2/catch_test_macros.hpp>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -13,6 +16,7 @@
 #include <schemacpp/json.hpp>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 namespace {
@@ -36,6 +40,58 @@ using schemacpp::JsonKind;
 
 [[nodiscard]] std::string canonical(const std::string_view text) {
   return json::write(parse_ok(text));
+}
+
+[[nodiscard]] std::string reference_double_spelling(const double value) {
+  std::string out{};
+  if (std::signbit(value)) {
+    out.push_back('-');
+  }
+  if (value == 0.0) {
+    out.push_back('0');
+    return out;
+  }
+  std::array<char, 32> buf{};
+  const auto [ptr, ec] = std::to_chars(buf.data(), buf.data() + buf.size(),
+                                       std::fabs(value), std::chars_format::scientific);
+  REQUIRE(ec == std::errc{});
+  std::string digits{};
+  const char* p = buf.data();
+  for (; *p != 'e'; ++p) {
+    if (*p != '.') {
+      digits.push_back(*p);
+    }
+  }
+  const bool neg = p[1] == '-';
+  int exp = 0;
+  for (p += 2; p != ptr; ++p) {
+    exp = (exp * 10) + (*p - '0');
+  }
+  exp = neg ? -exp : exp;
+  if (exp >= -4 && exp <= 15) {
+    if (exp < 0) {
+      out.append("0.");
+      out.append(static_cast<std::size_t>(-exp - 1), '0');
+      out.append(digits);
+    } else if (const auto whole = static_cast<std::size_t>(exp) + 1U;
+               digits.size() <= whole) {
+      out.append(digits);
+      out.append(whole - digits.size(), '0');
+    } else {
+      out.append(digits.substr(0, whole));
+      out.push_back('.');
+      out.append(digits.substr(whole));
+    }
+    return out;
+  }
+  out.push_back(digits.front());
+  if (digits.size() > 1U) {
+    out.push_back('.');
+    out.append(digits.substr(1));
+  }
+  out.push_back('E');
+  out.append(std::to_string(exp));
+  return out;
 }
 
 } // namespace
@@ -249,6 +305,48 @@ TEST_CASE("json doubles take the canonical spelling") {
   CHECK(canonical("1.00000000000000011102230246251565404236316680908203125") == "1");
   CHECK(canonical("1.00000000000000011102230246251565404236316680908203126") ==
         "1.0000000000000002");
+}
+
+TEST_CASE("json double formatting matches std::to_chars across boundary and random "
+          "doubles") {
+  const auto check_bits = [](const std::uint64_t bits) {
+    const double value = std::bit_cast<double>(bits);
+    const std::string actual = schemacpp::format_json_number(value);
+    const std::string expected = reference_double_spelling(value);
+    if (actual != expected) {
+      CAPTURE(bits, value, actual, expected);
+      FAIL_CHECK("format_json_number diverged from std::to_chars");
+    }
+  };
+
+  check_bits(0ULL);
+  check_bits(std::uint64_t{1} << 63U);
+  for (std::uint64_t sub = 1; sub <= 256; ++sub) {
+    check_bits(sub);
+    check_bits(sub | (std::uint64_t{1} << 63U));
+  }
+  for (std::uint64_t exp = 1; exp < 2047; ++exp) {
+    const std::uint64_t base = exp << 52U;
+    for (const std::int64_t delta : {-2, -1, 0, 1, 2}) {
+      const auto bits =
+          static_cast<std::uint64_t>(static_cast<std::int64_t>(base) + delta);
+      if ((bits >> 52U) < 2047U) {
+        check_bits(bits);
+      }
+    }
+  }
+  std::uint64_t state = 0x9e3779b97f4a7c15ULL;
+  for (int i = 0; i < 20000; ++i) {
+    state += 0x9e3779b97f4a7c15ULL;
+    std::uint64_t z = state;
+    z = (z ^ (z >> 30U)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27U)) * 0x94d049bb133111ebULL;
+    z ^= z >> 31U;
+    if (((z >> 52U) & 0x7FFU) == 0x7FFU) {
+      z ^= std::uint64_t{1} << 52U;
+    }
+    check_bits(z);
+  }
 }
 
 TEST_CASE("json numbers a double cannot hold are rejected") {
