@@ -158,7 +158,7 @@ struct[[= transparent]] Port {
   bool operator==(const Port&) const = default;
 };
 
-struct Server {
+struct RecoverableServer {
   std::string host;
   [[= default_on_error]] Port port{.value = 8080};
 };
@@ -605,16 +605,18 @@ TEST_CASE("enclosing class validators run with defaulted values") {
 
 TEST_CASE("default_on_error interacts with transparent, flatten, nesting, coercion, "
           "and tools") {
-  const auto bad_port = scrydantic::decode<Server>(R"({"host":"a","port":80})");
+  const auto bad_port =
+      scrydantic::decode<RecoverableServer>(R"({"host":"a","port":80})");
   REQUIRE(bad_port.has_value());
   CHECK(bad_port->port == Port{.value = 8080});
 
   const auto bad_port_kind =
-      scrydantic::decode<Server>(R"({"host":"a","port":"http"})");
+      scrydantic::decode<RecoverableServer>(R"({"host":"a","port":"http"})");
   REQUIRE(bad_port_kind.has_value());
   CHECK(bad_port_kind->port == Port{.value = 8080});
 
-  const auto good_port = scrydantic::decode<Server>(R"({"host":"a","port":9000})");
+  const auto good_port =
+      scrydantic::decode<RecoverableServer>(R"({"host":"a","port":9000})");
   REQUIRE(good_port.has_value());
   CHECK(good_port->port == Port{.value = 9000});
 
