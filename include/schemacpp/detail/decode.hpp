@@ -698,12 +698,6 @@ template <typename Root, std::meta::info Member, typename Owner>
                                    input ? input.spelling : field.key_view());
 }
 
-consteval bool is_declared_after(const std::meta::info later,
-                                 const std::meta::info member) {
-  const auto members = data_members_of(std::meta::parent_of(member));
-  return std::ranges::find(members, later) > std::ranges::find(members, member);
-}
-
 consteval std::string_view required_when_given(const std::string_view key) {
   std::string reason{"is required when "};
   append_json_string(reason, key);
@@ -715,18 +709,23 @@ consteval std::string_view required_when_given(const std::string_view key) {
 template <typename Root, std::meta::info Member>
 [[nodiscard]] bool leaves_out_the_rest(const field_values<Root>& found,
                                        const decode_cursor& parent) {
-  if (found[field_position_v<Root, Member>]) {
+  constexpr std::size_t member_pos = field_position_v<Root, Member>;
+  if (found[member_pos]) {
     return true;
   }
+  constexpr auto member_layout = field_layouts_v<Root>[member_pos];
   template for (constexpr std::meta::info later : declared_members_v<Root>) {
-    if constexpr (is_defaulted_argument(later) && is_declared_after(later, Member)) {
-      if (found[field_position_v<Root, later>]) {
-        constexpr std::string_view key =
-            field_layouts_v<Root>[field_position_v<Root, Member>].key_view();
-        constexpr std::string_view reason = required_when_given(
-            field_layouts_v<Root>[field_position_v<Root, later>].key_view());
-        parent.member(key).report(IssueKind::missing_member, reason);
-        return false;
+    if constexpr (is_defaulted_argument(later)) {
+      constexpr std::size_t later_pos = field_position_v<Root, later>;
+      constexpr auto later_layout = field_layouts_v<Root>[later_pos];
+      if constexpr (later_layout.declared_index > member_layout.declared_index) {
+        if (found[later_pos]) {
+          constexpr std::string_view reason =
+              required_when_given(later_layout.key_view());
+          parent.member(member_layout.key_view())
+              .report(IssueKind::missing_member, reason);
+          return false;
+        }
       }
     }
   }

@@ -233,18 +233,32 @@ template <typename Owner> consteval std::vector<std::string> spelled_defaults() 
   return defaults;
 }
 
+template <typename Owner>
+inline constexpr bool has_any_default_v = [] consteval {
+  template for (constexpr std::meta::info member : declared_members_v<Owner>) {
+    if constexpr (std::meta::has_default_member_initializer(member)) {
+      return true;
+    }
+  }
+  return false;
+}();
+
+template <typename Type>
+concept constant_value = requires { typename std::bool_constant<(Type(), true)>; };
+
 template <typename Owner> consteval bool spells_defaults() {
   static_cast<void>(spelled_defaults<Owner>());
   return true;
 }
 
 template <typename Owner>
-concept constant_defaults =
-    requires { typename std::bool_constant<spells_defaults<Owner>()>; };
+concept constant_defaults = constant_value<Owner> && requires {
+  typename std::bool_constant<spells_defaults<Owner>()>;
+};
 
 template <typename Owner> consteval std::span<const static_text> static_defaults() {
   std::vector<static_text> defaults{};
-  if constexpr (constant_defaults<Owner>) {
+  if constexpr (has_any_default_v<Owner> && constant_defaults<Owner>) {
     for (const auto& text : spelled_defaults<Owner>()) {
       const auto spelled = static_string(text);
       defaults.push_back({.data = spelled.data(), .size = spelled.size()});
@@ -256,21 +270,33 @@ template <typename Owner> consteval std::span<const static_text> static_defaults
 template <typename Owner>
 inline constexpr std::span<const static_text> defaults_v = static_defaults<Owner>();
 
-// Scalar wrapper so extract() can read one member default without returning a span.
-template <typename Owner, std::size_t Index>
-inline constexpr static_text default_text_v =
-    Index < defaults_v<Owner>.size() ? defaults_v<Owner>[Index] : static_text{};
+// Structural pointer+size wrapper so extract() reads all defaults of an Owner
+// via a single template substitution instead of one per member.
+struct default_span {
+  const static_text* data{};
+  std::size_t size{};
+};
+
+template <typename Owner>
+inline constexpr default_span default_span_v{defaults_v<Owner>.data(),
+                                             defaults_v<Owner>.size()};
 
 consteval std::string_view default_of(const std::meta::info member) {
+  if (!std::meta::has_default_member_initializer(member)) {
+    return {};
+  }
   const auto owner = std::meta::parent_of(member);
   const auto members = data_members_of(owner);
   const auto index =
       static_cast<std::size_t>(std::ranges::find(members, member) - members.begin());
   // Parenthesized so clang-format, which does not know `^^`, lays it out.
-  const auto variable = (^^default_text_v);
-  const auto text = std::meta::extract<static_text>(
-      std::meta::substitute(variable, {owner, std::meta::reflect_constant(index)}));
-  return {text.data, text.size};
+  const auto variable = (^^default_span_v);
+  const auto span =
+      std::meta::extract<default_span>(std::meta::substitute(variable, {owner}));
+  if (index >= span.size) {
+    return {};
+  }
+  return {span.data[index].data, span.data[index].size};
 }
 
 // An audit only asks for a built-in constraint's first reason. Keep the
@@ -334,33 +360,11 @@ inside(std::optional<default_violation> found, const std::string& step) {
   return found;
 }
 
-// A default is a whole value, so every field of a nested object in it counts,
-// even a required one, and a transparent wrapper's member as well. Adapter
-// conversions are not constant expressions, so an adapted value is skipped.
 template <typename Value>
-consteval std::optional<default_violation> value_violation(const Value& value,
-                                                           const std::size_t depth) {
+consteval std::optional<default_violation>
+container_violation(const Value& value, const std::size_t depth) {
   constexpr auto kind = kind_of(^^Value);
-  if constexpr (!has_checks_v<Value> || kind == value_kind::adapted) {
-    return std::nullopt;
-  } else if constexpr (kind == value_kind::optional) {
-    return value ? value_violation(*value, depth) : std::nullopt;
-  } else if constexpr (kind == value_kind::indirect) {
-    return value.valueless_after_move() ? std::nullopt : value_violation(*value, depth);
-  } else if constexpr (kind == value_kind::transparent) {
-    constexpr std::meta::info member = transparent_member_of(^^Value);
-    return member_violation<member>(value.[:member:], depth);
-  } else if constexpr (kind == value_kind::variant) {
-    return value.valueless_by_exception()
-               ? std::nullopt
-               : std::visit(
-                     [depth](const auto& alternative) {
-                       return value_violation(alternative, depth);
-                     },
-                     value);
-  } else if (depth == max_json_depth) {
-    return std::nullopt;
-  } else if constexpr (kind == value_kind::sequence || kind == value_kind::tuple) {
+  if constexpr (kind == value_kind::sequence || kind == value_kind::tuple) {
     std::optional<default_violation> found{};
     visit_positions(value, [&](const auto& item, const std::size_t index) {
       found = inside(value_violation(item, depth + 1), "[" + decimal(index) + "]");
@@ -389,6 +393,37 @@ consteval std::optional<default_violation> value_violation(const Value& value,
     return std::nullopt;
   } else {
     return std::nullopt;
+  }
+}
+
+// A default is a whole value, so every field of a nested object in it counts,
+// even a required one, and a transparent wrapper's member as well. Adapter
+// conversions are not constant expressions, so an adapted value is skipped.
+template <typename Value>
+consteval std::optional<default_violation> value_violation(const Value& value,
+                                                           const std::size_t depth) {
+  constexpr auto kind = kind_of(^^Value);
+  if constexpr (!has_checks_v<Value> || kind == value_kind::adapted) {
+    return std::nullopt;
+  } else if constexpr (kind == value_kind::optional) {
+    return value ? value_violation(*value, depth) : std::nullopt;
+  } else if constexpr (kind == value_kind::indirect) {
+    return value.valueless_after_move() ? std::nullopt : value_violation(*value, depth);
+  } else if constexpr (kind == value_kind::transparent) {
+    constexpr std::meta::info member = transparent_member_of(^^Value);
+    return member_violation<member>(value.[:member:], depth);
+  } else if constexpr (kind == value_kind::variant) {
+    return value.valueless_by_exception()
+               ? std::nullopt
+               : std::visit(
+                     [depth](const auto& alternative) {
+                       return value_violation(alternative, depth);
+                     },
+                     value);
+  } else if (depth == max_json_depth) {
+    return std::nullopt;
+  } else {
+    return container_violation(value, depth);
   }
 }
 
@@ -421,9 +456,6 @@ template <typename Owner> consteval std::string_view object_default_problem() {
   }
   return {};
 }
-
-template <typename Type>
-concept constant_value = requires { typename std::bool_constant<(Type(), true)>; };
 
 // A transparent root has no owner in the schema graph, but its schema states
 // its member's initializer as the default.

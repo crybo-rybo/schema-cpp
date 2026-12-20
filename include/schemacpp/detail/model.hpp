@@ -1690,9 +1690,10 @@ template <typename Literal> consteval std::string literal_spelling() {
 // A pointer and a size: constructing a string from a bare static pointer
 // compares it with null, which sanitizer builds cannot evaluate at compile time.
 template <typename Literal>
-inline constexpr static_text literal_name_v{
-    std::define_static_string(literal_spelling<Literal>()),
-    literal_spelling<Literal>().size()};
+inline constexpr static_text literal_name_v = [] consteval {
+  const auto text = literal_spelling<Literal>();
+  return static_text{std::define_static_string(text), text.size()};
+}();
 
 consteval name_result type_name(const std::meta::info reflected) {
   const auto type = std::meta::dealias(reflected);
