@@ -726,15 +726,27 @@ template <typename Variant, alternative_kind Kind>
   }
 }
 
+// An integer alternative holds a JSON integer in its range, or an integer
+// literal holds exactly its own value.
+template <typename Integer, typename Value>
+[[nodiscard]] constexpr bool holds_integer_value(const Value value) noexcept {
+  if constexpr (kind_of(^^Integer) == value_kind::literal) {
+    return std::cmp_equal(value, Integer::value);
+  } else {
+    return std::in_range<Integer>(value);
+  }
+}
+
 template <typename Integer>
 [[nodiscard]] bool holds_integer(const json_node view) noexcept {
   if (const auto value = view.signed_integer()) {
-    return std::in_range<Integer>(*value);
+    return holds_integer_value<Integer>(*value);
   }
-  return std::in_range<Integer>(*view.unsigned_integer());
+  return holds_integer_value<Integer>(*view.unsigned_integer());
 }
 
-// Out-of-range integer falls back to floating alternative if present.
+// An integer the integer alternative cannot hold falls back to a floating
+// alternative if present.
 template <typename Variant>
 [[nodiscard]] decode_result<Variant> read_integer_kind(const json_node view,
                                                        const decode_cursor& here) {
@@ -982,12 +994,28 @@ template <typename Type>
   return std::move(*result);
 }
 
+// A value of the literal's JSON type that differs from it violates the
+// constant, whatever the width of the C++ scalar that spells it.
 template <typename Type>
-[[nodiscard]] decode_result<Type> read_literal(const json_node view,
+[[nodiscard]] decode_result<Type> read_literal(json_node view,
                                                const decode_cursor& here) {
   using Scalar = literal_scalar<Type>;
   if constexpr (std::same_as<Scalar, std::string_view>) {
-    if (view.string() == Type::value) {
+    const auto text = view.string();
+    if (!text) {
+      return here.fail(IssueKind::wrong_type, "must be a string");
+    }
+    if (*text == Type::value) {
+      return Type{};
+    }
+  } else if constexpr (kind_of(^^Scalar) == value_kind::integer) {
+    if (!view.signed_integer() && !view.unsigned_integer()) {
+      view = spelled_scalar(view, here);
+      if (!view || (!view.signed_integer() && !view.unsigned_integer())) {
+        return here.fail(IssueKind::wrong_type, "must be an integer");
+      }
+    }
+    if (holds_integer<Type>(view)) {
       return Type{};
     }
   } else {

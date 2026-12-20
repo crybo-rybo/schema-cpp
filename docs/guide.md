@@ -106,7 +106,11 @@ scrydantic::encode(*request)->text;
 `jsonrpc` is required and its schema is `{"const":"2.0","type":"string"}`.
 The initializers allow `revision` and `enabled` to be absent. If present, each
 value must match its constant. For example, `"1.0"` for `jsonrpc` produces
-`$.jsonrpc must equal "2.0"`. A variant counts a literal as its JSON kind.
+`$.jsonrpc must equal "2.0"`. A value of another JSON type is a `wrong_type`
+issue. Any other value of the right type, however large, is a
+`violated_constraint` issue. A variant counts a literal as its JSON kind. In
+`std::variant<literal<2>, double>`, only `2` selects the literal. Any other
+number decodes as the `double`, as the schema's `anyOf` allows.
 
 **Distinct elements and fixed positions.** A set emits `"uniqueItems":true`.
 Decoding inserts elements in input order. A repeated value, as determined

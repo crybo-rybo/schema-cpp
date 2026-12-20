@@ -141,6 +141,78 @@ TEST_CASE("literals are constants at roots, inside variants, and in tool contrac
   CHECK(scrydantic::decode<scrydantic::patch_t<Request>>(R"({"revision":2})"));
 }
 
+TEST_CASE("a literal reports a wrong type or a different constant consistently") {
+  using namespace protocol;
+  const auto expect = [](const auto& decoded, const scrydantic::IssueKind kind,
+                         const std::string_view message) {
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error().issues.size() == 1);
+    CHECK(decoded.error().issues[0].kind == kind);
+    CHECK(decoded.error().message == message);
+  };
+  using enum scrydantic::IssueKind;
+  expect(scrydantic::decode<Version>("2"), wrong_type, "$ must be a string");
+  expect(scrydantic::decode<Version>(R"("1.0")"), violated_constraint,
+         R"($ must equal "2.0")");
+  expect(scrydantic::decode<Revision>(R"("2")"), wrong_type, "$ must be an integer");
+  expect(scrydantic::decode<Revision>("2.5"), wrong_type, "$ must be an integer");
+  expect(scrydantic::decode<Revision>("3"), violated_constraint, "$ must equal 2");
+  expect(scrydantic::decode<Enabled>("1"), wrong_type, "$ must be a boolean");
+  expect(scrydantic::decode<Enabled>("false"), violated_constraint,
+         "$ must equal true");
+
+  // The C++ width of the constant never shows through as a range limit.
+  using Short = literal<std::int16_t{2}>;
+  expect(scrydantic::decode<Short>("70000"), violated_constraint, "$ must equal 2");
+  expect(scrydantic::decode<Revision>("5000000000"), violated_constraint,
+         "$ must equal 2");
+  expect(scrydantic::decode<Revision>("-18446744073709551615"), wrong_type,
+         "$ must be an integer");
+  expect(scrydantic::decode<literal<std::numeric_limits<std::uint64_t>::max()>>("-1"),
+         violated_constraint, "$ must equal 18446744073709551615");
+
+  constexpr scrydantic::DecodeOptions coerce{.coerce_scalars = true};
+  CHECK(scrydantic::decode<Revision>(R"("2")", coerce));
+  CHECK(scrydantic::decode<Short>(R"("2")", coerce));
+  expect(scrydantic::decode<Short>(R"("70000")", coerce), violated_constraint,
+         "$ must equal 2");
+  expect(scrydantic::decode<Short>(R"("x")", coerce), wrong_type,
+         "$ must be an integer");
+}
+
+TEST_CASE("an integer literal beside a floating alternative falls back on any other "
+          "integer") {
+  using namespace protocol;
+  using Choice = std::variant<Revision, double>;
+  static_assert(scrydantic::SupportedValue<Choice>);
+  const auto exact = scrydantic::decode<Choice>("2");
+  REQUIRE(exact);
+  CHECK(std::holds_alternative<Revision>(*exact));
+  const auto fraction = scrydantic::decode<Choice>("2.5");
+  REQUIRE(fraction);
+  CHECK(*exact != *fraction);
+  CHECK(std::get<double>(*fraction) == 2.5);
+  const auto other = scrydantic::decode<Choice>("3");
+  REQUIRE(other);
+  CHECK(std::get<double>(*other) == 3.0);
+  const auto huge = scrydantic::decode<Choice>("18446744073709551615");
+  REQUIRE(huge);
+  CHECK(std::holds_alternative<double>(*huge));
+
+  constexpr scrydantic::DecodeOptions coerce{.coerce_scalars = true};
+  const auto quoted = scrydantic::decode<Choice>(R"("2")", coerce);
+  REQUIRE(quoted);
+  CHECK(std::holds_alternative<Revision>(*quoted));
+  const auto quoted_other = scrydantic::decode<Choice>(R"("3")", coerce);
+  REQUIRE(quoted_other);
+  CHECK(std::get<double>(*quoted_other) == 3.0);
+  CHECK_FALSE(scrydantic::decode<Choice>(R"("2")"));
+
+  // Without a floating alternative, a different integer is still rejected.
+  using Exact = std::variant<Revision, Version>;
+  CHECK_FALSE(scrydantic::decode<Exact>("3"));
+}
+
 TEST_CASE("property counts bound maps and reject excessive inputs before entries") {
   using namespace protocol;
   check_map<Ordered>();
