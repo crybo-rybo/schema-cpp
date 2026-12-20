@@ -2,6 +2,7 @@
 #include <print>
 #include <schemacpp/schemacpp.hpp>
 #include <string>
+#include <string_view>
 
 using namespace schemacpp::annotations;
 
@@ -22,8 +23,8 @@ struct Configuration {
 int main() {
   std::println("Schema {}", schemacpp::schema_v<Configuration>);
 
-  const auto config =
-      schemacpp::decode<Configuration>(R"({"host":"localhost","timeout":null})");
+  const std::string_view valid_json = R"({"host":"localhost","timeout":null})";
+  const auto config = schemacpp::decode<Configuration>(valid_json);
   if (!config) {
     std::println("{}", config.error().message);
     return 1;
@@ -32,7 +33,8 @@ int main() {
     return 1;
   }
 
-  const auto bad = schemacpp::decode<Configuration>(R"({"host":"localhost","port":0})");
+  const std::string_view invalid_json = R"({"host":"localhost","port":0})";
+  const auto bad = schemacpp::decode<Configuration>(invalid_json);
   if (bad || bad.error().issues.size() != 2) {
     return 1;
   }

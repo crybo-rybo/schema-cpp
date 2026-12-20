@@ -188,8 +188,12 @@ constexpr Exchange exchanges[] = {
 } // namespace
 
 int main() {
-  const auto tools = schemacpp::ToolSet<>::make(
-      schemacpp::bind<^^unit_tools>(), schemacpp::bind(std::make_shared<Notebook>()));
+  auto unit_set = schemacpp::bind<^^unit_tools>();
+  auto notebook = std::make_shared<Notebook>();
+  auto notebook_set = schemacpp::bind(notebook);
+
+  const auto tools =
+      schemacpp::ToolSet<>::make(std::move(unit_set), std::move(notebook_set));
   if (!tools) {
     std::cerr << tools.error().message << '\n';
     return 1;
@@ -204,8 +208,8 @@ int main() {
       });
 
   for (const auto& exchange : exchanges) {
-    const auto reply =
-        schemacpp::encode(call(*tools, exchange.name, exchange.arguments));
+    const Reply answer = call(*tools, exchange.name, exchange.arguments);
+    const auto reply = schemacpp::encode(answer);
     if (!reply) {
       std::cerr << reply.error().message << '\n';
       return 1;
