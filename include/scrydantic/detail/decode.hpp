@@ -21,6 +21,7 @@
 #include <scrydantic/detail/validate.hpp>
 #include <scrydantic/error.hpp>
 #include <scrydantic/json.hpp>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -458,9 +459,15 @@ template <std::meta::info Member, typename Value, typename Target>
   return true;
 }
 
+// Members the input left out, by field position, for the recheck after a
+// class normalizer.
+template <typename Root>
+using field_defaults = std::array<bool, field_layouts_v<Root>.size()>;
+
 template <typename Root, std::meta::info Member, typename Owner>
 [[nodiscard]] bool
 read_member(Owner& object, const json_node found, const decode_cursor& parent,
+            field_defaults<Root>& defaulted,
             const std::string_view key =
                 field_layouts_v<Root>[field_position_v<Root, Member>].key_view()) {
   constexpr field_layout field = field_layouts_v<Root>[field_position_v<Root, Member>];
@@ -480,6 +487,7 @@ read_member(Owner& object, const json_node found, const decode_cursor& parent,
     }
   }
   // A failed recoverable read and an omitted key use the same fallback.
+  defaulted[field_position_v<Root, Member>] = true;
   if constexpr (field.omit_null) {
     object.[:Member:].reset();
   } else if constexpr (field.required) {
@@ -497,12 +505,13 @@ read_member(Owner& object, const json_node found, const decode_cursor& parent,
 // Do not validate or recover either value when the input was ambiguous.
 template <typename Root, std::meta::info Member, typename Owner>
 [[nodiscard]] bool read_member(Owner& object, const aliased_input& input,
-                               const decode_cursor& parent) {
+                               const decode_cursor& parent,
+                               field_defaults<Root>& defaulted) {
   if (input.conflict) {
     return false;
   }
   constexpr auto field = field_layouts_v<Root>[field_position_v<Root, Member>];
-  return read_member<Root, Member>(object, input.value, parent,
+  return read_member<Root, Member>(object, input.value, parent, defaulted,
                                    input ? input.spelling : field.key_view());
 }
 
@@ -541,8 +550,31 @@ template <typename Root, std::meta::info Member>
   return true;
 }
 
-// A class normalizer can change any field. Check the resulting members, including
-// defaults, before class validators. This extra pass is opt-in and never normalizes.
+// A class normalizer can change any field. Check the resulting members before
+// class validators. Members the input left out are checked like initializers,
+// so a trusted default stays trusted. This extra pass is opt-in and never
+// normalizes.
+template <typename Root, typename Type>
+[[nodiscard]] bool recheck_class(const Type& value, const decode_cursor& here,
+                                 const std::span<const bool> defaulted) {
+  if constexpr (!has_checks_v<Type>) {
+    return true;
+  } else {
+    const auto depth = here.depth();
+    if (depth == max_json_depth) {
+      return true;
+    }
+    bool extra_valid = true;
+    if constexpr (!std::same_as<Root, Type> && has_extra_v<Type>) {
+      using Map = std::remove_cvref_t<decltype(extra_store(value))>;
+      if constexpr (has_checks_v<Map>) {
+        extra_valid = validate_map(extra_store(value), here, depth + 1);
+      }
+    }
+    return validate_object<Root>(value, here, depth + 1, extra_valid, defaulted);
+  }
+}
+
 template <typename Type>
 [[nodiscard]] bool finish_class(Type& value, const decode_cursor& here) {
   if constexpr (normalizer_v<^^Type> != std::meta::info{}) {
@@ -553,11 +585,23 @@ template <typename Type>
   }
 }
 
+template <typename Root, typename Type>
+[[nodiscard]] bool finish_class(Type& value, const decode_cursor& here,
+                                const field_defaults<Root>& defaulted) {
+  if constexpr (normalizer_v<^^Type> != std::meta::info{}) {
+    return normalize_value<^^Type>(value, here) &&
+           recheck_class<Root>(value, here, defaulted);
+  } else {
+    return passes_checks<^^Type>(value, here);
+  }
+}
+
 // Intentionally duplicates read_object()'s loop: sharing it degrades GCC 16 codegen for
 // non-flattening classes.
 template <typename Root, typename Flattened>
 [[nodiscard]] bool read_flattened(Flattened& object, const field_values<Root>& found,
-                                  const decode_cursor& here, const bool extra_valid) {
+                                  const decode_cursor& here, const bool extra_valid,
+                                  field_defaults<Root>& defaulted) {
   // Sibling validators may still run. Only the owner of a failed extension
   // and its ancestors contain a partial map.
   bool valid = !has_extra_v<Flattened> || extra_valid;
@@ -566,15 +610,16 @@ template <typename Root, typename Flattened>
       return false;
     }
     if constexpr (is_flattened(member)) {
-      if (!read_flattened<Root>(object.[:member:], found, here, extra_valid)) {
+      if (!read_flattened<Root>(object.[:member:], found, here, extra_valid,
+                                defaulted)) {
         valid = false;
       }
     } else if (!read_member<Root, member>(object, found[field_position_v<Root, member>],
-                                          here)) {
+                                          here, defaulted)) {
       valid = false;
     }
   }
-  return valid && finish_class(object, here);
+  return valid && finish_class<Root>(object, here, defaulted);
 }
 
 template <typename Type, bool Tagged>
@@ -584,6 +629,7 @@ template <typename Type, bool Tagged>
     return false;
   }
   field_values<Type> found{};
+  field_defaults<Type> defaulted{};
   const auto keys = pair_members<Type, Tagged>(view, here, found, object);
   bool valid = keys.valid;
   template for (constexpr std::meta::info member : declared_members_v<Type>) {
@@ -597,15 +643,16 @@ template <typename Type, bool Tagged>
       }
     }
     if constexpr (is_flattened(member)) {
-      if (!read_flattened<Type>(object.[:member:], found, here, keys.captured)) {
+      if (!read_flattened<Type>(object.[:member:], found, here, keys.captured,
+                                defaulted)) {
         valid = false;
       }
     } else if (!read_member<Type, member>(object, found[field_position_v<Type, member>],
-                                          here)) {
+                                          here, defaulted)) {
       valid = false;
     }
   }
-  return valid && finish_class(object, here);
+  return valid && finish_class<Type>(object, here, defaulted);
 }
 
 template <typename Type>

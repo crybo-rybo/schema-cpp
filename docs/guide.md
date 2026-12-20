@@ -1383,8 +1383,12 @@ changed the temporary value. Keep external side effects out of normalizers.
   wrapper follows the same order. For `flatten`, annotate the nested class
   or its individual fields.
 - A function can change a whole object or collection. Scrydantic rechecks
-  its nested values, including defaults, after such a change. Nested
-  validators may therefore run twice. A normalized float that changes is
+  its nested values after a normalizer runs, whether or not it changed them.
+  Nested validators may therefore run twice. After a class normalizer, a
+  member the input left out holds a program value, as its initializer does.
+  It is rechecked only with `validate_defaults`, and its issues have
+  `from_default` set. Values nested inside a supplied member are rechecked
+  as input. A normalized float that changes is
   checked at its new value. An unchanged float retains the original
   pre-rounding checks.
 

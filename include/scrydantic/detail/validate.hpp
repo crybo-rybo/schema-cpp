@@ -11,6 +11,7 @@
 #include <scrydantic/detail/model.hpp>
 #include <scrydantic/error.hpp>
 #include <scrydantic/json.hpp>
+#include <span>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -47,9 +48,13 @@ template <typename Map>
 [[nodiscard]] bool validate_map(const Map& values, const decode_cursor& here,
                                 std::size_t depth);
 
+// After a class normalizer, `defaulted` marks the members, by field position,
+// that the input left out. They hold program values, so they are checked like
+// initializers: only with validate_defaults, with issues marked from_default.
 template <typename Root, typename Owner>
 [[nodiscard]] bool validate_object(const Owner& object, const decode_cursor& here,
-                                   const std::size_t depth, bool extra_valid = true) {
+                                   const std::size_t depth, bool extra_valid = true,
+                                   const std::span<const bool> defaulted = {}) {
   if constexpr (std::same_as<Root, Owner> && has_extra_v<Root>) {
     using Map = std::remove_cvref_t<decltype(extra_store(object))>;
     if constexpr (has_checks_v<Map>) {
@@ -62,7 +67,13 @@ template <typename Root, typename Owner>
       return false;
     }
     if constexpr (is_flattened(member)) {
-      if (!validate_object<Root>(object.[:member:], here, depth, extra_valid)) {
+      if (!validate_object<Root>(object.[:member:], here, depth, extra_valid,
+                                 defaulted)) {
+        valid = false;
+      }
+    } else if (!defaulted.empty() && defaulted[field_position_v<Root, member>]) {
+      if (!here.check_default(
+              [&] { return validate_member<Root, member>(object, here, depth); })) {
         valid = false;
       }
     } else if (!validate_member<Root, member>(object, here, depth)) {

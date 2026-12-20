@@ -203,6 +203,82 @@ TEST_CASE("normalization rechecks typed extensions of a flattened class") {
   CHECK(scrydantic::json_pointer(value.error().issues.front().path) == "/first/name");
 }
 
+int initial_count{};
+int compute() { return initial_count; }
+Status positive(const int& value) {
+  if (value > 0) {
+    return {};
+  }
+  return std::unexpected(scrydantic::rejection("must be positive"));
+}
+
+struct Box;
+void touch(Box&) {}
+struct[[= normalize<&touch>]] Box {
+  [[= check<&positive>]] int n = compute();
+  int m;
+};
+
+struct Raised;
+void lower(Raised& value);
+struct[[= normalize<&lower>]] Raised {
+  [[= check<&positive>]] int n{1};
+};
+void lower(Raised& value) { value.n = 0; }
+
+struct Recovered;
+void keep(Recovered&) {}
+struct[[= normalize<&keep>]] Recovered {
+  [[ = check<&positive>, = scrydantic::default_on_error ]] int n = compute();
+};
+
+struct Boxed {
+  [[= scrydantic::flatten]] Box box;
+};
+
+[[= scrydantic::tool{"Store a box"}]] inline int store(Box box) { return box.m; }
+
+TEST_CASE("a class normalizer keeps trusted defaults trusted") {
+  constexpr scrydantic::DecodeOptions checked{.validate_defaults = true};
+  const auto bad_default = [](const auto& result) {
+    REQUIRE_FALSE(result);
+    const auto& error = result.error();
+    REQUIRE(error.issues.size() == 1);
+    CHECK(error.issues[0].from_default);
+    CHECK(error.issues[0].kind == scrydantic::IssueKind::failed_check);
+    CHECK(scrydantic::json_pointer(error.issues[0].path) == "/n");
+    CHECK(error.model_message.empty());
+  };
+  // An unchanged invalid initializer is trusted, as it is without a normalizer.
+  CHECK(scrydantic::decode<Box>(R"({"m":1})"));
+  CHECK(scrydantic::decode<Boxed>(R"({"m":1})"));
+  CHECK(scrydantic::decode<Recovered>(R"({"n":"x"})"));
+  bad_default(scrydantic::decode<Box>(R"({"m":1})", checked));
+  bad_default(scrydantic::decode<Boxed>(R"({"m":1})", checked));
+  bad_default(scrydantic::decode<Recovered>(R"({"n":"x"})", checked));
+
+  // A value the normalizer leaves in an omitted member is the program's too.
+  CHECK(scrydantic::decode<Raised>("{}"));
+  bad_default(scrydantic::decode<Raised>("{}", checked));
+
+  // A supplied member is still checked as input after the normalizer runs.
+  const auto supplied = scrydantic::decode<Box>(R"({"m":1,"n":0})");
+  REQUIRE_FALSE(supplied);
+  CHECK_FALSE(supplied.error().issues.at(0).from_default);
+  CHECK(supplied.error().model_message == "$.n must be positive");
+  const auto lowered = scrydantic::decode<Raised>(R"({"n":5})");
+  REQUIRE_FALSE(lowered);
+  CHECK_FALSE(lowered.error().issues.at(0).from_default);
+
+  const auto tools = scrydantic::bind<^^store>(checked);
+  REQUIRE(tools.size() == 1);
+  const auto rejected = tools[0].invoke(R"({"m":1})");
+  bad_default(rejected);
+  CHECK(rejected.error().stage == scrydantic::ErrorStage::invalid_default);
+  const auto trusted = scrydantic::bind<^^store>();
+  CHECK(trusted[0].invoke(R"({"m":1})"));
+}
+
 using Labels = std::map<std::string, int>;
 void remove_old(Labels& values) { values.erase("old"); }
 struct Details {
