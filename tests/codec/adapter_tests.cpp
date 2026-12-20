@@ -3,6 +3,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <map>
+#include <memory>
 #include <optional>
 #include <scrydantic/scrydantic.hpp>
 #include <string>
@@ -198,7 +199,23 @@ template <int N> struct scrydantic::adapter<invalid_adapters::Domain<N>> {
   to_wire(const T&);
 };
 
+template <> struct scrydantic::adapter<invalid_adapters::Domain<5>> {
+  using wire_type = std::optional<int>;
+  static scrydantic::Result<invalid_adapters::Domain<5>> from_wire(wire_type);
+  static scrydantic::Result<wire_type> to_wire(const invalid_adapters::Domain<5>&);
+};
+
 namespace {
+using Nullable = invalid_adapters::Domain<5>;
+struct[[= scrydantic::transparent]] Box {
+  Nullable value;
+};
+
+static_assert(scrydantic::SupportedValue<Nullable>);
+static_assert(!scrydantic::SupportedValue<std::optional<Nullable>>);
+static_assert(!scrydantic::SupportedValue<std::optional<Box>>);
+static_assert(!scrydantic::SupportedValue<std::optional<std::indirect<Nullable>>>);
+
 TEST_CASE("adapter definitions fail concept checks with a targeted diagnostic") {
   using namespace invalid_adapters;
   static_assert(!scrydantic::SupportedValue<Aggregate>);

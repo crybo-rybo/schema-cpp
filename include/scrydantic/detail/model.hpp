@@ -548,10 +548,15 @@ consteval std::meta::info transparent_member_of(const std::meta::info type) {
 }
 
 // Depth cap prevents infinite loops on malformed/cyclic transparent wrappers.
-consteval std::meta::info unwrap_transparent(const std::meta::info reflected) {
+consteval std::meta::info unwrap_transparent(const std::meta::info reflected,
+                                             const bool follow_indirect = false) {
   auto type = plain_type(reflected);
   for (std::size_t depth = 0; depth < 64; ++depth) {
     const auto kind = kind_of(type);
+    if (follow_indirect && kind == value_kind::indirect) {
+      type = plain_type(element_of(type));
+      continue;
+    }
     if (kind == value_kind::adapted) {
       const auto wire = adapter_of(type).wire;
       if (wire == std::meta::info{}) {

@@ -477,8 +477,7 @@ private:
       return problem(path, type, "has a cv-qualified or reference element");
     }
     if (kind == value_kind::optional) {
-      const auto reason = null_problem(element);
-      return reason.empty() ? check(element, path) : problem(path, type, reason);
+      return check_optional(type, element, path);
     }
     if (kind == value_kind::indirect) {
       return kind_of(element) == value_kind::optional
@@ -496,16 +495,29 @@ private:
     return check(element, element_path(path, type));
   }
 
-  static consteval std::string_view null_problem(const std::meta::info element) {
-    if (kind_of(unwrap_transparent(element)) == value_kind::optional) {
-      return "nests std::optional directly; one optional layer is the only "
-             "nullable form";
+  consteval std::string check_optional(const std::meta::info type,
+                                       const std::meta::info element,
+                                       const std::string& path) {
+    if (kind_of(element) == value_kind::optional) {
+      return problem(path, type,
+                     "nests std::optional directly; one optional layer is the only "
+                     "nullable form");
     }
-    const auto owned = owned_type(unwrap_transparent(element));
+    // Diagnose invalid wrappers before testing whether their wire type can be null.
+    if (auto text = check(element, path); !text.empty()) {
+      return text;
+    }
+    const auto owned = unwrap_transparent(element, true);
+    if (kind_of(owned) == value_kind::optional) {
+      return problem(path, type,
+                     "holds an adapted value whose wire_type is already nullable");
+    }
     if (kind_of(owned) == value_kind::variant &&
         alternative_of_kind(owned, alternative_kind::null) != std::meta::info{}) {
-      return "holds a variant with a std::monostate alternative, so null would be "
-             "both the empty optional and that alternative; keep one of the two";
+      return problem(
+          path, type,
+          "holds a variant with a std::monostate alternative, so null would be "
+          "both the empty optional and that alternative; keep one of the two");
     }
     return {};
   }

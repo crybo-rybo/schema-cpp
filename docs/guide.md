@@ -182,7 +182,9 @@ optional when null is meaningful. For a tool parameter that lacks a default
 constructor, use such an argument struct or give the parameter a default
 argument. Use the same adapted type for results, mapped values and patch
 replacements. An omitted patch field leaves the old ID alone, and a null
-replacement clears an optional ID.
+replacement clears an optional ID. If the representation already uses
+`std::optional` or a variant with `std::monostate`, another optional around
+the domain value would make JSON null ambiguous and is rejected.
 
 ## Annotations
 
