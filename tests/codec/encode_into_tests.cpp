@@ -1,6 +1,7 @@
 // Append into a reusable buffer while preserving both spellings and error paths.
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
+#include <flat_map>
 #include <limits>
 #include <map>
 #include <memory>
@@ -152,6 +153,24 @@ TEST_CASE("an append reads aliased strings and views before growing the buffer")
   const std::map<std::string, Label> labels{{"label", Label{name}}};
   REQUIRE(scrydantic::encode_into(labels, name));
   CHECK(name == R"(Ada{"label":"Ada"})");
+
+  // A flat map's key storage survives the move, so a caller can still hold
+  // the destination as a reference to one of its keys.
+  for (const auto verbatim : {false, true}) {
+    std::vector<std::string> keys{"x"};
+    auto& key = keys.front();
+    std::flat_map<std::string, int> keyed(std::sorted_unique, std::move(keys),
+                                          std::vector<int>{1});
+    REQUIRE(std::addressof(keyed.keys().front()) == std::addressof(key));
+    const auto separate = verbatim ? scrydantic::encode_verbatim(keyed)->text
+                                   : scrydantic::encode(keyed)->text;
+    const auto prefixed = key + separate;
+    const auto status = verbatim ? scrydantic::encode_verbatim_into(keyed, key)
+                                 : scrydantic::encode_into(keyed, key);
+    REQUIRE(status);
+    CHECK(key == prefixed);
+    CHECK(key == R"(x{"x":1})");
+  }
 
   scrydantic::Json invalid{.text = "[1"};
   const auto status = scrydantic::encode_into(invalid, invalid.text);

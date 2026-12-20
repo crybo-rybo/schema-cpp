@@ -557,8 +557,10 @@ template <typename Type>
     }
     return false;
   } else if constexpr (kind_of(^^Type) == value_kind::map) {
+    // A key is written after the opening brace, so it can alias the output too.
     return std::ranges::any_of(value, [&](const auto& entry) {
-      return references_output(entry.second, output, depth + 1);
+      return references_output(entry.first, output, depth + 1) ||
+             references_output(entry.second, output, depth + 1);
     });
   } else {
     return !visit_positions(value, [&](const auto& item, std::size_t) {
