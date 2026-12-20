@@ -4,7 +4,9 @@
 #include <concepts>
 #include <cstddef>
 #include <expected>
+#include <limits>
 #include <meta>
+#include <ranges>
 #include <scrydantic/detail/checks.hpp>
 #include <scrydantic/detail/constraints.hpp>
 #include <scrydantic/detail/failure.hpp>
@@ -26,6 +28,53 @@ template <typename Type>
 [[nodiscard]] bool validate_value(const Type& value, const decode_cursor& here,
                                   std::size_t depth);
 
+// A maximum on items or properties that decoding checks before reading the
+// elements of a JSON array or object.
+struct input_limit {
+  checked_size size{.max = std::numeric_limits<std::size_t>::max()};
+  JsonKind kind{};
+  std::string_view kind_reason{};
+};
+
+template <std::meta::info Member>
+inline constexpr input_limit input_limit_v = [] consteval {
+  if constexpr (Member != std::meta::info{}) {
+    for (const auto constraint : checked_constraints_v<Member>) {
+      if (annotation_matches(constraint, ^^properties)) {
+        return input_limit{.size = checked_size_of(constraint),
+                           .kind = JsonKind::object,
+                           .kind_reason = "must be an object"};
+      }
+      if (annotation_matches(constraint, ^^items)) {
+        return input_limit{.size = checked_size_of(constraint),
+                           .kind = JsonKind::array,
+                           .kind_reason = "must be an array"};
+      }
+    }
+  }
+  return input_limit{};
+}();
+
+// Report an oversized collection before its elements, in the order decoding
+// does, so that validate and decode describe one value with the same issues.
+template <std::meta::info Member, typename Value>
+[[nodiscard]] bool within_input_limit(const Value& value, const decode_cursor& here) {
+  constexpr auto limit = input_limit_v<Member>;
+  if constexpr (limit.size.max == std::numeric_limits<std::size_t>::max()) {
+    return true;
+  } else if constexpr (kind_of(^^Value) == value_kind::optional) {
+    return !value || within_input_limit<Member>(*value, here);
+  } else if constexpr (kind_of(^^Value) == value_kind::indirect) {
+    return value.valueless_after_move() || within_input_limit<Member>(*value, here);
+  } else {
+    if (std::ranges::size(value) > limit.size.max) {
+      here.report(IssueKind::violated_constraint, limit.size.max_reason);
+      return false;
+    }
+    return true;
+  }
+}
+
 template <typename Root, std::meta::info Member, typename Owner>
 [[nodiscard]] bool validate_member(const Owner& object, const decode_cursor& parent,
                                    const std::size_t depth) {
@@ -33,7 +82,7 @@ template <typename Root, std::meta::info Member, typename Owner>
   constexpr std::string_view key = field.key_view();
   const decode_cursor here = parent.member(key);
   const auto& value = object.[:Member:];
-  if (!validate_value(value, here, depth)) {
+  if (!within_input_limit<Member>(value, here) || !validate_value(value, here, depth)) {
     return false;
   }
   if constexpr (!checked_constraints_v<Member>.empty() ||
@@ -117,7 +166,7 @@ template <typename Type>
                                         const std::size_t depth) {
   constexpr std::meta::info member = transparent_member_of(^^Type);
   const auto& inner = value.[:member:];
-  if (!validate_value(inner, here, depth)) {
+  if (!within_input_limit<member>(inner, here) || !validate_value(inner, here, depth)) {
     return false;
   }
   if constexpr (!checked_constraints_v<member>.empty() ||

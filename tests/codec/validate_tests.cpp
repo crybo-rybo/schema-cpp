@@ -723,9 +723,11 @@ TEST_CASE("a member's constraints see through its optional and its indirect") {
               "violated_constraint $.boxed must be at least 1",
               "failed_check $.both must be even",
               "violated_constraint $.rows must have at most 1 item"});
-  // What a member holds is checked before the member is: an invalid row is the
-  // issue, and the count of rows is not looked at.
+  // An items maximum is checked first, as decoding checks it before reading
+  // any row. Within it, what a member holds is checked before the member is.
   CHECK(violations(Wrapped{.rows = std::vector<Row>{{.age = -1}, {.age = 1}}}) ==
+        Lines{"violated_constraint $.rows must have at most 1 item"});
+  CHECK(violations(Wrapped{.rows = std::vector<Row>{{.age = -1}}}) ==
         Lines{"violated_constraint $.rows[0].age must be at least 0"});
 }
 

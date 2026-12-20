@@ -13,6 +13,30 @@
 #include <variant>
 #include <vector>
 
+namespace counted {
+// Counts its conversions, to show which bounds apply before any of them run.
+class Ticket {
+public:
+  explicit Ticket(const int number) : number_{number} {}
+  [[nodiscard]] int number() const { return number_; }
+
+private:
+  int number_;
+};
+inline int conversions{};
+} // namespace counted
+
+template <> struct scrydantic::adapter<counted::Ticket> {
+  using wire_type = int;
+  static scrydantic::Result<counted::Ticket> from_wire(const int wire) {
+    ++counted::conversions;
+    return counted::Ticket{wire};
+  }
+  static scrydantic::Result<int> to_wire(const counted::Ticket& value) {
+    return value.number();
+  }
+};
+
 namespace {
 using catalog::Id;
 using scrydantic::IssueKind;
@@ -62,6 +86,42 @@ TEST_CASE("an adapter constructs an owning value after checking its wire type") 
   CHECK(item->text == R"({"id":"id-8"})");
   CHECK_FALSE(scrydantic::schema_v<Item>.contains("default"));
   CHECK(scrydantic::schema_v<Item>.contains(scrydantic::schema_v<Id>));
+}
+
+TEST_CASE("an items maximum rejects an oversized array before any conversion") {
+  struct Queue {
+    [[= scrydantic::items{.max = 4}]] std::vector<counted::Ticket> tickets;
+    [[ = scrydantic::items{.max = 2},
+       = scrydantic::default_on_error ]] std::optional<std::vector<counted::Ticket>>
+        spare{};
+  };
+  std::string many{"["};
+  for (int i = 0; i < 1000; ++i) {
+    many += (i == 0 ? "" : ",") + std::to_string(i);
+  }
+  many += "]";
+  counted::conversions = 0;
+  const auto oversized = scrydantic::decode<Queue>(R"({"tickets":)" + many + "}");
+  REQUIRE_FALSE(oversized);
+  one_issue(oversized.error(), IssueKind::violated_constraint, "$.tickets");
+  CHECK(oversized.error().message == "$.tickets must have at most 4 items");
+  CHECK(counted::conversions == 0);
+
+  const auto recovered =
+      scrydantic::decode<Queue>(R"({"tickets":[1,2,3,4],"spare":)" + many + "}");
+  REQUIRE(recovered);
+  CHECK_FALSE(recovered->spare);
+  CHECK(counted::conversions == 4);
+
+  const auto quoted = scrydantic::decode<Queue>(R"({"tickets":"[1,2,3,4,5]"})",
+                                                {.coerce_structures = true});
+  REQUIRE_FALSE(quoted);
+  CHECK(quoted.error().message == "$.tickets must have at most 4 items");
+  CHECK(counted::conversions == 4);
+  const auto wrong = scrydantic::decode<Queue>(R"({"tickets":{}})");
+  REQUIRE_FALSE(wrong);
+  one_issue(wrong.error(), IssueKind::wrong_type, "$.tickets");
+  CHECK(scrydantic::decode<Queue>(R"({"tickets":[],"spare":null})"));
 }
 
 TEST_CASE("adapter failures distinguish syntax, type, constraints and conversion") {

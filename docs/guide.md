@@ -1342,6 +1342,10 @@ Constraints bound a member in its schema and in decoding at the same time:
 An `items` maximum below capacity tightens that limit. A larger maximum has
 no effect. A minimum above capacity is a compile error. Decoding an array
 over capacity reports `wrong_size` at the array before decoding its elements.
+Likewise, an array longer than an `items` maximum is rejected before any of
+its elements is decoded or passed to an adapter. As with a map's `properties`
+maximum, that is then the collection's only issue, and `validate` reports it
+the same way.
 With string elements, see the libstdc++ 16 limitation on defaults in
 [Schemas](#schemas).
 
@@ -1379,8 +1383,9 @@ changed the temporary value. Keep external side effects out of normalizers.
 - Members and tool parameters receive the decoded value inside `std::optional`
   and `std::indirect`. A missing key or empty optional skips the function.
   A patch normalizes supplied replacements. Applying it never normalizes
-  the destination. Input limits such as fixed array capacity and a map's
-  `properties` maximum still apply before reading the elements. The
+  the destination. Input limits such as fixed array capacity, an `items`
+  maximum and a map's `properties` maximum still apply before reading the
+  elements. The
   normalized value must satisfy the declared bounds too.
 - A class normalizer runs after its members have decoded successfully,
   before class `check` functions and `validator` methods. A transparent

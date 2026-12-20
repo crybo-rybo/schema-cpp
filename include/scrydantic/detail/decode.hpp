@@ -401,28 +401,20 @@ template <typename Type, bool Tagged>
   return keys;
 }
 
-// Bound work on untrusted maps before allocating storage or reading any values.
-// The regular member check still enforces both bounds on the decoded map.
+// Bound work on untrusted maps and arrays before allocating storage or reading
+// any values, so that no element or adapter conversion runs past a maximum.
+// The regular member check still enforces both bounds on the decoded value.
 template <std::meta::info Member, typename Value>
 [[nodiscard]] decode_result<Value> read_field_value(json_node view,
                                                     const decode_cursor& here) {
-  constexpr auto limits = [] consteval {
-    if constexpr (Member != std::meta::info{}) {
-      for (const auto constraint : checked_constraints_v<Member>) {
-        if (annotation_matches(constraint, ^^properties)) {
-          return checked_size_of(constraint);
-        }
-      }
-    }
-    return checked_size{.max = std::numeric_limits<std::size_t>::max()};
-  }();
-  if constexpr (limits.max != std::numeric_limits<std::size_t>::max()) {
+  constexpr auto limit = input_limit_v<Member>;
+  if constexpr (limit.size.max != std::numeric_limits<std::size_t>::max()) {
     if (view.kind() != JsonKind::null) {
-      if (!read_structure(view, here, JsonKind::object, "must be an object")) {
+      if (!read_structure(view, here, limit.kind, limit.kind_reason)) {
         return decode_failed<Value>();
       }
-      if (view.size() > limits.max) {
-        return here.fail(IssueKind::violated_constraint, limits.max_reason);
+      if (view.size() > limit.size.max) {
+        return here.fail(IssueKind::violated_constraint, limit.size.max_reason);
       }
     }
   }
