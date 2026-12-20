@@ -1978,6 +1978,10 @@ result, see [For library authors](#for-library-authors).
   `is_valid_json`.
 - `is_valid_json(text)` checks text without allocating or building a document.
   It and `compact_json` check the JSON grammar and accept repeated keys.
+- `is_valid_utf8(text)` checks raw bytes for valid UTF-8 in one allocation-free
+  `constexpr` pass, matching what `encode` accepts in strings (including empty
+  text, quotes, control characters, and embedded NULs). Unlike
+  `is_valid_json(text)`, it checks UTF-8 encoding rather than the JSON grammar.
 - `escape_json_string(text)` and `format_json_number(value)` spell a string or
   a number exactly as the encoder does, for JSON built by hand.
 
