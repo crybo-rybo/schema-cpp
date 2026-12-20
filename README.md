@@ -24,7 +24,6 @@ the rest of `schemacpp` qualified:
 ```cpp
 #include <schemacpp/schemacpp.hpp>
 
-namespace sc = schemacpp;
 using namespace schemacpp::annotations;
 
 struct ServerConfig {
@@ -39,20 +38,22 @@ struct ServerConfig {
 };
 
 // The JSON Schema is computed at compile time.
-constexpr std::string_view schema = sc::schema_v<ServerConfig>;
+constexpr std::string_view schema = schemacpp::schema_v<ServerConfig>;
 
 // Strict decoding reports every error in a single pass.
-auto cfg = sc::decode<ServerConfig>(R"({
+const char* invalid_json = R"({
   "host": "",
   "port": 70000
-})");
-// cfg.error().message:
+})";
+auto decoded = schemacpp::decode<ServerConfig>(invalid_json);
+// decoded.error().message:
 //   $.host must have at least 1 character
 //   $.port must be at most 65535
 
 // Canonical encoding writes sorted keys and omits empty skip_null optionals.
-auto json = sc::encode(ServerConfig{.host = "api.example.com"});
-// json->text:
+ServerConfig config{.host = "api.example.com"};
+auto encoded = schemacpp::encode(config);
+// encoded->text:
 //   {"host":"api.example.com","port":443}
 ```
 
@@ -72,12 +73,13 @@ struct [[= tag{"square"}]] Square {
 
 using Shape = std::variant<Circle, Square>;
 
-auto json = sc::encode(Shape{Circle{.radius = 1.5}});
-// json->text:
+Shape shape = Circle{.radius = 1.5};
+auto encoded = schemacpp::encode(shape);
+// encoded->text:
 //   {"radius":1.5,"type":"circle"}
 
-auto bad = sc::decode<Shape>(R"({"type": "hex"})");
-// bad.error().message:
+auto decoded = schemacpp::decode<Shape>(R"({"type": "hex"})");
+// decoded.error().message:
 //   $.type must be one of: circle, square
 ```
 
@@ -102,15 +104,22 @@ std::vector<std::string> search_docs(
 } // namespace tools
 
 // Reflect the namespace at compile time and register all annotated tools.
-auto set = sc::ToolSet<>::make(sc::bind<^^tools>());
+auto bound = schemacpp::bind<^^tools>();
+auto registry = schemacpp::ToolSet<>::make(std::move(bound));
 
-// Inspect generated schemas for MCP / LLM tool manifests:
-set->find("search_docs")->input_schema.text;
-// {"additionalProperties":false,"properties":{"limit":{"maximum":50,"minimum":1,"type":"integer"},"query":{"description":"Search query","type":"string"}},"required":["query"],"type":"object"}
+// Inspect generated schemas for MCP / LLM tool manifests.
+const auto* search = registry->find("search_docs");
+// search->input_schema.text (compact JSON, wrapped here for readability):
+//   {"additionalProperties":false,
+//    "properties":{"limit":{"maximum":50,"minimum":1,"type":"integer"},
+//                  "query":{"description":"Search query","type":"string"}},
+//    "required":["query"],"type":"object"}
 
 // Dispatch by name: decodes & validates arguments, calls the function, encodes the result.
-auto ok  = set->invoke("search_docs", R"({"query": "reflection"})");
-auto err = set->invoke("search_docs", R"({"query": "reflection", "limit": 99})");
+auto ok = registry->invoke("search_docs", R"({"query": "reflection"})");
+
+auto err = registry->invoke(
+    "search_docs", R"({"query": "reflection", "limit": 99})");
 // err.error().model_message:
 //   $.limit must be at most 50
 ```
