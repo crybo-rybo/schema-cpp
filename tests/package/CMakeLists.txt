@@ -27,3 +27,12 @@ target_compile_definitions(
   scrydantic_package_consumer
   PRIVATE "SCRYDANTIC_EXPECTED_VERSION=\"${SCRYDANTIC_CONSUMED_VERSION}\""
 )
+
+# A raw JSON client links only the compiled C++23 target, even when both
+# targets are consumed in the same project.
+add_executable(scrydantic_json_consumer json.cpp)
+target_link_libraries(scrydantic_json_consumer PRIVATE scrydantic::json)
+set_target_properties(
+  scrydantic_json_consumer
+  PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
+)

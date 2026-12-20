@@ -2,11 +2,15 @@
 
 Pydantic-style JSON for C++26. Declare a plain struct and Scrydantic uses
 static reflection to give you its JSON Schema, a strict decoder that reports
-every problem with its path, and a canonical encoder. Annotate a function and
+up to 64 issues with their paths, and a canonical encoder. Annotate a function and
 it becomes a tool that a model, or any other JSON client, can call.
 
-There is no code generator, no macros, and no dependency beyond the standard
-library.
+Models need no code generation or macros. The library depends only on the
+standard library.
+
+See the [guide index and migration notes](docs/compatibility.md) for
+examples and changes since 0.8.1. The examples here use this checkout.
+The tagged version below predates the new APIs.
 
 ## Start with a model
 
@@ -91,7 +95,7 @@ handles each way a call can fail, a tool that throws included.
 
 ## Requirements
 
-- GCC 16.2 or newer. It is the only compiler that implements C++26 reflection.
+- GCC 16.2 or newer with C++26 reflection.
 - CMake 3.30 or newer.
 
 ## Add it to your project
@@ -113,7 +117,10 @@ Or install it (`cmake --install build/dev --prefix <prefix>`) and use
 `find_package(scrydantic 0.8 CONFIG REQUIRED)`.
 
 The `scrydantic::scrydantic` target turns on C++26 and `-freflection` for you.
-Scrydantic is pre-1.0, so a minor release can change the API.
+For a C++23 program that only needs JSON, link `scrydantic::json` and
+include `<scrydantic/json.hpp>`. Scrydantic is pre-1.0, so a minor release
+can change the API. [Compatibility and migration](docs/compatibility.md)
+covers public headers, build targets and upgrade checks.
 
 ## Build and test
 

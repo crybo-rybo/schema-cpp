@@ -1,8 +1,9 @@
 # Scrydantic guide
 
-Everything is in one header, `<scrydantic/scrydantic.hpp>`, and in the
-`scrydantic` namespace. The examples below leave out the `scrydantic::` prefix
-in prose, but not in code.
+Include `<scrydantic/scrydantic.hpp>` for all public APIs in the `scrydantic`
+namespace. The examples below use qualified names. For specific headers,
+compiled examples and upgrades from 0.8.1, see
+[Compatibility and migration](compatibility.md).
 
 - [Models](#models)
 - [Adapting a domain type](#adapting-a-domain-type)

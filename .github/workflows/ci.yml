@@ -103,9 +103,8 @@ jobs:
             echo '```'
           } >> "${GITHUB_STEP_SUMMARY}"
 
-  # Build and run a consumer that knows only find_package(scrydantic) against
-  # the installed package (without tests or examples), and the same consumer
-  # with Scrydantic as a subdirectory, as FetchContent adds it.
+  # Exercise the reflected and C++23 JSON targets in an installed package
+  # and as a subdirectory, as FetchContent adds it.
   package:
     name: package (${{ matrix.mode }})
     strategy:
@@ -129,8 +128,9 @@ jobs:
       - name: Use the source tree
         if: matrix.mode == 'subdirectory'
         run: echo "CONSUMER_ARGS=-DSCRYDANTIC_SOURCE_DIR=${GITHUB_WORKSPACE}" >> "${GITHUB_ENV}"
-      - name: Build and run the consumer
+      - name: Build and run both consumers
         run: |
           cmake -S tests/package -B build/consumer -G Ninja "${CONSUMER_ARGS}"
           cmake --build build/consumer
           build/consumer/scrydantic_package_consumer
+          build/consumer/scrydantic_json_consumer
