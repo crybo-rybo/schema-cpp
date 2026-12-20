@@ -3127,3 +3127,279 @@ TEST_CASE("encode_into handles aliased strings, views and raw JSON buffers") {
   CHECK(bad_alias.text == "[1");
   CHECK(bad_status.error().message == "$ is not valid JSON");
 }
+
+namespace canonical_decode_cases {
+
+using schemacpp::Json;
+using schemacpp::Status;
+
+struct RawEnvelope {
+  std::string label;
+  int count{};
+  double ratio{};
+  Json body;
+  Json defaulted{.text = R"({ "keep" : 1 })"};
+};
+
+struct NestedHolder {
+  std::vector<Json> items;
+  std::map<std::string, Json> table;
+  std::optional<Json> maybe;
+  std::array<Json, 2> fixed;
+  std::tuple<int, Json> pair;
+  [[= schemacpp::extra]] std::map<std::string, Json> extra;
+};
+
+struct[[= schemacpp::tag{"event"}]] EventPayload {
+  Json data;
+};
+
+struct[[= schemacpp::tag{"ping"}]] PingPayload {
+  int seq{};
+};
+
+using MixedVariant =
+    std::variant<std::string, EventPayload, PingPayload, std::vector<Json>>;
+
+struct[[= schemacpp::transparent]] TransparentJson {
+  Json value;
+};
+
+class AdaptedJson {
+public:
+  explicit AdaptedJson(std::string text) : text_(std::move(text)) {}
+  [[nodiscard]] const std::string& text() const noexcept { return text_; }
+
+private:
+  std::string text_;
+};
+
+inline Status reject_spaces(Json& value) {
+  if (value.text.contains(' ')) {
+    return schemacpp::fail("must not contain spaces");
+  }
+  return {};
+}
+
+inline Status require_a_first(const Json& value) {
+  if (!value.text.starts_with(R"({"a":)")) {
+    return schemacpp::fail("must begin with key a");
+  }
+  return {};
+}
+
+struct CheckedJson {
+  [[
+    = schemacpp::normalize<&reject_spaces>, = schemacpp::check<&require_a_first>,
+    = schemacpp::default_on_error
+  ]] Json body{.text = R"({ "fallback" : 1 })"};
+};
+
+struct CoercedInner {
+  Json body;
+};
+
+struct CoercedOuter {
+  [[= schemacpp::default_on_error]] CoercedInner inner{};
+};
+
+template <typename Type>
+[[nodiscard]] schemacpp::Result<Type>
+decode_both(const std::string_view text, const schemacpp::DecodeOptions& options,
+            const bool from_view) {
+  if (!from_view) {
+    return schemacpp::decode<Type>(text, options);
+  }
+  const auto view = schemacpp::JsonView::parse(text);
+  REQUIRE(view);
+  return schemacpp::decode<Type>(*view, options);
+}
+
+} // namespace canonical_decode_cases
+
+template <> struct schemacpp::adapter<canonical_decode_cases::AdaptedJson> {
+  using wire_type = schemacpp::Json;
+
+  static schemacpp::Result<canonical_decode_cases::AdaptedJson> from_wire(Json wire) {
+    return canonical_decode_cases::AdaptedJson{std::move(wire.text)};
+  }
+
+  static schemacpp::Result<Json>
+  to_wire(const canonical_decode_cases::AdaptedJson& value) {
+    return Json{.text = value.text()};
+  }
+};
+
+TEST_CASE("canonicalize_json matches JsonView::to_json without affecting defaults or "
+          "typed fields") {
+  using canonical_decode_cases::decode_both;
+  using canonical_decode_cases::RawEnvelope;
+  constexpr schemacpp::DecodeOptions canonical_opts{.canonicalize_json = true};
+
+  constexpr std::string_view raw =
+      R"({"z": [1, -42, 18446744073709551615, 2.50, 1e2, -0, )"
+      R"(123456789012345678901234567890, 0.10000000000000000001], )"
+      R"("s": "\u0041\/\n", "dup": 1, "\u0064up": 2, "a": null})";
+  const auto parsed_raw = schemacpp::JsonView::parse(raw);
+  REQUIRE(parsed_raw);
+  const std::string expected = parsed_raw->to_json().text;
+  CHECK(expected == R"({"a":null,"dup":2,"s":"A/\n","z":[1,-42,18446744073709551615,)"
+                    R"(2.5,100,-0,1.2345678901234568E29,0.1]})");
+
+  const std::string envelope_text =
+      R"({"label":"a\u0042","count":7,"ratio":2.50,"body":  )" + std::string{raw} +
+      "  }";
+
+  for (const bool from_view : {false, true}) {
+    const auto root_default = decode_both<schemacpp::Json>(raw, {}, from_view);
+    const auto root_canon =
+        decode_both<schemacpp::Json>(raw, canonical_opts, from_view);
+    REQUIRE(root_default);
+    REQUIRE(root_canon);
+    CHECK(root_default->text == raw);
+    CHECK(root_canon->text == expected);
+
+    const auto env_default = decode_both<RawEnvelope>(envelope_text, {}, from_view);
+    const auto env_canon =
+        decode_both<RawEnvelope>(envelope_text, canonical_opts, from_view);
+    REQUIRE(env_default);
+    REQUIRE(env_canon);
+    CHECK(env_default->body.text == raw);
+    CHECK(env_canon->body.text == expected);
+    // Unrelated typed fields and omitted default initializers are unaffected.
+    CHECK(env_canon->label == env_default->label);
+    CHECK(env_canon->count == env_default->count);
+    CHECK(env_canon->ratio == env_default->ratio);
+    CHECK(env_canon->defaulted.text == R"({ "keep" : 1 })");
+  }
+  const auto null_view =
+      schemacpp::decode<schemacpp::Json>(schemacpp::JsonView{}, canonical_opts);
+  REQUIRE(null_view);
+  CHECK(null_view->text == "null");
+}
+
+TEST_CASE("canonicalize_json covers nested containers, optionals, variants, extra, "
+          "wrappers, and adapters") {
+  using namespace canonical_decode_cases;
+  constexpr schemacpp::DecodeOptions canonical_opts{.canonicalize_json = true};
+
+  const std::string nested_text = R"({"items":[{"b":1,"a":2},[ 1 , 2.0 ]],)"
+                                  R"("table":{"k":{ "y" : "\u0041" , "x" : 1e2 }},)"
+                                  R"("maybe":{ "z" : true , "a" : false },)"
+                                  R"("fixed":[{ "b" : 2 , "a" : 1 }, 3.50],)"
+                                  R"("pair":[9, { "d" : 4 , "c" : 3 }],)"
+                                  R"("ext":{ "q" : 1.00 , "p" : 2 }})";
+
+  for (const bool from_view : {false, true}) {
+    const auto holder =
+        decode_both<NestedHolder>(nested_text, canonical_opts, from_view);
+    REQUIRE(holder);
+    REQUIRE(holder->items.size() == 2);
+    CHECK(holder->items[0].text == R"({"a":2,"b":1})");
+    CHECK(holder->items[1].text == "[1,2]");
+    CHECK(holder->table.at("k").text == R"({"x":100,"y":"A"})");
+    REQUIRE(holder->maybe);
+    CHECK(holder->maybe->text == R"({"a":false,"z":true})");
+    CHECK(holder->fixed[0].text == R"({"a":1,"b":2})");
+    CHECK(holder->fixed[1].text == "3.5");
+    CHECK(std::get<1>(holder->pair).text == R"({"c":3,"d":4})");
+    CHECK(holder->extra.at("ext").text == R"({"p":2,"q":1})");
+
+    const auto empty_opt =
+        decode_both<std::optional<Json>>("null", canonical_opts, from_view);
+    REQUIRE(empty_opt);
+    CHECK_FALSE(empty_opt->has_value());
+
+    const auto ev = decode_both<MixedVariant>(
+        R"({"type":"event","data":{ "b" : 1 , "a" : 2 }})", canonical_opts, from_view);
+    REQUIRE(ev);
+    CHECK(std::get<EventPayload>(*ev).data.text == R"({"a":2,"b":1})");
+
+    const auto list = decode_both<MixedVariant>(R"([{ "z" : 1 , "a" : 2 }])",
+                                                canonical_opts, from_view);
+    REQUIRE(list);
+    CHECK(std::get<std::vector<Json>>(*list)[0].text == R"({"a":2,"z":1})");
+
+    const auto wrapped = decode_both<TransparentJson>(R"({ "b" : 1 , "a" : 2 })",
+                                                      canonical_opts, from_view);
+    REQUIRE(wrapped);
+    CHECK(wrapped->value.text == R"({"a":2,"b":1})");
+
+    const auto adapted =
+        decode_both<AdaptedJson>(R"({ "b" : 1 , "a" : 2 })", canonical_opts, from_view);
+    REQUIRE(adapted);
+    CHECK(adapted->text() == R"({"a":2,"b":1})");
+  }
+}
+
+TEST_CASE("canonicalize_json runs before member checks and works with coerced "
+          "structures") {
+  using namespace canonical_decode_cases;
+  constexpr schemacpp::DecodeOptions canonical_opts{.canonicalize_json = true};
+
+  // Without canonicalization, spaces trigger the normalizer failure and fallback.
+  const auto uncanonical =
+      schemacpp::decode<CheckedJson>(R"({"body": { "b" : 1 , "a" : 2 }})");
+  REQUIRE(uncanonical);
+  CHECK(uncanonical->body.text == R"({ "fallback" : 1 })");
+
+  // With canonicalization, both normalizer and check see canonical text.
+  const auto canonical = schemacpp::decode<CheckedJson>(
+      R"({"body": { "b" : 1 , "a" : 2 }})", canonical_opts);
+  REQUIRE(canonical);
+  CHECK(canonical->body.text == R"({"a":2,"b":1})");
+
+  // Check rejection still falls back to the member initializer.
+  const auto rejected =
+      schemacpp::decode<CheckedJson>(R"({"body": { "z" : 1 }})", canonical_opts);
+  REQUIRE(rejected);
+  CHECK(rejected->body.text == R"({ "fallback" : 1 })");
+
+  // Coerced structures canonicalize embedded Json when enabled and keep source
+  // otherwise.
+  constexpr std::string_view coerced_input =
+      R"({"inner":"{\"body\": { \"z\" : 1.00 , \"a\" : \"\\u0041\" }}"})";
+  const auto coerced_raw =
+      schemacpp::decode<CoercedOuter>(coerced_input, {.coerce_structures = true});
+  REQUIRE(coerced_raw);
+  CHECK(coerced_raw->inner.body.text == R"({ "z" : 1.00 , "a" : "\u0041" })");
+
+  const auto coerced_canon = schemacpp::decode<CoercedOuter>(
+      coerced_input, {.coerce_structures = true, .canonicalize_json = true});
+  REQUIRE(coerced_canon);
+  CHECK(coerced_canon->inner.body.text == R"({"a":"A","z":1})");
+}
+
+TEST_CASE("canonicalize_json honors reject_duplicate_keys before canonicalizing") {
+  using namespace canonical_decode_cases;
+  constexpr schemacpp::DecodeOptions unique_canon{.reject_duplicate_keys = true,
+                                                  .canonicalize_json = true};
+  constexpr schemacpp::DecodeOptions last_wins_canon{.canonicalize_json = true};
+  constexpr std::string_view dup_input = R"({"body":{"a":1,"\u0061":2,"b":3}})";
+
+  for (const bool from_view : {false, true}) {
+    const auto rejected = decode_both<Payload>(dup_input, unique_canon, from_view);
+    REQUIRE_FALSE(rejected);
+    REQUIRE(rejected.error().issues.size() == 1);
+    CHECK(rejected.error().issues[0].kind == schemacpp::IssueKind::invalid_json);
+
+    const auto accepted = decode_both<Payload>(dup_input, last_wins_canon, from_view);
+    REQUIRE(accepted);
+    CHECK(accepted->body.text == R"({"a":2,"b":3})");
+  }
+
+  constexpr std::string_view dup_coerced =
+      R"({"inner":"{\"body\":{\"z\":1,\"a\":2,\"\\u0061\":3}}"})";
+  const auto coerced_rejected =
+      schemacpp::decode<CoercedOuter>(dup_coerced, {.coerce_structures = true,
+                                                    .reject_duplicate_keys = true,
+                                                    .canonicalize_json = true});
+  REQUIRE_FALSE(coerced_rejected);
+  REQUIRE(coerced_rejected.error().issues.size() == 1);
+  CHECK(coerced_rejected.error().issues[0].kind == schemacpp::IssueKind::invalid_json);
+
+  const auto coerced_accepted = schemacpp::decode<CoercedOuter>(
+      dup_coerced, {.coerce_structures = true, .canonicalize_json = true});
+  REQUIRE(coerced_accepted);
+  CHECK(coerced_accepted->inner.body.text == R"({"a":3,"z":1})");
+}
