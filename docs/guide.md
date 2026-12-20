@@ -46,7 +46,7 @@ constructors of its own. Its members can be any of these types:
 | another aggregate | an object |
 | `std::variant<A, B, ...>` | the alternative that the value's JSON kind selects; aggregates with a `tag` are objects that also carry the tag, under `"type"` or the key a `tag_key` names |
 | `std::monostate`, as a variant alternative | `null` |
-| `schemacpp::Json` | any JSON value, held as its source text |
+| `schemacpp::Json` | any JSON value, held as its source text by default |
 
 `std::int8_t` and `std::uint8_t` are character types in C++, so they are
 rejected. Use `std::int16_t`. `char` and the other character types are rejected
@@ -56,7 +56,7 @@ duration of the call. They have no schema and decoding cannot fill them.
 A span of either fixed or dynamic extent encodes as an array without copying
 its elements into an owning container.
 
-A decoded `Json` member holds the value's source text as written in the input,
+By default, a decoded `Json` member holds the value's original text
 without surrounding whitespace. Key order, internal whitespace, duplicate keys,
 string escapes, and full number spellings all survive decoding:
 
@@ -68,11 +68,12 @@ auto message = schemacpp::decode<Message>(
 message->payload.text; // {"id":123456789012345678901234,"b":1,"a":2.50}
 ```
 
-Pass the decoded value to `encode_verbatim` to keep that payload byte for byte,
-or to `encode` (or `JsonView::to_json`) when you want schemacpp's canonical
-form instead. To canonicalize decoded `Json` values during decoding itself, set
-`DecodeOptions{.canonicalize_json = true}`; see
-[Decoding and errors](#decoding-and-errors).
+To forward that payload byte for byte, use
+[`schemacpp::encode(*message, {.json = schemacpp::JsonSpelling::verbatim})`](#encoding).
+For storage, you can instead set
+[`DecodeOptions{.canonicalize_json = true}`](#decoding-and-errors) when reading
+the message. A verbatim write then copies the canonical text. It cannot
+restore the original key order or lost digits.
 
 **Which members are required.** A member without a default member initializer
 must be present in the input. A member with one, even `{}`, is optional, and
@@ -89,6 +90,9 @@ struct Reading {
 ```
 
 To make an optional member also optional on input, see `skip_null` below.
+To read a complete snapshot, set
+[`DecodeOptions{.require_all_members = true}`](#decoding-and-errors).
+The input must then include `unit` even when its value is `"celsius"`.
 
 **Literal values.** `literal<Value>` is a stateless fixed-value field (integer,
 boolean, or UTF-8 string exposed via `literal::value`) that emits `"const"` in
@@ -1069,6 +1073,15 @@ Both append one value, return `Status`, and restore the buffer's prior contents
 on failure. Clear the buffer between calls to reuse capacity. Inputs that alias
 the output buffer are handled safely via temporary storage when needed.
 
+Since v0.10.0, `encode`, `encode_into`, and `encode_checked` have overloads
+that accept `EncodeOptions`. When passing an encoder as a callback, use a
+typed function pointer to select the original signature:
+
+```cpp
+using Writer = schemacpp::Result<schemacpp::Json> (*)(const Reading&);
+constexpr Writer write_reading = &schemacpp::encode<Reading>;
+```
+
 ## Decoding and errors
 
 `decode<T>(text)` parses JSON text and returns a `Result<T>`. The text can be
@@ -1638,8 +1651,9 @@ result.error().model_message; // $.days is a required member
 ```
 
 `bind`, `bind(toolbox)`, `make_tool`, and `bind_handler` accept an optional
-`DecodeOptions` (such as coercion, `validate_defaults`, `reject_duplicate_keys`,
-or `require_all_members`); the published schemas stay unchanged:
+`DecodeOptions` for coercion, `validate_defaults`, `reject_duplicate_keys`,
+`canonicalize_json`, and `require_all_members`. These options leave the
+published schemas unchanged:
 
 ```cpp
 auto lenient = schemacpp::bind<^^weather>(
