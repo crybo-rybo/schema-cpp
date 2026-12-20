@@ -285,6 +285,20 @@ TEST_CASE("encode() spells numbers canonically") {
         "-9223372036854775808");
 }
 
+TEST_CASE("canonical encoders retain their original callback signatures") {
+  using Writer = schemacpp::Result<schemacpp::Json> (*)(const double&);
+  using Appender = schemacpp::Status (*)(const double&, std::string&);
+  constexpr Writer write = &schemacpp::encode<double>;
+  constexpr Writer checked = &schemacpp::encode_checked<double>;
+  constexpr Appender append = &schemacpp::encode_into<double>;
+
+  CHECK(write(1e-7)->text == "1E-7");
+  CHECK(checked(1e-7)->text == "1E-7");
+  std::string buffer;
+  REQUIRE(append(1e-7, buffer));
+  CHECK(buffer == "1E-7");
+}
+
 TEST_CASE("encode() keeps the digits of a wide whole double that format_json_number() "
           "respells") {
   // Below 2^53 the two agree; above it, encode() keeps std::to_chars' plain digits

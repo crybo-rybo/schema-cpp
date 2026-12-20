@@ -2011,7 +2011,9 @@ result, see [For library authors](#for-library-authors).
 - `is_valid_json(text)` checks text without allocating or building a document.
   It and `compact_json` check the JSON grammar and accept repeated keys.
 - `escape_json_string(text)` and `format_json_number(value)` spell a string or
-  a number exactly as the encoder does, for JSON built by hand.
+  a number for JSON built by hand. For some whole doubles at or above 2^53 in
+  magnitude, `encode(value)` keeps the integer digits where `format_json_number`
+  uses an exponent.
 
 ## Field visitation and metadata
 
