@@ -18,11 +18,19 @@ namespace inventory_tools {}
 [[nodiscard]] std::vector<scrydantic::BoundTool<>> bind_echo_from_a();
 [[nodiscard]] std::vector<scrydantic::BoundTool<>> bind_echo_from_b();
 
+// Only the catalog title and deprecation flag differ between the two units.
+[[nodiscard]] std::vector<scrydantic::BoundTool<>> bind_catalog_from_a();
+[[nodiscard]] std::vector<scrydantic::BoundTool<>> bind_catalog_from_b();
+
 // Each unit declares echo_tools::capped with one name, one description, and one
 // parameter name, and its own range on the parameter: the annotations are all
 // that the two units see differently.
 [[nodiscard]] std::vector<scrydantic::BoundTool<>> bind_capped_from_a();
 [[nodiscard]] std::vector<scrydantic::BoundTool<>> bind_capped_from_b();
+
+// The same annotated parameters through the compact binding overload.
+[[nodiscard]] std::vector<scrydantic::BoundTool<>> bind_compact_from_a();
+[[nodiscard]] std::vector<scrydantic::BoundTool<>> bind_compact_from_b();
 
 // Each unit declares echo_tools::padded with the same parameters, and unit A
 // alone gives the second a default argument, so only A may leave it out.

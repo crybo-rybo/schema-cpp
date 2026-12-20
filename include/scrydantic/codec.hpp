@@ -24,40 +24,50 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <variant>
 
 /// Reflected P2996 JSON codec, validator, and JSON Schema generator.
 namespace scrydantic {
 
+/// Specialize for a non-aggregate class with an owning supported wire_type,
+/// static Result<Type> from_wire(wire_type) and static Result<wire_type>
+/// to_wire(const Type&). Make the specialization visible before the first use.
+template <typename Type> struct adapter;
+
 /// Types supporting schema generation, encoding, and decoding.
 template <typename Type>
 concept SupportedValue =
-    detail::value_problem(^^std::remove_cvref_t<Type>, detail::value_family::supported)
-        .empty();
+    detail::value_problem_v<std::remove_cvref_t<Type>, detail::value_family::supported>.empty();
 
-/// Types accepted by encode() and encode_verbatim() (includes std::string_view and
-/// reference members).
+/// Types accepted by encode() and encode_verbatim() (includes std::string_view,
+/// std::span and reference members).
 template <typename Type>
 concept Encodable =
-    detail::value_problem(^^std::remove_cvref_t<Type>, detail::value_family::encodable)
-        .empty();
+    detail::value_problem_v<std::remove_cvref_t<Type>, detail::value_family::encodable>.empty();
 
 /// Cv-unqualified object types produced by decode().
 template <typename Type>
 concept Decodable =
     !detail::is_qualified(^^Type) &&
-    detail::value_problem(^^Type, detail::value_family::decodable).empty();
+    detail::value_problem_v<Type, detail::value_family::decodable>.empty();
 
 /// Complete plain aggregates accepted as reflected tool arguments.
 template <typename Type>
 concept ToolArguments = detail::tool_arguments_problem(^^Type).empty();
 
+/// The standard mode references only recursive objects. Compact mode also shares
+/// repeated submodels in local $defs.
+enum class SchemaMode { standard, compact };
+
 /// Canonical JSON Schema generated for any SupportedValue.
-template <typename Value>
-inline constexpr std::string_view schema_v = detail::checked_schema<Value>();
+template <typename Value, SchemaMode Mode = SchemaMode::standard>
+inline constexpr std::string_view schema_v =
+    detail::checked_schema<Value>(Mode == SchemaMode::compact);
 
 /// Canonical JSON Schema generated for a reflected ToolArguments aggregate.
-template <typename Args>
-inline constexpr std::string_view input_schema_v = detail::checked_input_schema<Args>();
+template <typename Args, SchemaMode Mode = SchemaMode::standard>
+inline constexpr std::string_view input_schema_v =
+    detail::checked_input_schema<Args>(Mode == SchemaMode::compact);
 
 /// Encodes a reflected value as canonical JSON without checking constraints or
 /// validators.
@@ -71,6 +81,15 @@ template <typename Type> [[nodiscard]] Result<Json> encode(const Type& value) {
   }
 }
 
+/// Encodes canonical JSON with line breaks and indent spaces per level.
+template <typename Type>
+[[nodiscard]] Result<Json> encode_pretty(const Type& value,
+                                         const std::size_t indent = 2) {
+  return scrydantic::encode(value).transform([indent](Json&& compact) {
+    return detail::pretty_json(std::move(compact), indent);
+  });
+}
+
 /// Encodes a reflected value as JSON, keeping spliced `Json` payloads byte for byte.
 template <typename Type> [[nodiscard]] Result<Json> encode_verbatim(const Type& value) {
   constexpr std::string_view problem = detail::encodable_diagnostic<Type>();
@@ -80,6 +99,29 @@ template <typename Type> [[nodiscard]] Result<Json> encode_verbatim(const Type& 
   } else {
     return detail::encode_value<Type, detail::spelling::verbatim>(value);
   }
+}
+
+/// Appends canonical JSON without running validators. On failure the original
+/// contents of `output` are restored. Clear it first to reuse its capacity.
+template <typename Type>
+[[nodiscard]] Status encode_into(const Type& value, std::string& output) {
+  constexpr std::string_view problem = detail::encodable_diagnostic<Type>();
+  static_assert(problem.empty(), problem);
+  if constexpr (problem.empty()) {
+    return detail::append_value<detail::spelling::canonical>(value, output);
+  }
+  return {};
+}
+
+/// Like encode_into(), preserving the original spelling of embedded `Json`.
+template <typename Type>
+[[nodiscard]] Status encode_verbatim_into(const Type& value, std::string& output) {
+  constexpr std::string_view problem = detail::encodable_diagnostic<Type>();
+  static_assert(problem.empty(), problem);
+  if constexpr (problem.empty()) {
+    return detail::append_value<detail::spelling::verbatim>(value, output);
+  }
+  return {};
 }
 
 namespace detail {
@@ -104,7 +146,7 @@ decode(const JsonView& view, const DecodeOptions& options = {},
   if constexpr (!detail::decode_target<Type>::problem.empty()) {
     return std::unexpected(Error{});
   } else {
-    return detail::decode<Type>(view, options, on_recovery);
+    return detail::decode<Type>(detail::json_node{view}, options, on_recovery);
   }
 }
 
@@ -113,13 +155,18 @@ template <typename Type>
 [[nodiscard]] detail::decoded_t<Type>
 decode(const std::string_view text, const DecodeOptions& options = {},
        std::optional<RecoveryHandler> on_recovery = {}) {
-  return detail::json_node::parse(text)
-      .transform_error([](const std::string& reason) {
-        return detail::invalid_json_error("JSON text is not valid JSON", reason);
-      })
-      .and_then([&options, on_recovery](const JsonView& view) {
-        return decode<Type>(view, options, on_recovery);
-      });
+  if constexpr (!detail::decode_target<Type>::problem.empty()) {
+    return std::unexpected(Error{});
+  } else {
+    detail::json_input input;
+    const auto root = input.parse(text);
+    if (!root) {
+      return Result<Type>{
+          std::unexpect,
+          detail::invalid_json_error("JSON text is not valid JSON", root.error())};
+    }
+    return detail::decode<Type>(*root, options, on_recovery);
+  }
 }
 
 /// Parses `json.text` and decodes it into a reflected value.
@@ -130,8 +177,7 @@ decode(const Json& json, const DecodeOptions& options = {},
   return decode<Type>(std::string_view{json.text}, options, on_recovery);
 }
 
-/// Checks constraints and validators on a program-built value (unlike decode(), checks
-/// defaulted members too; skips `pattern`).
+/// Checks constraints and validators on a complete value, including defaults.
 template <typename Type> [[nodiscard]] Status validate(const Type& value) {
   constexpr std::string_view problem = detail::encodable_diagnostic<Type>();
   static_assert(problem.empty(), problem);
@@ -142,24 +188,66 @@ template <typename Type> [[nodiscard]] Status validate(const Type& value) {
   }
 }
 
+/// Validates a complete value before writing canonical JSON.
+template <typename Type> [[nodiscard]] Result<Json> encode_checked(const Type& value) {
+  return scrydantic::validate(value).and_then(
+      [&] { return scrydantic::encode(value); });
+}
+
+/// Validates a complete value before writing JSON with verbatim Json payloads.
+template <typename Type>
+[[nodiscard]] Result<Json> encode_verbatim_checked(const Type& value) {
+  return scrydantic::validate(value).and_then(
+      [&] { return scrydantic::encode_verbatim(value); });
+}
+
 /// An aggregate with one independently omittable replacement per JSON field.
 template <typename Type> using patch_t = detail::patch_type<Type>;
+
+/// Omits a patch field, leaving its target unchanged.
+template <typename Type>
+constexpr void omit_field(std::optional<Type>& field) noexcept {
+  field.reset();
+}
+
+/// Supplies a replacement of the original member type.
+template <typename Type>
+constexpr void set_field(std::optional<Type>& field, std::type_identity_t<Type> value) {
+  field.emplace(std::move(value));
+}
+
+/// Supplies an explicit null for an optional member.
+template <typename Type>
+constexpr void clear_field(std::optional<std::optional<Type>>& field) {
+  field.emplace();
+}
+
+/// Supplies an explicit null for a variant with a null alternative.
+template <typename... Types>
+  requires(std::is_same_v<Types, std::monostate> || ...)
+constexpr void clear_field(std::optional<std::variant<Types...>>& field) {
+  field.emplace(std::in_place_type<std::monostate>);
+}
+
+/// Copies the fields that differ into a patch, expanding only flattened members.
+template <typename Type>
+[[nodiscard]] constexpr patch_t<Type> diff(const Type& before, const Type& after) {
+  patch_t<Type> changes{};
+  detail::copy_differences(before, after, changes);
+  return changes;
+}
 
 /// Validation failures leave the model unchanged. Models without checks update
 /// in place, so a throwing assignment can leave earlier changes applied.
 template <typename Type>
 [[nodiscard]] constexpr Status apply_patch(Type& value, const patch_t<Type>& changes) {
-  if constexpr (detail::has_checks_v<Type>) {
-    Type candidate = value;
-    detail::replace_members(candidate, changes);
-    if (auto status = detail::validate_root(candidate); !status) {
-      return status;
-    }
-    value = std::move(candidate);
-  } else {
-    detail::replace_members(value, changes);
-  }
-  return {};
+  return detail::apply_changes(value, changes);
+}
+
+/// Consumes supplied values, even if the updated model fails validation.
+template <typename Type>
+[[nodiscard]] constexpr Status apply_patch(Type& value, patch_t<Type>&& changes) {
+  return detail::apply_changes(value, std::move(changes));
 }
 
 /// JSON keys of a reflected object type in lexical (encode) order, excluding variant
@@ -181,17 +269,56 @@ template <typename Type>
 inline constexpr auto declaration_order_v =
     detail::object_declaration_order<std::remove_cvref_t<Type>>();
 
+namespace detail {
+
+template <bool WithDescriptor> constexpr void visit_fields(auto& object, auto& visit) {
+  using Plain = std::remove_cvref_t<decltype(object)>;
+  template for (constexpr std::size_t index : declaration_order_v<Plain>) {
+    constexpr auto field = field_layouts_v<Plain>[index];
+    auto& owner = declaring_object<field.path, field.depth>(object);
+    // Even reference and mutable members are read-only through a const owner.
+    auto& value = std::forward_like<decltype(owner)>(owner.[:field.member:]);
+    if constexpr (WithDescriptor) {
+      visit(fields_v<Plain>[index], value);
+    } else {
+      visit(field.key_view(), value);
+    }
+  }
+}
+
+} // namespace detail
+
 /// Visits each descriptor and its member by const reference in declaration order,
 /// including disengaged optionals and fields of flattened objects.
 template <typename Type, typename Visitor>
 constexpr void for_each_field(const Type& object, Visitor&& visit) {
-  using Plain = std::remove_cvref_t<Type>;
-  template for (constexpr std::size_t index : declaration_order_v<Plain>) {
-    constexpr auto field = detail::field_layouts_v<Plain>[index];
-    const auto& owner = detail::declaring_object<field.path, field.depth>(object);
-    const auto& value = owner.[:field.member:];
-    visit(fields_v<Plain>[index], value);
-  }
+  detail::visit_fields<true>(std::as_const(object), visit);
+}
+
+/// Visits each JSON key and its member in declaration order without generating
+/// field schemas.
+template <typename Type, typename Visitor>
+constexpr void for_each_key_value(const Type& object, Visitor&& visit) {
+  detail::visit_fields<false>(object, visit);
+}
+
+/// A non-const lvalue grants writable access to its non-const members.
+template <typename Type, typename Visitor>
+constexpr void for_each_key_value(Type& object, Visitor&& visit) {
+  detail::visit_fields<false>(object, visit);
+}
+
+/// Visits only supplied patch fields, with the final JSON key and a const
+/// reference to the replacement (including an explicit null).
+template <typename Patch, typename Visitor>
+  requires(detail::kind_of(^^Patch) == detail::value_kind::aggregate &&
+           detail::patch_model_of(^^Patch) != std::meta::info{})
+constexpr void for_each_change(const Patch& changes, Visitor&& visit) {
+  scrydantic::for_each_key_value(changes, [&](std::string_view key, const auto& field) {
+    if (field) {
+      visit(key, *field);
+    }
+  });
 }
 
 /// JSON names of a scoped enum's enumerators in declaration order.

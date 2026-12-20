@@ -465,9 +465,13 @@ TEST_CASE("item counts bound vectors") {
       rejection<Lists>(R"({"pair":[1,2,3],"single":[]})") ==
       std::vector<std::string>{"violated_constraint $.pair must have at most 2 items"});
 
-  // A vector whose elements fail has no value to count.
-  CHECK(rejection<Lists>(R"({"pair":[1,"x",3],"single":[]})") ==
-        std::vector<std::string>{"wrong_type $.pair[1] must be an integer"});
+  // A maximum is checked before any element, as for a map's properties.
+  CHECK(
+      rejection<Lists>(R"({"pair":[1,"x",3],"single":[]})") ==
+      std::vector<std::string>{"violated_constraint $.pair must have at most 2 items"});
+  // Within the maximum, a vector whose elements fail has no value to count.
+  CHECK(rejection<Lists>(R"({"pair":["x"],"single":[]})") ==
+        std::vector<std::string>{"wrong_type $.pair[0] must be an integer"});
 }
 
 TEST_CASE("inplace_vector checks capacity before decoding any elements") {

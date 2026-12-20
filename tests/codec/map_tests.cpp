@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <flat_map>
 #include <functional>
 #include <limits>
 #include <map>
@@ -328,10 +329,10 @@ static_assert(mentions(scrydantic::supported_value_diagnostic<Pointed>(),
                        "value"));
 static_assert(mentions(scrydantic::supported_value_diagnostic<Frozen>(),
                        "> has a cv-qualified or reference mapped type"));
-static_assert(
-    mentions(scrydantic::supported_value_diagnostic<Bounded>(),
-             "Bounded::values: carries scrydantic::items, which applies to "
-             "std::vector and std::inplace_vector members, not to std::map<"));
+static_assert(mentions(scrydantic::supported_value_diagnostic<Bounded>(),
+                       "Bounded::values: carries scrydantic::items, which applies to "
+                       "std::vector, std::inplace_vector, std::set and "
+                       "std::unordered_set members, not to std::map<"));
 static_assert(mentions(scrydantic::decodable_diagnostic<Lengthy>(),
                        "Lengthy::values: carries scrydantic::length, which applies to "
                        "std::string members, not to std::optional<"));
@@ -766,6 +767,167 @@ TEST_CASE("a typed handler takes an aggregate that holds a map") {
   const auto result = counts(Json{.text = R"({"counts":{"b":3,"a":1,"c":2}})"});
   REQUIRE(result);
   CHECK(result->text == R"({"a":1,"b":3,"c":2})");
+}
+
+namespace map_properties {
+using Ordered = std::map<std::string, int>;
+using Hashed = std::unordered_map<std::string, int>;
+using Flat = std::flat_map<std::string, int, std::greater<>>;
+
+template <typename Map> struct Labels {
+  [[= scrydantic::properties{.min = 1, .max = 2}]] Map labels;
+};
+struct Defaults {
+  [[= scrydantic::properties{.min = 1}]] Flat labels{{"z", 3}, {"a", 1}};
+};
+struct Filter {
+  [[= scrydantic::properties{.max = 0}]] std::optional<Ordered> extra;
+};
+struct[[= scrydantic::transparent]] Empty {
+  [[= scrydantic::properties{.max = 0}]] Ordered entries;
+};
+struct EmptyProps {
+  [[= scrydantic::properties{}]] Ordered values;
+};
+struct InvertedProps {
+  [[= scrydantic::properties{.min = 3, .max = 2}]] Ordered values;
+};
+struct Override {
+  [[= scrydantic::keyword{"maxProperties", "4"}]] Ordered values;
+};
+struct WrongKind {
+  [[= scrydantic::properties{.max = 1}]] std::vector<int> values;
+};
+struct Duplicate {
+  [[ = scrydantic::properties{.max = 1},
+     = scrydantic::properties{.min = 1} ]] Flat values;
+};
+
+static_assert(
+    scrydantic::schema_v<Labels<Ordered>> ==
+    R"({"additionalProperties":false,"properties":{"labels":{"additionalProperties":{"type":"integer"},"maxProperties":2,"minProperties":1,"type":"object"}},"required":["labels"],"type":"object"})");
+static_assert(scrydantic::schema_v<Labels<Hashed>> ==
+              scrydantic::schema_v<Labels<Ordered>>);
+static_assert(scrydantic::schema_v<Labels<Flat>> ==
+              scrydantic::schema_v<Labels<Ordered>>);
+static_assert(mentions(scrydantic::supported_value_diagnostic<EmptyProps>(),
+                       "carries a scrydantic::properties that sets no bound"));
+static_assert(
+    mentions(scrydantic::supported_value_diagnostic<InvertedProps>(),
+             "carries a scrydantic::properties whose min, 3, exceeds its max, 2"));
+static_assert(
+    mentions(scrydantic::supported_value_diagnostic<std::flat_map<int, int>>(),
+             "has a key type other than std::string"));
+struct OptionalOverride {
+  [[= scrydantic::keyword{"minProperties", "1"}]] std::optional<Ordered> values;
+};
+// A class keeps its schema-only property counts from earlier releases.
+struct[[= scrydantic::keyword{"maxProperties", "1"}]] Single {
+  int x{};
+};
+struct Holder {
+  [[= scrydantic::keyword{"minProperties", "1"}]] Single single;
+};
+static_assert(!scrydantic::SupportedValue<Override>);
+static_assert(!scrydantic::SupportedValue<OptionalOverride>);
+static_assert(scrydantic::SupportedValue<Single>);
+static_assert(scrydantic::SupportedValue<Holder>);
+static_assert(
+    scrydantic::schema_v<Single> ==
+    R"({"additionalProperties":false,"maxProperties":1,"properties":{"x":{"default":0,"type":"integer"}},"required":[],"type":"object"})");
+static_assert(!scrydantic::Decodable<WrongKind>);
+static_assert(!scrydantic::SupportedValue<Duplicate>);
+
+template <typename Map> void check_bounded_map() {
+  using Model = Labels<Map>;
+  const auto decoded = scrydantic::decode<Model>(R"({"labels":{"z":2,"a":1}})");
+  REQUIRE(decoded);
+  CHECK(scrydantic::encode(*decoded)->text == R"({"labels":{"a":1,"z":2}})");
+  CHECK(scrydantic::validate(*decoded));
+  CHECK(scrydantic::decode<Model>(R"({"labels":{}})").error().message ==
+        "$.labels must have at least 1 property");
+  CHECK_FALSE(scrydantic::validate(Model{}));
+  const auto too_many =
+      scrydantic::decode<Model>(R"({"labels":{"a":false,"b":false,"c":false}})");
+  REQUIRE_FALSE(too_many);
+  REQUIRE(too_many.error().issues.size() == 1);
+  CHECK(too_many.error().issues[0].kind == IssueKind::violated_constraint);
+  CHECK(too_many.error().message == "$.labels must have at most 2 properties");
+  CHECK(scrydantic::validate(Model{.labels = {{"a", 1}, {"b", 2}, {"c", 3}}})
+            .error()
+            .issues == too_many.error().issues);
+}
+
+[[= scrydantic::tool{"Apply labels"}]] inline scrydantic::literal<2>
+    assign([[= scrydantic::properties{.max = 1}]] Ordered labels) {
+  static_cast<void>(labels);
+  return {};
+}
+} // namespace map_properties
+
+TEST_CASE("a class-level property count stays a schema-only keyword") {
+  using namespace map_properties;
+  CHECK(scrydantic::encode(Single{})->text == R"({"x":0})");
+  CHECK(scrydantic::decode<Single>("{}"));
+  const auto holder = scrydantic::decode<Holder>(R"({"single":{}})");
+  REQUIRE(holder);
+  CHECK(scrydantic::encode(*holder)->text == R"({"single":{"x":0}})");
+  CHECK(scrydantic::schema_v<Holder>.contains(R"("minProperties":1)"));
+}
+
+TEST_CASE(
+    "properties bounds enforce map limits across containers, policies and tools") {
+  using namespace map_properties;
+  check_bounded_map<Ordered>();
+  check_bounded_map<Hashed>();
+  check_bounded_map<Flat>();
+  CHECK(scrydantic::decode<Filter>(R"({"extra":null})"));
+  CHECK(scrydantic::decode<Filter>(R"({"extra":{}})"));
+  CHECK(scrydantic::decode<Filter>(R"({"extra":{"x":false}})").error().message ==
+        "$.extra must have at most 0 properties");
+  CHECK(scrydantic::decode<Empty>(R"({"x":false})").error().message ==
+        "$ must have at most 0 properties");
+  using Patch = scrydantic::patch_t<Labels<Ordered>>;
+  CHECK(scrydantic::decode<Patch>("{}"));
+  CHECK_FALSE(scrydantic::decode<Patch>(R"({"labels":{}})"));
+  CHECK(scrydantic::decode<Patch>(R"({"labels":{"x":1}})"));
+  CHECK(scrydantic::schema_v<Defaults>.contains(R"("default":{"a":1,"z":3})"));
+
+  struct Score {
+    [[= scrydantic::range{.min = 1}]] int count;
+  };
+  using FlatScores = std::flat_map<std::string, Score, std::greater<>>;
+  const auto checked = scrydantic::validate(FlatScores{{"z", {0}}, {"a", {0}}});
+  REQUIRE_FALSE(checked);
+  REQUIRE(checked.error().issues.size() == 2);
+  CHECK(scrydantic::json_path(checked.error().issues.front().path) == "$.a.count");
+  CHECK(scrydantic::json_path(checked.error().issues.back().path) == "$.z.count");
+  CHECK(scrydantic::decode<FlatScores>(R"({"z":{"count":0},"a":{"count":0}})")
+            .error()
+            .issues == checked.error().issues);
+
+  const auto coerced = scrydantic::decode<Labels<Ordered>>(
+      R"({"labels":"{\"a\":false,\"b\":false,\"c\":false}"})",
+      {.coerce_structures = true});
+  REQUIRE_FALSE(coerced);
+  CHECK(coerced.error().message == "$.labels must have at most 2 properties");
+  const auto input = R"({"labels":{"a":1,"a":2,"b":3}})";
+  CHECK(scrydantic::decode<Labels<Ordered>>(input)->labels.at("a") == 2);
+  CHECK_FALSE(
+      scrydantic::decode<Labels<Ordered>>(input, {.reject_duplicate_keys = true}));
+  struct Fallback {
+    [[ = scrydantic::properties{.max = 1},
+       = scrydantic::default_on_error ]] Ordered labels{{"default", 0}};
+  };
+  CHECK(scrydantic::decode<Fallback>(input, {.validate_defaults = true})->labels ==
+        Ordered{{"default", 0}});
+
+  const auto tools = scrydantic::bind<^^map_properties::assign>();
+  REQUIRE(tools.size() == 1);
+  CHECK(tools[0].input_schema.text.contains(R"("maxProperties":1)"));
+  CHECK(tools[0].invoke(R"({"labels":{}})"));
+  CHECK(tools[0].invoke(R"({"labels":{"a":1,"b":2}})").error().message ==
+        "$.labels must have at most 1 property");
 }
 
 } // namespace

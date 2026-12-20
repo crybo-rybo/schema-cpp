@@ -40,46 +40,44 @@ template <typename Value> [[nodiscard]] Status check_result(const Value& value) 
   return {};
 }
 
-// Validates and encodes handler return value; elided when !has_checks_v.
-template <typename Return>
-  requires(result_type_problem(^^std::remove_cvref_t<Return>).empty() &&
-           !is_acknowledgment(^^Return))
-[[nodiscard]] Result<Json> encode_handler_result(Return&& result) {
-  using ResultType = std::remove_cvref_t<Return>;
-  if constexpr (expected_traits<ResultType>::recognized) {
-    // Result<const T> encodes as T.
-    using Value = std::remove_cv_t<typename expected_traits<ResultType>::value_type>;
-    if (!result) {
-      return std::unexpected(std::forward<Return>(result).error());
+template <typename Value>
+[[nodiscard]] Result<Json> encode_tool_value(const Value& value) {
+  if constexpr (has_checks_v<Value>) {
+    if (auto valid = check_result<Value>(value); !valid) {
+      return std::unexpected(std::move(valid.error()));
     }
-    if constexpr (has_checks_v<Value>) {
-      if (auto valid = check_result<Value>(*result); !valid) {
-        return std::unexpected(std::move(valid.error()));
-      }
-    }
-    return encode_value<Value>(*result);
-  } else {
-    if constexpr (has_checks_v<ResultType>) {
-      if (auto valid = check_result<ResultType>(result); !valid) {
-        return std::unexpected(std::move(valid.error()));
-      }
-    }
-    return encode_value<ResultType>(result);
   }
+  auto encoded = encode_value<Value>(value);
+  if (!encoded) {
+    encoded.error().stage = ErrorStage::result_encoding;
+  }
+  return encoded;
 }
 
 [[nodiscard]] inline Json acknowledgment() { return Json{.text = "{}"}; }
+
+template <typename Return>
+  requires(result_type_problem(^^std::remove_cvref_t<Return>).empty())
+[[nodiscard]] Result<Json> encode_handler_result(Return&& result) {
+  using ResultType = std::remove_cvref_t<Return>;
+  if constexpr (expected_traits<ResultType>::recognized) {
+    if (!result) {
+      return tool_failure(std::forward<Return>(result).error(), ErrorStage::handler);
+    }
+    if constexpr (is_acknowledgment(^^ResultType)) {
+      return acknowledgment();
+    } else {
+      return encode_tool_value(*result);
+    }
+  } else {
+    return encode_tool_value(result);
+  }
+}
 
 template <typename Body> [[nodiscard]] Result<Json> run_tool(Body&& body) {
   using Return = decltype(std::forward<Body>(body)());
   if constexpr (std::is_void_v<Return>) {
     std::forward<Body>(body)();
-    return acknowledgment();
-  } else if constexpr (is_acknowledgment(^^Return)) {
-    auto status = std::forward<Body>(body)();
-    if (!status) {
-      return std::unexpected(std::move(status).error());
-    }
     return acknowledgment();
   } else {
     return encode_handler_result(std::forward<Body>(body)());
@@ -96,15 +94,15 @@ template <typename Context, typename Body>
 [[nodiscard]] ToolFunction<Context> tool_function_of(Body body) {
   if constexpr (std::is_void_v<Context>) {
     return ToolFunction<Context>{
-        [body = std::move(body)](const JsonView& input) -> Result<Json> {
+        std::in_place_type<json_node>,
+        [body = std::move(body)](const json_node input) -> Result<Json> {
           return body(no_context{}, input);
         }};
   } else {
     return ToolFunction<Context>{
-        [body = std::move(body)](const Context& context,
-                                 const JsonView& input) -> Result<Json> {
-          return body(context, input);
-        }};
+        std::in_place_type<json_node>,
+        [body = std::move(body)](const Context& context, const json_node input)
+            -> Result<Json> { return body(context, input); }};
   }
 }
 
@@ -116,10 +114,10 @@ make_tool_handler(Handler&& handler, const DecodeOptions& options = {}) {
   return tool_function_of<Context>(
       [callable = Callable{std::forward<Handler>(handler)},
        options]([[maybe_unused]] const context_argument_t<Context>& context,
-                const JsonView& input) -> Result<Json> {
+                const json_node input) -> Result<Json> {
         auto arguments = detail::decode<Args>(input, options);
         if (!arguments) {
-          return std::unexpected(std::move(arguments.error()));
+          return argument_failure(std::move(arguments.error()));
         }
         return run_tool([&]() -> decltype(auto) {
           if constexpr (takes_context_first<Callable, Context, Args>) {
@@ -159,7 +157,7 @@ Return supply_then([[maybe_unused]] const context_argument_t<Context>& context,
     using Value = decltype(value);
     if constexpr (is_result_type(^^Value)) {
       if (!value) {
-        return std::unexpected(std::forward<Value>(value).error());
+        return tool_failure(std::forward<Value>(value).error(), ErrorStage::supplier);
       }
       return supply_then<Function, Context, Return, Next + 1>(
           context, std::forward<Use>(use), std::forward<Supplied>(supplied)...,
@@ -356,10 +354,10 @@ make_function_handler(std::shared_ptr<Object> object,
   using Args = function_arguments_t<Binding>;
   return tool_function_of<Context>(
       [object = std::move(object), options](const context_argument_t<Context>& context,
-                                            const JsonView& input) -> Result<Json> {
+                                            const json_node input) -> Result<Json> {
         auto arguments = detail::decode<Args>(input, options);
         if (!arguments) {
-          return std::unexpected(std::move(arguments.error()));
+          return argument_failure(std::move(arguments.error()));
         }
         return supply_then<Binding::function, Context, Result<Json>>(
             context, [&](auto&&... supplied) -> Result<Json> {
@@ -373,21 +371,26 @@ make_function_handler(std::shared_ptr<Object> object,
 }
 
 // Empty view for void/Status (no output schema).
-template <std::meta::info ResultType> consteval std::string_view output_schema_of() {
+template <std::meta::info ResultType, SchemaMode Mode>
+consteval std::string_view output_schema_of() {
   if constexpr (is_acknowledgment(ResultType)) {
     return {};
   } else {
-    return schema_v<typename[:plain_type(result_value_type(ResultType)):]>;
+    return schema_v<typename[:plain_type(result_value_type(ResultType)):], Mode>;
   }
 }
 
-template <typename Tool> [[nodiscard]] constexpr ToolDescriptor tool_descriptor() {
+template <typename Tool, SchemaMode Mode>
+[[nodiscard]] constexpr ToolDescriptor tool_descriptor() {
   return ToolDescriptor{
       .name = Tool::name,
       .description = Tool::description,
-      .input_schema = input_schema_v<function_arguments_t<typename Tool::binding>>,
+      .input_schema =
+          input_schema_v<function_arguments_t<typename Tool::binding>, Mode>,
       .output_schema =
-          output_schema_of<std::meta::return_type_of(Tool::binding::function)>(),
+          output_schema_of<std::meta::return_type_of(Tool::binding::function), Mode>(),
+      .title = Tool::title,
+      .deprecated = Tool::deprecated,
   };
 }
 
@@ -403,26 +406,28 @@ template <typename Context>
               ? std::nullopt
               : std::optional{Json{.text = std::string{descriptor.output_schema}}},
       .invoke = std::move(handler),
+      .title = std::string{descriptor.title},
+      .deprecated = descriptor.deprecated,
   };
 }
 
-template <typename Context, typename... Tools, typename Object>
+template <typename Context, SchemaMode Mode, typename... Tools, typename Object>
 [[nodiscard]] std::vector<BoundTool<Context>>
 bound_tools(tool_set<Tools...>, const std::shared_ptr<Object>& object,
             const DecodeOptions& options = {}) {
   std::vector<BoundTool<Context>> tools{};
   tools.reserve(sizeof...(Tools));
   (tools.push_back(bind_descriptor<Context>(
-       tool_descriptor<Tools>(),
+       tool_descriptor<Tools, Mode>(),
        make_function_handler<Tools, Context>(object, options))),
    ...);
   return tools;
 }
 
-template <typename... Tools>
+template <SchemaMode Mode, typename... Tools>
 [[nodiscard]] constexpr std::array<ToolDescriptor, sizeof...(Tools)>
 tool_descriptors(tool_set<Tools...>) {
-  return {tool_descriptor<Tools>()...};
+  return {tool_descriptor<Tools, Mode>()...};
 }
 
 // Host-only errors (no model_message) for invalid ToolSet setup.

@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <flat_map>
 #include <functional>
 #include <inplace_vector>
 #include <map>
@@ -15,12 +17,25 @@
 #include <scrydantic/annotations.hpp>
 #include <scrydantic/detail/json_number.hpp>
 #include <scrydantic/detail/json_string.hpp>
+#include <scrydantic/error.hpp>
 #include <scrydantic/json.hpp>
+#include <set>
+#include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <variant>
 #include <vector>
+
+namespace scrydantic {
+
+template <typename Type> struct adapter;
+
+} // namespace scrydantic
 
 // Shared consteval type model for family checks, codec, and schema generation.
 namespace scrydantic::detail {
@@ -34,13 +49,16 @@ enum class value_kind : std::uint8_t {
   string,
   string_view,
   json,
+  literal,
   enumeration,
   optional,
   indirect,
   sequence,
+  tuple,
   map,
   variant,
   transparent,
+  adapted,
   aggregate,
 };
 
@@ -78,26 +96,84 @@ consteval bool is_character_type(const std::meta::info type) {
 
 consteval bool is_map_template(const std::meta::info type) {
   return is_specialization_of(type, ^^std::map) ||
+         is_specialization_of(type, ^^std::flat_map) ||
          is_specialization_of(type, ^^std::unordered_map);
 }
 
 consteval bool has_annotation(std::meta::info entity, std::meta::info what);
 
-enum class sequence_kind : std::uint8_t { none, dynamic, bounded, exact };
+enum class sequence_kind : std::uint8_t {
+  none,
+  dynamic,
+  bounded,
+  exact,
+  set,
+  borrowed
+};
 
 consteval sequence_kind sequence_kind_of(const std::meta::info reflected) {
   const auto type = plain_type(reflected);
-  if (is_specialization_of(type, ^^std::vector)) {
+  if (!std::meta::has_template_arguments(type)) {
+    return sequence_kind::none;
+  }
+  const auto container = std::meta::template_of(type);
+  if (container == (^^std::vector)) {
     return sequence_kind::dynamic;
   }
-  if (is_specialization_of(type, ^^std::inplace_vector)) {
+  if (container == (^^std::inplace_vector)) {
     return sequence_kind::bounded;
   }
-  return is_specialization_of(type, ^^std::array) ? sequence_kind::exact
-                                                  : sequence_kind::none;
+  if (container == (^^std::set) || container == (^^std::unordered_set)) {
+    return sequence_kind::set;
+  }
+  if (container == (^^std::span)) {
+    return sequence_kind::borrowed;
+  }
+  return container == (^^std::array) ? sequence_kind::exact : sequence_kind::none;
+}
+
+// Probe the customization with ordinary C++ lookup. A malformed definition
+// must be diagnosable by SupportedValue without instantiating a converter.
+struct adapter_info {
+  bool present{};
+  std::meta::info wire{};
+  bool from_wire{};
+  bool to_wire{};
+};
+
+template <typename Type>
+inline constexpr adapter_info adapter_info_v = [] consteval {
+  using Adapter = adapter<Type>;
+  adapter_info result{};
+  if constexpr (requires { sizeof(Adapter); }) {
+    result.present = true;
+    if constexpr (requires { typename Adapter::wire_type; }) {
+      using Wire = typename Adapter::wire_type;
+      if constexpr (std::is_object_v<Wire> && !std::is_array_v<Wire> &&
+                    std::same_as<Wire, std::remove_cv_t<Wire>> &&
+                    requires { sizeof(Wire); }) {
+        result.wire = ^^Wire;
+        result.from_wire = requires(Wire&& wire) {
+          { Adapter::from_wire(std::move(wire)) } -> std::same_as<Result<Type>>;
+        };
+        result.to_wire = requires(const Type& value) {
+          { Adapter::to_wire(value) } -> std::same_as<Result<Wire>>;
+        };
+      }
+    }
+  }
+  return result;
+}();
+
+consteval adapter_info adapter_of(const std::meta::info type) {
+  return std::meta::extract<adapter_info>(
+      std::meta::substitute((^^adapter_info_v), {plain_type(type)}));
 }
 
 consteval value_kind template_kind_of(const std::meta::info type) {
+  if (is_specialization_of(type, ^^literal)) {
+    return value_kind::literal;
+  }
   if (is_specialization_of(type, ^^std::optional)) {
     return value_kind::optional;
   }
@@ -106,6 +182,10 @@ consteval value_kind template_kind_of(const std::meta::info type) {
   }
   if (sequence_kind_of(type) != sequence_kind::none) {
     return value_kind::sequence;
+  }
+  if (is_specialization_of(type, ^^std::pair) ||
+      is_specialization_of(type, ^^std::tuple)) {
+    return value_kind::tuple;
   }
   // Maps need std::string keys; comparators/allocators do not affect JSON layout.
   if (is_map_template(type)) {
@@ -117,10 +197,14 @@ consteval value_kind template_kind_of(const std::meta::info type) {
   if (is_specialization_of(type, ^^std::variant)) {
     return value_kind::variant;
   }
-  if (std::meta::is_class_type(type) && is_complete_class(type) &&
-      std::meta::is_aggregate_type(type)) {
-    return has_annotation(type, ^^transparent_t) ? value_kind::transparent
-                                                 : value_kind::aggregate;
+  if (std::meta::is_class_type(type) && is_complete_class(type)) {
+    if (std::meta::is_aggregate_type(type)) {
+      return has_annotation(type, ^^transparent_t) ? value_kind::transparent
+                                                   : value_kind::aggregate;
+    }
+    if (adapter_of(type).present) {
+      return value_kind::adapted;
+    }
   }
   return value_kind::unsupported;
 }
@@ -153,9 +237,25 @@ consteval value_kind kind_of(const std::meta::info reflected) {
   return template_kind_of(type);
 }
 
-consteval std::vector<std::meta::info> data_members_of(const std::meta::info type) {
+consteval std::vector<std::meta::info> all_members_of(const std::meta::info type) {
   return std::meta::nonstatic_data_members_of(type,
                                               std::meta::access_context::unchecked());
+}
+
+consteval bool is_extra(const std::meta::info member) {
+  return !std::meta::annotations_of_with_type(member, ^^extra_t).empty();
+}
+
+// Internal members have no wire representation. A map of extra properties
+// participates in validation and schema traversal but has no key of its own.
+consteval std::vector<std::meta::info>
+data_members_of(const std::meta::info type, const bool include_extra = false) {
+  auto members = all_members_of(type);
+  std::erase_if(members, [include_extra](const std::meta::info member) {
+    return !std::meta::annotations_of_with_type(member, ^^skip_t).empty() ||
+           (!include_extra && is_extra(member));
+  });
+  return members;
 }
 
 consteval std::meta::info element_of(const std::meta::info container) {
@@ -167,19 +267,72 @@ consteval std::size_t sequence_extent(const std::meta::info sequence) {
       std::meta::template_arguments_of(plain_type(sequence))[1]);
 }
 
+// Tuple slots need their static types as well as their runtime JSON indices.
+template <typename Array, typename Visit>
+constexpr bool visit_positions(Array& value, Visit visit) {
+  std::size_t index = 0;
+  if constexpr (kind_of(^^Array) == value_kind::tuple) {
+    return std::apply([&](auto&... item) { return (visit(item, index++) && ...); },
+                      value);
+  } else {
+    for (auto& item : value) {
+      if (!visit(item, index++)) {
+        return false;
+      }
+    }
+    return true;
+  }
+}
+
 consteval std::meta::info mapped_of(const std::meta::info map) {
   return std::meta::template_arguments_of(plain_type(map))[1];
 }
 
-// True only for std::map with std::less<std::string> or std::less<>.
+// std::map and std::flat_map with std::less<std::string> or std::less<>.
 consteval bool iterates_in_key_order(const std::meta::info map) {
   const auto type = plain_type(map);
-  if (!is_specialization_of(type, ^^std::map)) {
+  if (!is_specialization_of(type, ^^std::map) &&
+      !is_specialization_of(type, ^^std::flat_map)) {
     return false;
   }
   const auto comparator = std::meta::dealias(std::meta::template_arguments_of(type)[2]);
   // Parenthesized for clang-format (does not understand ^^).
   return comparator == (^^std::less<std::string>) || comparator == (^^std::less<>);
+}
+
+// The runtime writer and schema defaults use the same canonical key order.
+// Sort iterators for unordered maps or custom comparators, leaving values in place.
+template <typename Map> constexpr auto ordered_entries(const Map& value) {
+  if constexpr (iterates_in_key_order(^^Map)) {
+    return std::views::all(value);
+  } else {
+    std::vector<typename Map::const_iterator> entries{};
+    entries.reserve(value.size());
+    for (auto it = value.begin(); it != value.end(); ++it) {
+      entries.push_back(it);
+    }
+    std::ranges::sort(entries, {},
+                      [](const auto& it) { return std::string_view{(*it).first}; });
+    return std::move(entries) |
+           std::views::transform([](const auto& it) -> decltype(auto) { return *it; });
+  }
+}
+
+template <typename Map, typename Write>
+constexpr bool append_map_entries(std::string& output, const Map& value, Write write) {
+  output.push_back('{');
+  bool first = true;
+  for (const auto& [key, mapped] : ordered_entries(value)) {
+    if (!first) {
+      output.push_back(',');
+    }
+    first = false;
+    if (!write(key, mapped)) {
+      return false;
+    }
+  }
+  output.push_back('}');
+  return true;
 }
 
 // Unwraps any std::indirect layers to the underlying value type.
@@ -323,9 +476,13 @@ consteval std::optional<naming_rule> naming_rule_of(const std::meta::info scope)
 }
 
 // rename_all applies only to its declaring class/enum, not flattened or nested types.
+// A parameter's parent is a function, which never renames its arguments, even
+// when a rename_all there is diagnosed only on tool functions.
 consteval std::string_view declared_name_of(const std::meta::info entity) {
   const auto identifier = std::meta::identifier_of(entity);
-  const auto rule = naming_rule_of(std::meta::parent_of(entity));
+  const auto parent = std::meta::parent_of(entity);
+  const auto rule = std::meta::is_type(parent) ? naming_rule_of(parent)
+                                               : std::optional<naming_rule>{};
   if (!rule) {
     return identifier;
   }
@@ -387,12 +544,6 @@ consteval bool is_default_tagged(const std::meta::info type) {
 
 consteval bool ignores_unknown(const std::meta::info type) {
   return has_annotation(plain_type(type), ^^ignore_unknown_t);
-}
-
-consteval bool has_class_annotation(const std::meta::info entity) {
-  return has_annotation(entity, ^^tag) || has_annotation(entity, ^^tag_key) ||
-         has_annotation(entity, ^^default_tag_t) ||
-         has_annotation(entity, ^^ignore_unknown_t);
 }
 
 // Internal marker on synthesized optional members for defaulted function parameters.
@@ -459,15 +610,31 @@ enum class alternative_kind : std::uint8_t {
 };
 
 consteval std::meta::info transparent_member_of(const std::meta::info type) {
-  const auto members = data_members_of(plain_type(type));
+  const auto members = all_members_of(plain_type(type));
   return members.size() == 1U ? members.front() : std::meta::info{};
 }
 
 // Depth cap prevents infinite loops on malformed/cyclic transparent wrappers.
-consteval std::meta::info unwrap_transparent(const std::meta::info reflected) {
+consteval std::meta::info unwrap_transparent(const std::meta::info reflected,
+                                             const bool follow_indirect = false) {
   auto type = plain_type(reflected);
-  for (std::size_t depth = 0; depth < 64 && kind_of(type) == value_kind::transparent;
-       ++depth) {
+  for (std::size_t depth = 0; depth < 64; ++depth) {
+    const auto kind = kind_of(type);
+    if (follow_indirect && kind == value_kind::indirect) {
+      type = plain_type(element_of(type));
+      continue;
+    }
+    if (kind == value_kind::adapted) {
+      const auto wire = adapter_of(type).wire;
+      if (wire == std::meta::info{}) {
+        break;
+      }
+      type = plain_type(wire);
+      continue;
+    }
+    if (kind != value_kind::transparent) {
+      break;
+    }
     const auto member = transparent_member_of(type);
     if (member == std::meta::info{}) {
       break;
@@ -477,6 +644,8 @@ consteval std::meta::info unwrap_transparent(const std::meta::info reflected) {
   return type;
 }
 
+template <typename Type> using literal_scalar = std::remove_cv_t<decltype(Type::value)>;
+
 // std::monostate is null only as a variant alternative (empty aggregate elsewhere).
 consteval alternative_kind alternative_kind_of(const std::meta::info alternative) {
   if (plain_type(alternative) == (^^std::monostate)) {
@@ -484,6 +653,8 @@ consteval alternative_kind alternative_kind_of(const std::meta::info alternative
   }
   const auto type = unwrap_transparent(alternative);
   switch (kind_of(type)) {
+  case value_kind::literal:
+    return alternative_kind_of(std::meta::substitute((^^literal_scalar), {type}));
   case value_kind::boolean:
     return alternative_kind::boolean;
   case value_kind::integer:
@@ -495,6 +666,7 @@ consteval alternative_kind alternative_kind_of(const std::meta::info alternative
   case value_kind::enumeration:
     return alternative_kind::string;
   case value_kind::sequence:
+  case value_kind::tuple:
     return alternative_kind::array;
   case value_kind::map:
   case value_kind::aggregate:
@@ -544,11 +716,13 @@ struct declared_field {
 
 consteval void append_declared_fields(std::vector<declared_field>& fields,
                                       const std::meta::info type,
-                                      std::vector<std::meta::info>& path) {
-  for (const auto member : data_members_of(type)) {
+                                      std::vector<std::meta::info>& path,
+                                      const bool include_extra) {
+  for (const auto member : data_members_of(type, include_extra)) {
     if (is_flattened(member)) {
       path.push_back(member);
-      append_declared_fields(fields, plain_type(std::meta::type_of(member)), path);
+      append_declared_fields(fields, plain_type(std::meta::type_of(member)), path,
+                             include_extra);
       path.pop_back();
     } else {
       fields.push_back({.member = member, .path = path});
@@ -557,10 +731,11 @@ consteval void append_declared_fields(std::vector<declared_field>& fields,
 }
 
 // Declaration-order fields with flattened members expanded in place.
-consteval std::vector<declared_field> declared_fields_of(const std::meta::info type) {
+consteval std::vector<declared_field>
+declared_fields_of(const std::meta::info type, const bool include_extra = false) {
   std::vector<declared_field> fields{};
   std::vector<std::meta::info> path{};
-  append_declared_fields(fields, plain_type(type), path);
+  append_declared_fields(fields, plain_type(type), path, include_extra);
   return fields;
 }
 
@@ -621,12 +796,170 @@ consteval std::vector<field_layout> fields_of(const std::meta::info type) {
 template <typename Type>
 inline constexpr auto field_layouts_v = std::define_static_array(fields_of(^^Type));
 
+// Each accepted spelling points to its canonical field. Slots follow the
+// caller's order (declaration order for diagnostics, key order for decoding).
+struct input_key {
+  std::string_view key;
+  std::size_t slot;
+};
+
+consteval std::vector<input_key> accepted_keys(const auto& fields, auto member_of) {
+  std::vector<input_key> keys{};
+  keys.reserve(fields.size());
+  std::size_t slot = 0;
+  for (const auto& field : fields) {
+    const auto member = std::invoke(member_of, field);
+    keys.push_back({json_key_of(member), slot});
+    for (const auto annotation : std::meta::annotations_of(member)) {
+      if (annotation_matches(annotation, ^^alias)) {
+        keys.push_back({annotation_text(annotation), slot});
+      }
+    }
+    ++slot;
+  }
+  return keys;
+}
+
+template <typename Type>
+inline constexpr std::size_t alias_count_v = [] consteval {
+  std::size_t count = 0;
+  for (const auto& field : field_layouts_v<Type>) {
+    count += annotation_count(field.member, ^^alias);
+  }
+  return count;
+}();
+
+// Only instantiated for models with aliases. Ordinary models retain the
+// original key table and pointer-only value slots.
+template <typename Type>
+inline constexpr auto decode_keys_v = [] consteval {
+  constexpr auto fields = field_layouts_v<Type>;
+  std::array<input_key, fields.size() + alias_count_v<Type>> names{};
+  std::ranges::copy(accepted_keys(fields, &field_layout::member), names.begin());
+  std::ranges::sort(names, {}, &input_key::key);
+  return names;
+}();
+
+template <typename Type, std::meta::info Member>
+inline constexpr std::size_t field_position_v = [] {
+  std::size_t position = 0;
+  while (field_layouts_v<Type>[position].member != Member) {
+    ++position;
+  }
+  return position;
+}();
+
 template <const std::meta::info* Path, std::size_t Depth, std::size_t At = 0>
-[[nodiscard]] constexpr const auto& declaring_object(const auto& object) noexcept {
+[[nodiscard]] constexpr auto& declaring_object(auto& object) noexcept {
   if constexpr (At == Depth) {
     return object;
   } else {
-    return declaring_object<Path, Depth, At + 1>(object.[:Path[At]:]);
+    return declaring_object<Path, Depth, At + 1>(
+        std::forward_like<decltype(object)>(object.[:Path[At]:]));
+  }
+}
+
+consteval field_layout extra_field_of(const std::meta::info type) {
+  for (const auto& field : declared_fields_of(type, true)) {
+    if (is_extra(field.member)) {
+      return field_of(field, 0);
+    }
+  }
+  return {};
+}
+
+template <typename Type> inline constexpr auto extra_field_v = extra_field_of(^^Type);
+
+template <typename Type>
+inline constexpr bool has_extra_v = extra_field_v<Type>.member != std::meta::info{};
+
+template <typename Type>
+[[nodiscard]] constexpr auto& extra_store(Type& object) noexcept {
+  constexpr auto field = extra_field_v<std::remove_cv_t<Type>>;
+  return declaring_object<field.path, field.depth>(object).[:field.member:];
+}
+
+// Interleave dynamic properties with the sorted fields and optional discriminator.
+// Even an omitted field reserves its name, so visit the boundary before skip_null.
+template <typename Type, bool Tagged, typename Write, typename Before>
+constexpr bool append_named_entries(std::string& output, const Type& value, Write write,
+                                    Before before) {
+  output.push_back('{');
+  bool first = true;
+  const auto emit = [&](std::string_view key, const auto& member) {
+    if (!first) {
+      output.push_back(',');
+    }
+    first = false;
+    return write(key, member);
+  };
+  constexpr auto tag_key = tag_key_of(^^Type);
+  constexpr auto tag = tag_of(^^Type).value_or("");
+  bool pending = Tagged;
+  const auto write_tag = [&] {
+    if (!pending) {
+      return true;
+    }
+    pending = false;
+    return before(tag_key, emit) && emit(tag_key, tag);
+  };
+  template for (constexpr field_layout field : field_layouts_v<Type>) {
+    constexpr std::string_view key = field.key_view();
+    if (key > tag_key && !write_tag()) {
+      return false;
+    }
+    if (!before(key, emit)) {
+      return false;
+    }
+    const auto& owner = declaring_object<field.path, field.depth>(value);
+    bool present = true;
+    if constexpr (field.omit_null) {
+      present = owner.[:field.member:].has_value();
+    }
+    if (present && !emit(key, owner.[:field.member:])) {
+      return false;
+    }
+  }
+  if (!write_tag() || !before(std::nullopt, emit)) {
+    return false;
+  }
+  output.push_back('}');
+  return true;
+}
+
+template <typename Type, bool Tagged, typename Write, typename Reject>
+constexpr bool append_object_entries(std::string& output, const Type& value,
+                                     Write write, Reject reject) {
+  if constexpr (has_extra_v<Type>) {
+    auto entries = ordered_entries(extra_store(value));
+    auto next = entries.begin();
+    const auto flush = [&](const std::optional<std::string_view> before,
+                           const auto& emit) {
+      while (next != entries.end()) {
+        const auto& [key, mapped] = *next;
+        if (before && key >= *before) {
+          if (key == *before) {
+            return reject(key);
+          }
+          break;
+        }
+        if constexpr (alias_count_v<Type> != 0) {
+          if (std::ranges::binary_search(decode_keys_v<Type>, std::string_view{key}, {},
+                                         &input_key::key)) {
+            return reject(key);
+          }
+        }
+        if (!emit(key, mapped)) {
+          return false;
+        }
+        ++next;
+      }
+      return true;
+    };
+    return append_named_entries<Type, Tagged>(output, value, write, flush);
+  } else {
+    return append_named_entries<Type, Tagged>(output, value, write,
+                                              [](auto, const auto&) { return true; });
   }
 }
 
@@ -644,16 +977,54 @@ template <typename Enum>
 inline constexpr auto declared_enumerators_v =
     std::define_static_array(std::meta::enumerators_of(^^Enum));
 
+// Keep declaration order for schemas and diagnostics. Probe a half-full static table
+// using FNV-1a, then compare the actual names to resolve collisions. The longest
+// declared name bounds the work even on untrusted input.
+template <typename Value, std::size_t Capacity> struct name_lookup {
+  struct entry {
+    std::string_view name{};
+    std::optional<Value> value{};
+  };
+  std::array<entry, Capacity * 2 + 1> entries{};
+  std::size_t longest{};
+
+  [[nodiscard]] constexpr std::size_t slot(const std::string_view key) const noexcept {
+    std::uint32_t hash = 2166136261U;
+    for (const char ch : key) {
+      hash = (hash ^ static_cast<unsigned char>(ch)) * 16777619U;
+    }
+    auto i = hash % entries.size();
+    while (entries[i].value && entries[i].name != key) {
+      i = (i + 1) % entries.size();
+    }
+    return i;
+  }
+
+  consteval void insert(const std::string_view key, Value value) {
+    longest = std::max(longest, key.size());
+    entries[slot(key)] = {.name = key, .value = value};
+  }
+
+  [[nodiscard]] constexpr std::optional<Value>
+  find(const std::string_view key) const noexcept {
+    if (key.size() > longest) {
+      return std::nullopt;
+    }
+    return entries[slot(key)].value;
+  }
+};
+
 template <typename Enum>
 [[nodiscard]] constexpr std::optional<Enum>
 find_enumerator(const std::string_view name) noexcept {
-  template for (constexpr std::meta::info enumerator : declared_enumerators_v<Enum>) {
-    constexpr std::string_view json_name = json_name_of(enumerator);
-    if (name == json_name) {
-      return [:enumerator:];
+  static constexpr auto names = [] consteval {
+    name_lookup<Enum, declared_enumerators_v<Enum>.size()> index{};
+    template for (constexpr std::meta::info enumerator : declared_enumerators_v<Enum>) {
+      index.insert(json_name_of(enumerator), [:enumerator:]);
     }
-  }
-  return std::nullopt;
+    return index;
+  }();
+  return names.find(name);
 }
 
 // write_enum() keeps its own loop to splice compile-time quoted strings.
@@ -688,21 +1059,6 @@ consteval std::string_view quoted(const std::string_view text) {
   return static_string(literal);
 }
 
-consteval std::string_view member_prefix(const std::string_view key) {
-  std::string text{};
-  append_json_string(text, key);
-  text.push_back(':');
-  return static_string(text);
-}
-
-consteval std::string_view tag_member(const std::meta::info alternative) {
-  std::string text{};
-  append_json_string(text, tag_key_of(alternative));
-  text.push_back(':');
-  append_json_string(text, *tag_of(alternative));
-  return static_string(text);
-}
-
 consteval std::string_view joined_names(const std::vector<std::string_view>& names) {
   std::string text{};
   for (const auto entry : names) {
@@ -713,6 +1069,32 @@ consteval std::string_view joined_names(const std::vector<std::string_view>& nam
   }
   return static_string(text);
 }
+
+template <typename Integer>
+consteval void append_decimal_integer(std::string& output, const Integer value) {
+  if constexpr (std::signed_integral<Integer>) {
+    if (value < 0) {
+      output.push_back('-');
+      // Unsigned negation avoids signed overflow on INT64_MIN.
+      output += decimal(std::uint64_t{0} - static_cast<std::uint64_t>(value));
+      return;
+    }
+  }
+  output += decimal(static_cast<std::uint64_t>(value));
+}
+
+template <typename Type>
+inline constexpr std::string_view literal_json_v = [] consteval {
+  if constexpr (std::same_as<literal_scalar<Type>, std::string_view>) {
+    return quoted(Type::value);
+  } else if constexpr (std::same_as<literal_scalar<Type>, bool>) {
+    return static_string(Type::value ? "true" : "false");
+  } else {
+    std::string text{};
+    append_decimal_integer(text, Type::value);
+    return static_string(text);
+  }
+}();
 
 consteval std::string_view enumerator_names(const std::meta::info type) {
   std::vector<std::string_view> names{};
@@ -784,65 +1166,137 @@ struct schema_node {
   bool operator==(const schema_node&) const = default;
 };
 
-consteval void append_held_nodes(std::vector<schema_node>& nodes,
-                                 const std::meta::info type) {
-  const auto plain = plain_type(type);
-  switch (kind_of(plain)) {
-  case value_kind::optional:
-  case value_kind::indirect:
-  case value_kind::sequence:
-    return append_held_nodes(nodes, element_of(plain));
-  case value_kind::map:
-    return append_held_nodes(nodes, mapped_of(plain));
-  case value_kind::variant:
-    for (const auto alternative : alternatives_of(plain)) {
-      if (is_tagged_alternative(alternative)) {
-        nodes.push_back({.type = plain_type(alternative), .tagged = true});
-      } else if (alternative_kind_of(alternative) != alternative_kind::null) {
-        append_held_nodes(nodes, alternative);
+consteval bool is_custom_keyword(const std::meta::info annotation) {
+  return annotation_matches(annotation, ^^keyword) ||
+         annotation_matches(annotation, ^^keyword_string);
+}
+
+// Count direct uses of each object form while finding recursive components. Each
+// object is reflected once per walk even when many paths reach the same type.
+struct schema_graph {
+  struct entry {
+    schema_node node{};
+    std::size_t uses{1};
+    bool active{true};
+    bool recursive{};
+  };
+
+  std::vector<entry> nodes{};
+  bool compact{};
+
+  explicit consteval schema_graph(const bool share = false) : compact{share} {}
+
+  consteval void add(const std::meta::info type) { visit_value(type); }
+
+  consteval std::vector<schema_node>
+  recursive_nodes(const std::optional<schema_node> root = {}) const {
+    std::vector<schema_node> recursive{};
+    // Preserve the original stack order in collision diagnostics.
+    for (const auto& item : std::views::reverse(nodes)) {
+      if (item.recursive && item.node != root) {
+        recursive.push_back(item.node);
       }
     }
-    return;
-  case value_kind::transparent:
-    if (const auto member = transparent_member_of(plain); member != std::meta::info{}) {
-      return append_held_nodes(nodes, std::meta::type_of(member));
-    }
-    return;
-  case value_kind::aggregate:
-    nodes.push_back({.type = plain, .tagged = false});
-    return;
-  default:
-    return;
+    return recursive;
   }
-}
 
-consteval std::vector<schema_node> links_of(const schema_node node) {
-  std::vector<schema_node> links{};
-  for (const auto& field : declared_fields_of(node.type)) {
-    append_held_nodes(links, std::meta::type_of(field.member));
-  }
-  return links;
-}
+private:
+  std::vector<std::size_t> stack{};
 
-consteval std::vector<schema_node> reachable_from(std::vector<schema_node> pending) {
-  std::vector<schema_node> reached{};
-  while (!pending.empty()) {
-    const auto node = pending.back();
-    pending.pop_back();
-    if (!std::ranges::contains(reached, node)) {
-      reached.push_back(node);
-      pending.append_range(links_of(node));
+  // A custom keyword could change URI scope or refer to an inline location.
+  consteval void check_scope(const std::meta::info entity) {
+    if (compact &&
+        std::ranges::any_of(std::meta::annotations_of(entity), is_custom_keyword)) {
+      compact = false;
     }
   }
-  return reached;
-}
 
-consteval bool is_recursive(const schema_node node) {
-  return std::ranges::contains(reachable_from(links_of(node)), node);
-}
+  consteval std::size_t visit_value(const std::meta::info type) {
+    const auto plain = plain_type(type);
+    switch (kind_of(plain)) {
+    case value_kind::optional:
+    case value_kind::indirect:
+    case value_kind::sequence:
+      return visit_value(element_of(plain));
+    case value_kind::map:
+      return visit_value(mapped_of(plain));
+    case value_kind::tuple: {
+      auto low = nodes.size();
+      for (const auto element : std::meta::template_arguments_of(plain)) {
+        low = std::min(low, visit_value(element));
+      }
+      return low;
+    }
+    case value_kind::variant: {
+      auto low = nodes.size();
+      for (const auto alternative : alternatives_of(plain)) {
+        if (is_tagged_alternative(alternative)) {
+          low = std::min(low, visit({.type = plain_type(alternative), .tagged = true}));
+        } else if (alternative_kind_of(alternative) != alternative_kind::null) {
+          low = std::min(low, visit_value(alternative));
+        }
+      }
+      return low;
+    }
+    case value_kind::adapted:
+      return visit_value(adapter_of(plain).wire);
+    case value_kind::transparent: {
+      const auto member = transparent_member_of(plain);
+      check_scope(plain);
+      check_scope(member);
+      return visit_value(std::meta::type_of(member));
+    }
+    case value_kind::aggregate:
+      return visit({.type = plain, .tagged = false});
+    case value_kind::enumeration:
+      check_scope(plain);
+      return nodes.size();
+    default:
+      return nodes.size();
+    }
+  }
+
+  // Tarjan's low link is the earliest active index reachable through this subtree.
+  // A finished component cannot lead back to an active one.
+  consteval std::size_t visit(const schema_node node) {
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+      auto& item = nodes[i];
+      if (item.node == node) {
+        ++item.uses;
+        if (!item.active) {
+          return nodes.size();
+        }
+        item.recursive = true;
+        return i;
+      }
+    }
+    const auto index = nodes.size();
+    nodes.push_back({.node = node});
+    stack.push_back(index);
+    auto low = index;
+    check_scope(node.type);
+    for (const auto& field : declared_fields_of(node.type, true)) {
+      check_scope(field.member);
+      low = std::min(low, visit_value(std::meta::type_of(field.member)));
+    }
+    if (low == index) {
+      while (stack.back() != index) {
+        nodes[stack.back()].active = false;
+        nodes[stack.back()].recursive = true;
+        stack.pop_back();
+      }
+      nodes[index].active = false;
+      stack.pop_back();
+    }
+    return low;
+  }
+};
 
 consteval std::optional<schema_node> root_node(const std::meta::info type) {
-  const auto owned = owned_type(type);
+  auto owned = owned_type(type);
+  while (kind_of(owned) == value_kind::adapted) {
+    owned = owned_type(adapter_of(owned).wire);
+  }
   if (kind_of(owned) != value_kind::aggregate) {
     return std::nullopt;
   }
@@ -955,22 +1409,25 @@ consteval std::optional<name_result> container_name(const std::meta::info type) 
   if (is_specialization_of(type, ^^std::inplace_vector)) {
     return spelled_template("inplace_vector", arguments, 2);
   }
-  if (is_specialization_of(type, ^^std::variant)) {
-    return spelled_template("variant", arguments, arguments.size());
+  for (const auto& [container, word] :
+       {std::pair{(^^std::variant), "variant"}, std::pair{(^^std::pair), "pair"},
+        std::pair{(^^std::tuple), "tuple"}}) {
+    if (is_specialization_of(type, container)) {
+      return spelled_template(word, arguments, arguments.size());
+    }
   }
-  const bool default_allocator =
-      arguments.size() == 2 &&
-      std::meta::dealias(arguments[1]) ==
-          std::meta::substitute((^^std::allocator), {arguments[0]});
-  if (default_allocator && is_specialization_of(type, ^^std::vector)) {
-    return spelled_template("vector", arguments, 1);
-  }
-  if (default_allocator && is_specialization_of(type, ^^std::indirect)) {
-    return spelled_template("indirect", arguments, 1);
+  for (const auto& [container, word] :
+       {std::pair{(^^std::vector), "vector"}, std::pair{(^^std::indirect), "indirect"},
+        std::pair{(^^std::set), "set"},
+        std::pair{(^^std::unordered_set), "unordered_set"}}) {
+    if (is_specialization_of(type, container) &&
+        type == std::meta::dealias(std::meta::substitute(container, {arguments[0]}))) {
+      return spelled_template(word, arguments, 1);
+    }
   }
   // Parenthesized for clang-format (does not understand ^^).
   for (const auto& [container, word] :
-       {std::pair{(^^std::map), "map"},
+       {std::pair{(^^std::map), "map"}, std::pair{(^^std::flat_map), "flat_map"},
         std::pair{(^^std::unordered_map), "unordered_map"}}) {
     if (is_specialization_of(type, container) &&
         type == std::meta::dealias(
@@ -999,6 +1456,46 @@ consteval std::string leaf_name(const std::meta::info type) {
   return {};
 }
 
+// A literal spells its C++ scalar type and its value. A string spells letters
+// and digits as themselves and every other byte, '_' included, as '_' and two
+// hex digits, so distinct strings keep distinct names.
+template <typename Literal> consteval std::string literal_spelling() {
+  using Scalar = literal_scalar<Literal>;
+  std::string name{"literal-"};
+  if constexpr (std::same_as<Scalar, bool>) {
+    name += Literal::value ? "bool-true" : "bool-false";
+  } else if constexpr (std::same_as<Scalar, std::string_view>) {
+    name += "string-";
+    constexpr std::string_view digits = "0123456789abcdef";
+    for (const char character : Literal::value) {
+      if (character != '_' && is_name_character(character)) {
+        name.push_back(character);
+      } else {
+        const auto byte = static_cast<unsigned char>(character);
+        name.push_back('_');
+        name.push_back(digits[byte >> 4U]);
+        name.push_back(digits[byte & 15U]);
+      }
+    }
+  } else if constexpr (std::is_signed_v<Scalar>) {
+    name += leaf_name(^^Scalar) + "-";
+    const auto value = static_cast<std::int64_t>(Literal::value);
+    name += value < 0 ? "minus" + decimal(static_cast<std::uint64_t>(-(value + 1)) + 1U)
+                      : decimal(static_cast<std::uint64_t>(value));
+  } else {
+    name += leaf_name(^^Scalar) + "-";
+    name += decimal(static_cast<std::uint64_t>(Literal::value));
+  }
+  return name;
+}
+
+// A pointer and a size: constructing a string from a bare static pointer
+// compares it with null, which sanitizer builds cannot evaluate at compile time.
+template <typename Literal>
+inline constexpr static_text literal_name_v{
+    std::define_static_string(literal_spelling<Literal>()),
+    literal_spelling<Literal>().size()};
+
 consteval name_result type_name(const std::meta::info reflected) {
   const auto type = std::meta::dealias(reflected);
   const bool qualified = std::meta::is_reference_type(type) ||
@@ -1011,9 +1508,16 @@ consteval name_result type_name(const std::meta::info reflected) {
     if (auto container = container_name(type)) {
       return *std::move(container);
     }
+    if (kind_of(type) == value_kind::literal) {
+      const auto name = std::meta::extract<static_text>(
+          std::meta::substitute((^^literal_name_v), {type}));
+      return owned_text({name.data, name.size});
+    }
+    // An adapted domain type is usually a class that is not an aggregate.
     if (std::meta::is_enum_type(type) ||
         (std::meta::is_class_type(type) && is_complete_class(type) &&
-         std::meta::is_aggregate_type(type))) {
+         (std::meta::is_aggregate_type(type) ||
+          kind_of(type) == value_kind::adapted))) {
       return class_name(type);
     }
   }
@@ -1022,8 +1526,9 @@ consteval name_result type_name(const std::meta::info reflected) {
       " is not a type that a definition name spells; an argument type must be "
       "bool, a character or integer type, float, double, std::string, a "
       "std::optional, std::vector, std::inplace_vector, std::indirect, std::array, "
-      "std::map, std::unordered_map, or std::variant of such types, an aggregate, "
-      "or an enum");
+      "std::map, std::unordered_map, std::flat_map, std::set, std::unordered_set, "
+      "std::pair, std::tuple, or std::variant of such types, an aggregate, an "
+      "adapted class, a scrydantic::literal, or an enum");
 }
 
 template <auto Value>
@@ -1088,27 +1593,6 @@ consteval name_result definition_name(const schema_node node) {
     name->append("-untagged");
   }
   return name;
-}
-
-consteval std::vector<schema_node>
-recursive_nodes(std::vector<schema_node> start, const std::optional<schema_node> root) {
-  std::vector<schema_node> recursive{};
-  for (const auto node : reachable_from(std::move(start))) {
-    if (node != root && is_recursive(node)) {
-      recursive.push_back(node);
-    }
-  }
-  return recursive;
-}
-
-consteval std::vector<schema_node> definitions_of(const std::meta::info type) {
-  std::vector<schema_node> start{};
-  append_held_nodes(start, type);
-  auto definitions = recursive_nodes(std::move(start), root_node(type));
-  std::ranges::sort(definitions, {}, [](const schema_node node) {
-    return definition_name(node).value();
-  });
-  return definitions;
 }
 
 } // namespace scrydantic::detail

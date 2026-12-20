@@ -3,14 +3,17 @@
 // they see, whichever order their object files are linked in, so this executable
 // is built once per link order. It links Scrydantic alone.
 
+#include "domain.hpp"
 #include "inventory.hpp"
 
 #include <cstdint>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace echo_tools {
+void count() {}
 // Each unit declares echo with its own parameter name; this is the definition.
 std::int32_t echo(std::int32_t value) { return value; }
 // The same for twice, which each unit binds by hand, without a tool annotation.
@@ -112,11 +115,28 @@ names_of(const std::vector<scrydantic::BoundTool<>>& tools) {
   return defaulted ? one && one->text == "4" && by_hand == 4 : !one && !by_hand;
 }
 
+bool is_catalog(const std::vector<scrydantic::BoundTool<>>& tools,
+                const std::string_view title, const bool deprecated) {
+  return tools.size() == 1 && tools.front().title == title &&
+         tools.front().deprecated == deprecated;
+}
+
+bool adapter_round_trip() {
+  const auto id = catalog::read_id(R"("id-7")");
+  if (!id) {
+    return false;
+  }
+  const auto result = catalog::write_id(*id);
+  return result && result->text == R"("id-7")";
+}
+
 } // namespace
 
 int main() {
   using Names = std::vector<std::string>;
-  int failures = 0;
+  int failures = !adapter_round_trip();
+  failures += !is_catalog(bind_catalog_from_a(), "Legacy count", true);
+  failures += !is_catalog(bind_catalog_from_b(), "Count", false);
   failures += names_of(bind_inventory_from_a()) != Names{"only_a"} ? 1 : 0;
   failures += names_of(bind_inventory_from_b()) != Names{"only_b"} ? 1 : 0;
   failures += is_echo(bind_echo_from_a(), "Echo a count", "count") ? 0 : 1;
@@ -125,8 +145,12 @@ int main() {
   failures += is_twice(twice_from_b, "quantity", "count") ? 0 : 1;
   failures += is_twice(wrapped_twice_from_a, "count", "quantity") ? 0 : 1;
   failures += is_twice(wrapped_twice_from_b, "quantity", "count") ? 0 : 1;
-  failures += is_capped(bind_capped_from_a(), wrapped_capped_from_a, 9) ? 0 : 1;
-  failures += is_capped(bind_capped_from_b(), wrapped_capped_from_b, 99) ? 0 : 1;
+  for (const auto bind : {bind_capped_from_a, bind_compact_from_a}) {
+    failures += !is_capped(bind(), wrapped_capped_from_a, 9);
+  }
+  for (const auto bind : {bind_capped_from_b, bind_compact_from_b}) {
+    failures += !is_capped(bind(), wrapped_capped_from_b, 99);
+  }
   failures += is_padded(bind_padded_from_a(), wrapped_padded_from_a, true) ? 0 : 1;
   failures += is_padded(bind_padded_from_b(), wrapped_padded_from_b, false) ? 0 : 1;
   return failures == 0 ? 0 : 1;

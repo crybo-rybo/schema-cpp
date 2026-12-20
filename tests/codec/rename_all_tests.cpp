@@ -593,8 +593,11 @@ TEST_CASE("an enum's rule names its enumerators in JSON") {
 }
 
 TEST_CASE("a rule stops at the class that states it") {
+  // GCC 16.2 at -O3 warns about destroying an uninitialized string when the
+  // nested aggregate and the vector are both initialized inline (see #137).
+  const Limits<kebab_case> limits{.max_tokens = 1, .model = "a", .read_only_hint = {}};
   const Request request{
-      .rate_limits = {.max_tokens = 1, .model = "a", .read_only_hint = {}},
+      .rate_limits = limits,
       .retry_policy = {.max_attempts = 2},
       .past_limits = {{.max_tokens = 3, .model = "b", .read_only_hint = true}},
       .water_level = Level::low_water,

@@ -4,11 +4,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <iterator>
 #include <optional>
-#include <ranges>
 #include <scrydantic/decode_options.hpp>
+#include <scrydantic/detail/json_text.hpp>
+#include <scrydantic/detail/json_value.hpp>
 #include <scrydantic/error.hpp>
 #include <scrydantic/json.hpp>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -32,36 +35,38 @@ struct encode_failure {
   bool whole{};
 };
 
-template <typename Type> using encode_result = std::expected<Type, encode_failure>;
+// Writers share one error record and return a boolean on the hot path.
+struct encode_sink {
+  std::string& output;
+  std::optional<encode_failure> failure{};
 
-[[nodiscard]] inline std::unexpected<encode_failure> encode_fail(std::string reason) {
-  return std::unexpected(encode_failure{.reason = std::move(reason)});
-}
-
-[[nodiscard]] inline std::unexpected<encode_failure>
-encode_fail_whole(std::string message) {
-  return std::unexpected(encode_failure{.reason = std::move(message), .whole = true});
-}
-
-[[nodiscard]] inline encode_failure at_member(encode_failure failure,
-                                              const std::string_view key) {
-  failure.path.emplace_back(std::in_place_type<std::string>, key);
-  return failure;
-}
-
-[[nodiscard]] inline encode_failure at_element(encode_failure failure,
-                                               const std::size_t index) {
-  failure.path.emplace_back(index);
-  return failure;
-}
-
-[[nodiscard]] inline Error encode_failure_error(encode_failure failure) {
-  if (failure.whole) {
-    return Error{.message = std::move(failure.reason)};
+  [[nodiscard]] bool fail(std::string reason, const bool whole = false) {
+    failure.emplace(encode_failure{.reason = std::move(reason), .whole = whole});
+    return false;
   }
-  std::ranges::reverse(failure.path);
-  return Error{.message = located(json_path(failure.path), failure.reason)};
-}
+
+  [[nodiscard]] bool at_member(const std::string_view key) {
+    if (!failure->whole) {
+      failure->path.emplace_back(std::in_place_type<std::string>, key);
+    }
+    return false;
+  }
+
+  [[nodiscard]] bool at_element(const std::size_t index) {
+    if (!failure->whole) {
+      failure->path.emplace_back(index);
+    }
+    return false;
+  }
+
+  [[nodiscard]] Error error() && {
+    if (failure->whole) {
+      return Error{.message = std::move(failure->reason)};
+    }
+    std::ranges::reverse(failure->path);
+    return Error{.message = located(json_path(failure->path), failure->reason)};
+  }
+};
 
 struct spelled_value {
   std::size_t depth{};
@@ -72,10 +77,13 @@ struct decode_report {
   std::vector<Issue> issues{};
   // Host-only validator messages keyed by issue index when distinct from model_message.
   std::vector<std::pair<std::size_t, std::string>> host_reasons{};
+  // Start of the current default_on_error attempt, with its own issue cap.
+  std::size_t first_issue{};
   bool stopped{};
   DecodeOptions options{};
   std::optional<RecoveryHandler> on_recovery{};
   std::vector<spelled_value> spelled{};
+  json::Value scalar{};
 };
 
 inline constexpr std::string_view unexplained_rejection = "is not valid";
@@ -117,20 +125,53 @@ public:
   }
   decode_cursor element(std::size_t index) const&& = delete;
 
-  // Redirects issues to a trial report while preserving parent_ for depth().
-  [[nodiscard]] decode_cursor with_report(decode_report& report) const& noexcept {
-    return decode_cursor{&report, parent_, key_, index_};
+  enum class attempt : std::uint8_t { accepted, fallback, rejected };
+
+  // The successful path only checkpoints the shared issue list. Nested
+  // attempts restore their parent's limit before falling back.
+  template <typename Read> [[nodiscard]] attempt try_member(Read read) const {
+    const auto previous = std::exchange(report_->first_issue, report_->issues.size());
+    const bool accepted = read();
+    const auto first = std::exchange(report_->first_issue, previous);
+    return accepted ? attempt::accepted : recover(first);
   }
-  decode_cursor with_report(decode_report& report) const&& = delete;
+
+  // Mark only the issues added by checking this initializer. The original
+  // kind and path still identify the underlying failure.
+  //
+  // The tool stage and the model message depend on whether a default failed,
+  // so a full report still keeps the first issue of a failed default. It sits
+  // past the cap until decode_error trims the report, which keeps it in place
+  // of a later input issue. A recovery attempt discards it with the rest.
+  template <typename Check> [[nodiscard]] bool check_default(Check check) const {
+    if (!options().validate_defaults) {
+      return true;
+    }
+    auto& report = *report_;
+    const auto start = report.issues.size();
+    const bool full = start - report.first_issue >= max_issues;
+    const auto window = full ? std::exchange(report.first_issue, start) : start;
+    const bool passed = check();
+    if (full) {
+      report.first_issue = window;
+    }
+    if (passed) {
+      return true;
+    }
+    if (full && report.issues.size() > start) {
+      report.stopped = true;
+      discard_from(start + 1);
+    }
+    for (std::size_t i = start; i < report.issues.size(); ++i) {
+      report.issues[i].from_default = true;
+    }
+    return false;
+  }
 
   [[nodiscard]] bool stopped() const noexcept { return report_->stopped; }
 
   [[nodiscard]] const DecodeOptions& options() const noexcept {
     return report_->options;
-  }
-
-  [[nodiscard]] std::optional<RecoveryHandler> on_recovery() const noexcept {
-    return report_->on_recovery;
   }
 
   [[nodiscard]] std::size_t depth() const noexcept {
@@ -142,6 +183,10 @@ public:
     return steps;
   }
 
+  // A scalar has no children. Conversion and any constraints finish before
+  // the next scalar is read, so just one slot suffices for the whole decode.
+  [[nodiscard]] json::Value& scalar() const noexcept { return report_->scalar; }
+
   // Retains coerced JsonView per depth, pruning deeper entries from prior siblings.
   [[nodiscard]] const JsonView& keep(JsonView value) const {
     auto& kept = report_->spelled;
@@ -152,15 +197,19 @@ public:
     return kept.emplace_back(level, std::move(value)).value;
   }
 
-  void report(const IssueKind kind, const std::string_view reason) const {
-    if (admit()) {
+  void report(const IssueKind kind, const std::string_view reason,
+              const std::optional<std::string_view> unknown_key = {}) const {
+    if (admit(kind)) {
       report_->issues.push_back(
-          Issue{.kind = kind, .path = path(), .reason = std::string{reason}});
+          Issue{.kind = kind,
+                .path = path(),
+                .reason = std::string{reason},
+                .unknown_key = std::optional<std::string>{unknown_key}});
     }
   }
 
   void reject(const Error& rejection) const {
-    if (!admit()) {
+    if (!admit(IssueKind::failed_check)) {
       return;
     }
     const std::string_view model = rejection.model_message.empty()
@@ -186,12 +235,24 @@ private:
                 const std::string_view key, const std::size_t index) noexcept
       : report_{report}, parent_{parent}, key_{key}, index_{index} {}
 
-  [[nodiscard]] bool admit() const noexcept {
-    if (report_->issues.size() < max_issues) {
+  [[nodiscard]] attempt recover(std::size_t first) const;
+
+  void discard_from(const std::size_t first) const {
+    auto& hosts = report_->host_reasons;
+    hosts.erase(std::ranges::lower_bound(hosts, first, {},
+                                         &std::pair<std::size_t, std::string>::first),
+                hosts.end());
+    report_->issues.resize(first);
+  }
+
+  [[nodiscard]] bool admit(const IssueKind kind) const noexcept {
+    if (report_->issues.size() - report_->first_issue < max_issues) {
       return true;
     }
     report_->stopped = true;
-    return false;
+    // Keep a rejected coerced structure until all enclosing default_on_error
+    // attempts have seen it. Its rejection must survive a full issue list.
+    return kind == IssueKind::invalid_json;
   }
 
   [[nodiscard]] std::vector<PathSegment> path() const {
@@ -216,13 +277,34 @@ private:
   std::size_t index_{};
 };
 
-template <typename Reason>
-[[nodiscard]] std::string issue_lines(const decode_report& report, Reason reason_of) {
-  auto text = std::views::iota(0UZ, report.issues.size()) |
-              std::views::transform([&](const std::size_t index) {
-                return located(json_path(report.issues[index].path), reason_of(index));
-              }) |
-              std::views::join_with('\n') | std::ranges::to<std::string>();
+enum class issue_text { model, host, result };
+
+// Host reasons follow issue order, including after recovery. Merge the two
+// lists as we write, keeping private reasons out of model responses.
+[[nodiscard]] inline std::string issue_lines(const decode_report& report,
+                                             const issue_text target) {
+  std::string text{};
+  auto host = report.host_reasons.begin();
+  for (std::size_t index = 0; index < report.issues.size(); ++index) {
+    if (index != 0) {
+      text.push_back('\n');
+    }
+    const auto& issue = report.issues[index];
+    if (target == issue_text::result) {
+      text.append("result ");
+    } else if (issue.from_default) {
+      text.append("default ");
+    }
+    text.append(json_path(issue.path));
+    text.push_back(' ');
+    if (target != issue_text::model && host != report.host_reasons.end() &&
+        host->first == index) {
+      text.append(host->second);
+      ++host;
+    } else {
+      text.append(issue.reason);
+    }
+  }
   if (report.stopped) {
     text.append("\nfurther issues past the first " + std::to_string(max_issues) +
                 " were not reported");
@@ -230,54 +312,138 @@ template <typename Reason>
   return text;
 }
 
+// A strict rejection or a failed default decides how a caller must respond,
+// so either survives the cap in place of the latest ordinary issues. The
+// others keep their order, and host reasons follow their issues.
+inline void trim_issues(decode_report& report) {
+  auto& issues = report.issues;
+  if (issues.size() <= max_issues) {
+    return;
+  }
+  report.stopped = true;
+  const auto decisive = [](const Issue& issue) {
+    return issue.from_default || issue.kind == IssueKind::invalid_json;
+  };
+  const auto priority = std::min(
+      max_issues, static_cast<std::size_t>(std::ranges::count_if(issues, decisive)));
+  std::size_t ordinary = max_issues - priority;
+  std::size_t kept_priority = priority;
+  std::size_t kept = 0;
+  auto host = report.host_reasons.begin();
+  auto host_out = report.host_reasons.begin();
+  for (std::size_t index = 0; index < issues.size(); ++index) {
+    auto& slot = decisive(issues[index]) ? kept_priority : ordinary;
+    const bool keep = slot != 0;
+    if (keep) {
+      --slot;
+    }
+    const bool has_host = host != report.host_reasons.end() && host->first == index;
+    if (keep && has_host) {
+      *host_out++ = {kept, std::move(host->second)};
+    }
+    if (has_host) {
+      ++host;
+    }
+    if (keep) {
+      if (kept != index) {
+        issues[kept] = std::move(issues[index]);
+      }
+      ++kept;
+    }
+  }
+  issues.resize(kept);
+  report.host_reasons.erase(host_out, report.host_reasons.end());
+}
+
 [[nodiscard]] inline Error decode_error(decode_report report) {
-  auto model_text =
-      issue_lines(report, [&](const std::size_t index) -> std::string_view {
-        return report.issues[index].reason;
-      });
-  auto host_text =
-      report.host_reasons.empty()
-          ? model_text
-          : issue_lines(report, [&](const std::size_t index) -> std::string_view {
-              const auto host =
-                  std::ranges::find(report.host_reasons, index,
-                                    &std::pair<std::size_t, std::string>::first);
-              return host == report.host_reasons.end() ? report.issues[index].reason
-                                                       : host->second;
-            });
+  trim_issues(report);
+  auto host_text = issue_lines(report, issue_text::host);
+  // A client cannot fix an application default, even in a mixed report.
+  std::string model_text{};
+  if (!std::ranges::any_of(report.issues, &Issue::from_default)) {
+    model_text = report.host_reasons.empty() ? host_text
+                                             : issue_lines(report, issue_text::model);
+  }
   return Error{
       .message = std::move(host_text),
       .model_message = std::move(model_text),
       .issues = std::move(report.issues),
+      .truncated = report.stopped,
   };
 }
 
-// Built inline rather than via issue_lines(): modifying issue_lines() altered GCC 16
-// TU-wide inlining into the encoder.
+[[gnu::cold]] inline decode_cursor::attempt
+decode_cursor::recover(const std::size_t first) const {
+  auto& report = *report_;
+  const auto issues = std::span{report.issues}.subspan(first);
+  auto& hosts = report.host_reasons;
+  const auto reasons = std::ranges::lower_bound(
+      hosts, first, {}, &std::pair<std::size_t, std::string>::first);
+  const bool truncated = std::exchange(report.stopped, false);
+
+  // An enclosing default cannot suppress a duplicate key in coerced input.
+  std::optional<Issue> rejected;
+  if (report.options.reject_duplicate_keys) {
+    const auto found = std::ranges::find(issues, IssueKind::invalid_json, &Issue::kind);
+    if (found != issues.end()) {
+      rejected.emplace(std::move(*found));
+    }
+  }
+  if (!rejected && report.on_recovery) {
+    decode_report trial{.stopped = truncated};
+    trial.issues.assign(std::make_move_iterator(issues.begin()),
+                        std::make_move_iterator(issues.end()));
+    for (auto it = reasons; it != hosts.end(); ++it) {
+      trial.host_reasons.emplace_back(it->first - first, std::move(it->second));
+    }
+    (*report.on_recovery)(decode_error(std::move(trial)));
+  }
+  report.issues.resize(first);
+  hosts.erase(reasons, hosts.end());
+  if (rejected) {
+    if (admit(rejected->kind)) {
+      report.issues.push_back(std::move(*rejected));
+    }
+    return attempt::rejected;
+  }
+  return attempt::fallback;
+}
+
 [[nodiscard]] inline Error invalid_result_error(const decode_report& report) {
-  std::string message{};
-  for (std::size_t index = 0; index < report.issues.size(); ++index) {
-    const auto host = std::ranges::find(report.host_reasons, index,
-                                        &std::pair<std::size_t, std::string>::first);
-    message.append(index == 0 ? "result " : "\nresult ");
-    message.append(located(json_path(report.issues[index].path),
-                           host == report.host_reasons.end()
-                               ? std::string_view{report.issues[index].reason}
-                               : std::string_view{host->second}));
+  return Error{.message = issue_lines(report, issue_text::result),
+               .stage = ErrorStage::result_validation,
+               .truncated = report.stopped};
+}
+
+// A handler can itself run a decoder or another tool. Its error still
+// belongs to the outer invocation stage, with its issues and host message
+// intact. Issues from a supplier or handler describe data the host chose, with
+// paths and keys the caller never sent, so they never reach the model. A
+// refusal built with fail() or tool_error() carries no issues and keeps its
+// model message.
+[[nodiscard]] inline std::unexpected<Error> tool_failure(Error error,
+                                                         ErrorStage stage) {
+  error.stage = stage;
+  if ((stage == ErrorStage::supplier || stage == ErrorStage::handler) &&
+      !error.issues.empty()) {
+    error.model_message.clear();
   }
-  if (report.stopped) {
-    message.append("\nfurther issues past the first " + std::to_string(max_issues) +
-                   " were not reported");
-  }
-  return Error{.message = std::move(message)};
+  return std::unexpected(std::move(error));
+}
+
+[[nodiscard]] inline std::unexpected<Error> argument_failure(Error error) {
+  const auto stage = std::ranges::any_of(error.issues, &Issue::from_default)
+                         ? ErrorStage::invalid_default
+                         : ErrorStage::arguments;
+  return tool_failure(std::move(error), stage);
 }
 
 [[nodiscard]] inline Error invalid_json_error(const std::string_view verdict,
-                                              const std::string_view description) {
-  const auto explained = [description](const std::string_view what) {
+                                              const json_parse_error& error) {
+  const auto explained = [&error](const std::string_view what) {
     std::string text{what};
     text.append(": ");
-    text.append(description);
+    text.append(error.description);
     return text;
   };
   auto message = explained(verdict);
@@ -286,6 +452,7 @@ template <typename Reason>
       .model_message = std::move(message),
       .issues = {Issue{.kind = IssueKind::invalid_json,
                        .reason = explained("is not valid JSON")}},
+      .location = error.location,
   };
 }
 

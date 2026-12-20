@@ -490,6 +490,59 @@ TEST_CASE("a coerced number is checked as the parser read it, then as converted"
         Lines{"violated_constraint $.even must be a multiple of 2"});
 }
 
+struct[[= scrydantic::transparent]] Percentage {
+  [[= range{.exclusive_max = 1.0f}]] float value{};
+};
+
+struct Quantities {
+  [[= range{.max = 9007199254740992.0}]] std::optional<std::indirect<double>> limit{};
+  [[ = scrydantic::default_on_error, = multiple_of{2} ]] double even = 10;
+  std::vector<Percentage> parts{};
+};
+
+TEST_CASE("constrained scalars finish their checks before a sibling reuses storage") {
+  // Coercing both the array and an object keeps two enclosing documents
+  // alive while the individual numbers reuse one scalar slot.
+  const auto row =
+      quoted(R"({"limit":"7","even":"9007199254740993","parts":["0.25","0.5"]})");
+  const auto text =
+      quoted("[" + row + R"(,{"limit":null,"even":"4","parts":["0.75"]}])");
+  const auto view = scrydantic::JsonView::parse(text);
+  REQUIRE(view);
+  const auto check = [](const auto& source) {
+    Lines recovered;
+    const auto rows = scrydantic::decode<std::vector<Quantities>>(
+        source, both,
+        [&](const scrydantic::Error& error) { recovered = issue_lines(error); });
+    REQUIRE(rows);
+    REQUIRE(rows->size() == 2);
+    REQUIRE(rows->front().limit);
+    CHECK(**rows->front().limit == 7);
+    CHECK(rows->front().even == 10);
+    REQUIRE(rows->front().parts.size() == 2);
+    CHECK(rows->front().parts.back().value == 0.5f);
+    CHECK_FALSE(rows->back().limit);
+    CHECK(rows->back().even == 4);
+    REQUIRE(rows->back().parts.size() == 1);
+    CHECK(rows->back().parts.front().value == 0.75f);
+    CHECK(recovered == Lines{"violated_constraint $[0].even must be a multiple of 2"});
+  };
+  check(text);
+  check(*view);
+}
+
+TEST_CASE("a wrapped quoted number preserves the original constraint diagnostic") {
+  check_alike<Quantities>(
+      R"({"limit":9007199254740993,"parts":[0.25,0.999999999,1]})",
+      R"({"limit":"9007199254740993","parts":["0.25","0.999999999","1"]})", scalars);
+  for (const auto* invalid :
+       {"", " 1", "1 ", "1\t", "+1", "1e", "1e9999", "true", "null", "[]", "1 2"}) {
+    CAPTURE(invalid);
+    CHECK(rejection<Quantities>(R"({"limit":)" + quoted(invalid) + "}", scalars) ==
+          Lines{"wrong_type $.limit must be a number"});
+  }
+}
+
 // ---- What is never converted -------------------------------------------------
 
 TEST_CASE("a string is never reinterpreted where a string is wanted") {
@@ -801,6 +854,37 @@ TEST_CASE("coerce_structures reads a map from a string that spells an object") {
   const auto strict = scrydantic::decode<Counts>(R"("{\"a\":1}")");
   REQUIRE_FALSE(strict);
   CHECK(strict.error().model_message == "$ must be an object");
+}
+
+TEST_CASE("duplicate rejection applies when a string becomes a structure") {
+  constexpr DecodeOptions unique{.coerce_structures = true,
+                                 .reject_duplicate_keys = true};
+  using Counts = std::map<std::string, int>;
+  using Alternative = std::variant<int, Counts>;
+  const auto text = quoted(R"({"count":0,"\u0063ount":2})");
+  const auto accepted = scrydantic::decode<Counts>(text, structures);
+  REQUIRE(accepted);
+  CHECK(accepted->at("count") == 2);
+  const auto check = [](const auto& result) {
+    REQUIRE_FALSE(result);
+    CHECK_FALSE(result.error().location);
+    REQUIRE(result.error().issues.size() == 1);
+    CHECK(result.error().issues.front().kind == scrydantic::IssueKind::invalid_json);
+    CHECK(result.error().message.contains(R"(duplicate key "count")"));
+  };
+  check(scrydantic::decode<Counts>(text, unique));
+  check(scrydantic::decode<Alternative>(text, unique));
+  check(scrydantic::decode<std::vector<Counts>>(quoted(R"([{"count":0,"count":1}])"),
+                                                unique));
+  CHECK(scrydantic::decode<std::string>(text, unique));
+
+  struct Request {
+    [[= scrydantic::default_on_error]] Counts data{};
+  };
+  const auto recovered =
+      scrydantic::decode<Request>(R"({"data":)" + text + "}", unique);
+  check(recovered);
+  CHECK(scrydantic::json_path(recovered.error().issues.front().path) == "$.data");
 }
 
 TEST_CASE("a Json member inside a coerced structure keeps its source text") {

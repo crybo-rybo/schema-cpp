@@ -7,6 +7,7 @@
 
 #include "mentions.hpp"
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -726,6 +727,45 @@ TEST_CASE("a typed handler takes an aggregate that holds such a variant") {
           R"({"notes":{},"owner":null,"requests":[{"message":"a"},{"message":"b","mode":"form"}]})"});
   REQUIRE(result);
   CHECK(result->text == "2");
+}
+
+struct[[ = scrydantic::tag{"zz"}, = scrydantic::default_tag ]] TagZ {};
+struct[[= scrydantic::tag{"fa"}]] TagF {};
+struct[[= scrydantic::tag{"ab"}]] TagA {};
+struct[[= scrydantic::tag{"ga"}]] TagG {};
+struct[[= scrydantic::tag{"da"}]] TagD {};
+struct[[= scrydantic::tag{"ca"}]] TagC {};
+struct[[= scrydantic::tag{"ea"}]] TagE {};
+struct[[= scrydantic::tag{"ia"}]] TagI {};
+struct[[= scrydantic::tag{"ba"}]] TagB {};
+struct[[= scrydantic::tag{"ha"}]] TagH {};
+struct[[= scrydantic::tag{"ja"}]] TagJ {};
+struct[[= scrydantic::tag{"ka"}]] TagK {};
+struct[[= scrydantic::tag{"la"}]] TagL {};
+struct[[= scrydantic::tag{"ma"}]] TagM {};
+struct[[= scrydantic::tag{"na"}]] TagN {};
+struct[[= scrydantic::tag{"oa"}]] TagO {};
+struct[[= scrydantic::tag{"pa"}]] TagP {};
+
+TEST_CASE("large tagged variant lookup handles mixed alternatives and default tag") {
+  using Item = std::variant<TagZ, TagF, TagA, TagG, int, TagD, TagC, TagE, TagI, TagB,
+                            TagH, TagJ, TagK, TagL, TagM, TagN, TagO, TagP>;
+  constexpr std::array names{"zz", "fa", "ab", "ga", "",   "da", "ca", "ea", "ia",
+                             "ba", "ha", "ja", "ka", "la", "ma", "na", "oa", "pa"};
+  for (std::size_t i = 0; i < names.size(); ++i) {
+    const auto json =
+        i == 4 ? std::string{"42"} : "{\"type\":\"" + std::string{names[i]} + "\"}";
+    const auto decoded = scrydantic::decode<Item>(json);
+    REQUIRE(decoded);
+    CHECK(decoded->index() == i);
+  }
+  const auto plain = scrydantic::decode<Item>("{}");
+  REQUIRE(plain);
+  CHECK(std::holds_alternative<TagZ>(*plain));
+  const auto rejected = scrydantic::decode<Item>(R"({"type":"za"})");
+  REQUIRE_FALSE(rejected);
+  CHECK(rejected.error().message == "$.type must be one of: zz, fa, ab, ga, da, ca, "
+                                    "ea, ia, ba, ha, ja, ka, la, ma, na, oa, pa");
 }
 
 } // namespace

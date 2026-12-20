@@ -166,6 +166,19 @@ consteval std::meta::info toolbox_tools_of(const std::meta::info type,
                              context);
 }
 
+/// Validate and encode a completed tool return exactly as a bound handler does.
+/// Pass the function's own result after checking try_apply() for supplier failure.
+template <typename Return>
+  requires(detail::result_type_problem(^^std::remove_cvref_t<Return>).empty())
+[[nodiscard]] Result<Json> encode_tool_result(Return&& result) {
+  return detail::encode_handler_result(std::forward<Return>(result));
+}
+
+/// Acknowledge a successful void call.
+[[nodiscard]] inline Result<Json> encode_tool_result() {
+  return detail::acknowledgment();
+}
+
 /// Wraps a const-callable `handler` taking `Args` into a type-erased ToolFunction.
 template <typename Args, typename Context = void, typename Handler>
 [[nodiscard]] ToolFunction<Context> bind_handler(Handler&& handler,
@@ -181,7 +194,7 @@ template <typename Args, typename Context = void, typename Handler>
 }
 
 /// Binds a callable with the input and output schemas inferred from its signature.
-template <typename Args, typename Context = void, typename Handler>
+template <typename Args, SchemaMode Mode, typename Context = void, typename Handler>
 [[nodiscard]] BoundTool<Context>
 make_tool(std::string_view name, std::string_view description, Handler&& handler,
           const DecodeOptions& options = {}) {
@@ -192,17 +205,25 @@ make_tool(std::string_view name, std::string_view description, Handler&& handler
     return detail::bind_descriptor<Context>(
         {.name = name,
          .description = description,
-         .input_schema = input_schema_v<Args>,
-         .output_schema = detail::output_schema_of<result>()},
+         .input_schema = input_schema_v<Args, Mode>,
+         .output_schema = detail::output_schema_of<result, Mode>()},
         std::move(invoke));
   } else {
     return {};
   }
 }
 
+template <typename Args, typename Context = void, typename Handler>
+[[nodiscard]] BoundTool<Context>
+make_tool(std::string_view name, std::string_view description, Handler&& handler,
+          const DecodeOptions& options = {}) {
+  return make_tool<Args, SchemaMode::standard, Context>(
+      name, description, std::forward<Handler>(handler), options);
+}
+
 /// Binds a `[[= scrydantic::tool{...}]]` function or namespace (defaulted `Tools`
 /// captures TU-local declarations at the call site).
-template <std::meta::info Entity, typename Context = void,
+template <std::meta::info Entity, SchemaMode Mode, typename Context = void,
           typename Tools = typename[:tools_of(Entity, ^^Context):]>
 [[nodiscard]] std::vector<BoundTool<Context>> bind(const DecodeOptions& options = {}) {
   constexpr std::string_view problem =
@@ -211,13 +232,20 @@ template <std::meta::info Entity, typename Context = void,
   if constexpr (!problem.empty()) {
     return {};
   } else {
-    return detail::bound_tools<Context>(Tools{}, std::shared_ptr<void>{}, options);
+    return detail::bound_tools<Context, Mode>(Tools{}, std::shared_ptr<void>{},
+                                              options);
   }
+}
+
+template <std::meta::info Entity, typename Context = void,
+          typename Tools = typename[:tools_of(Entity, ^^Context):]>
+[[nodiscard]] std::vector<BoundTool<Context>> bind(const DecodeOptions& options = {}) {
+  return bind<Entity, SchemaMode::standard, Context, Tools>(options);
 }
 
 /// Binds every `[[= scrydantic::tool{...}]]` member function of `toolbox` (returns
 /// empty if null; defaulted `Tools` captures TU-local declarations).
-template <typename Context = void, typename Toolbox,
+template <SchemaMode Mode, typename Context = void, typename Toolbox,
           typename Tools = typename[:toolbox_tools_of(^^Toolbox, ^^Context):]>
 [[nodiscard]] std::vector<BoundTool<Context>> bind(std::shared_ptr<Toolbox> toolbox,
                                                    const DecodeOptions& options = {}) {
@@ -229,33 +257,57 @@ template <typename Context = void, typename Toolbox,
     if (toolbox == nullptr) {
       return {};
     }
-    return detail::bound_tools<Context>(Tools{}, toolbox, options);
+    return detail::bound_tools<Context, Mode>(Tools{}, toolbox, options);
   }
+}
+
+template <typename Context = void, typename Toolbox,
+          typename Tools = typename[:toolbox_tools_of(^^Toolbox, ^^Context):]>
+[[nodiscard]] std::vector<BoundTool<Context>> bind(std::shared_ptr<Toolbox> toolbox,
+                                                   const DecodeOptions& options = {}) {
+  return bind<SchemaMode::standard, Context, Toolbox, Tools>(std::move(toolbox),
+                                                             options);
 }
 
 /// Returns compile-time ToolDescriptors for `Entity` without handlers (defaulted
 /// `Tools` captures TU-local declarations).
-template <std::meta::info Entity, typename Context = void,
+template <std::meta::info Entity, SchemaMode Mode, typename Context = void,
           typename Tools = typename[:tools_of(Entity, ^^Context):]>
 [[nodiscard]] constexpr auto describe() {
   constexpr std::string_view problem =
       detail::entity_tools_diagnostic<Entity, Context>("scrydantic::describe");
   static_assert(problem.empty(), problem);
-  return detail::tool_descriptors(Tools{});
+  return detail::tool_descriptors<Mode>(Tools{});
+}
+
+template <std::meta::info Entity, typename Context = void,
+          typename Tools = typename[:tools_of(Entity, ^^Context):]>
+[[nodiscard]] constexpr auto describe() {
+  return describe<Entity, SchemaMode::standard, Context, Tools>();
 }
 
 /// Returns compile-time ToolDescriptors for `Toolbox` without an instance or handlers
 /// (defaulted `Tools` captures TU-local declarations).
-template <typename Toolbox, typename Context = void,
+template <typename Toolbox, SchemaMode Mode, typename Context = void,
           typename Tools = typename[:toolbox_tools_of(^^Toolbox, ^^Context):]>
 [[nodiscard]] constexpr auto describe() {
   constexpr std::string_view problem = detail::toolbox_diagnostic<Toolbox, Context>();
   static_assert(problem.empty(), problem);
-  return detail::tool_descriptors(Tools{});
+  return detail::tool_descriptors<Mode>(Tools{});
+}
+
+template <typename Toolbox, typename Context = void,
+          typename Tools = typename[:toolbox_tools_of(^^Toolbox, ^^Context):]>
+[[nodiscard]] constexpr auto describe() {
+  return describe<Toolbox, SchemaMode::standard, Context, Tools>();
 }
 
 /// Move-only registry of uniquely named BoundTools with O(log N) lookup and dispatch.
 template <typename Context = void> class ToolSet {
+  template <typename Group>
+  static constexpr bool is_group = std::same_as<Group, BoundTool<Context>> ||
+                                   std::same_as<Group, std::vector<BoundTool<Context>>>;
+
 public:
   ToolSet() = default;
   /// Deleted so std::is_copy_constructible stays false (vector of move-only
@@ -284,15 +336,29 @@ public:
     return set;
   }
 
-  /// Combines bindings in order, checking names across all groups.
+  /// Combine individual tools and groups in order, checking across all names.
   template <typename... Groups>
-    requires(sizeof...(Groups) > 0 &&
-             (std::same_as<Groups, std::vector<BoundTool<Context>>> && ...))
+    requires(sizeof...(Groups) > 0 && (is_group<Groups> && ...))
   [[nodiscard]] static Result<ToolSet> make(std::vector<BoundTool<Context>> first,
                                             Groups... rest) {
-    first.reserve(first.size() + (rest.size() + ...));
-    (first.append_range(std::views::as_rvalue(rest)), ...);
+    const auto as_span =
+        []<typename Group>(Group& group) -> std::span<BoundTool<Context>> {
+      if constexpr (std::same_as<Group, BoundTool<Context>>) {
+        return {&group, 1};
+      } else {
+        return group;
+      }
+    };
+    first.reserve(first.size() + (as_span(rest).size() + ...));
+    (first.append_range(std::views::as_rvalue(as_span(rest))), ...);
     return make(std::move(first));
+  }
+
+  template <std::same_as<BoundTool<Context>> First, typename... Groups>
+    requires(is_group<Groups> && ...)
+  [[nodiscard]] static Result<ToolSet> make(First first, Groups... rest) {
+    return make(std::vector<BoundTool<Context>>{}, std::move(first),
+                std::move(rest)...);
   }
 
   /// Looks up a tool by exact name, or returns nullptr.

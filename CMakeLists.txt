@@ -149,6 +149,7 @@ set(
   include/scrydantic/detail/json_number.hpp
   include/scrydantic/detail/json_text.hpp
   include/scrydantic/detail/json_utf.hpp
+  include/scrydantic/detail/json_value.hpp
   include/scrydantic/error.hpp
   include/scrydantic/json.hpp
   include/scrydantic/version.hpp
@@ -179,7 +180,9 @@ set(
   include/scrydantic/codec.hpp
   include/scrydantic/decode_options.hpp
   include/scrydantic/diagnostics.hpp
+  include/scrydantic/detail/annotation_rules.hpp
   include/scrydantic/detail/binding.hpp
+  include/scrydantic/detail/checks.hpp
   include/scrydantic/detail/constraints.hpp
   include/scrydantic/detail/decode.hpp
   include/scrydantic/detail/defaults.hpp

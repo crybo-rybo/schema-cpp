@@ -17,13 +17,13 @@
 #include <new>
 #include <optional>
 #include <scrydantic/detail/json_text.hpp>
+#include <scrydantic/error.hpp>
 #include <scrydantic/json.hpp>
 #include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 namespace scrydantic::detail::json {
 
@@ -57,13 +57,22 @@ public:
     return {JsonKind::array, data.size(), {.elements = data.data()}};
   }
 
-  [[nodiscard]] static Value make(const Object data) noexcept {
-    return {JsonKind::object, data.size(), {.members = data.data()}};
+  [[nodiscard]] static Value make(const Object data, const bool repeated) noexcept {
+    Value object{JsonKind::object, data.size(), {.members = data.data()}};
+    if (repeated) {
+      object.meta_ |= Value::duplicate_bit;
+    }
+    return object;
   }
 
   static void set_source(Value& value, const std::string_view source) noexcept {
     value.source_ = source;
   }
+};
+
+// Header of a chunk whose payload bytes immediately follow it.
+struct alignas(std::max_align_t) Chunk {
+  Chunk* next{};
 };
 
 void* Arena::take(const std::size_t bytes, const std::align_val_t alignment) {
@@ -82,17 +91,17 @@ void Arena::add_chunk(const std::size_t bytes) {
   const std::size_t size = std::max(next_chunk_, bytes);
   next_chunk_ = std::min(size * 2U, max_chunk);
   void* const memory = ::operator new(sizeof(Chunk) + size);
-  chunks_ = ::new (memory) Chunk{.next = chunks_};
+  chunks_.reset(::new (memory) Chunk{.next = chunks_.release()});
   base_ = static_cast<char*>(memory) + sizeof(Chunk);
   used_ = 0;
   capacity_ = size;
 }
 
-void Arena::release() noexcept {
-  while (chunks_ != nullptr) {
-    Chunk* const next = chunks_->next;
-    ::operator delete(chunks_);
-    chunks_ = next;
+void ReleaseChunks::operator()(Chunk* head) const noexcept {
+  while (head != nullptr) {
+    Chunk* const next = head->next;
+    ::operator delete(head);
+    head = next;
   }
 }
 
@@ -234,57 +243,114 @@ void append_utf8(std::string& output, const std::uint32_t code_point) {
                                     }) == members.end();
 }
 
+// Between two values in source order, the first quote opens the latter key.
+// Keep only its decoded name and a slice ending there, even for escaped keys.
+[[nodiscard]] Member repeated_key(const std::span<const Member> members,
+                                  const std::size_t index, const char* const begin) {
+  const std::string_view gap{members[index - 1].value.source().end(),
+                             members[index].value.source().begin()};
+  const std::string_view prefix{begin, gap.data() + gap.find('"')};
+  Member diagnostic{.key = members[index].key};
+  Builder::set_source(diagnostic.value, prefix);
+  return diagnostic;
+}
+
+// Open containers use stacks of trivial items. Pop returns the tail slice
+// for copying to the document before another push can overwrite it. The sort
+// indices only need reserve(), as they are rebuilt from scratch for each object.
+template <typename T> class Buffer {
+public:
+  explicit Buffer(Arena& scratch) noexcept : scratch_{&scratch} {}
+
+  [[nodiscard]] std::size_t size() const noexcept { return size_; }
+
+  [[nodiscard]] std::span<T> reserve(const std::size_t count) {
+    if (count > slots_.size()) {
+      grow(count);
+    }
+    return slots_.first(count);
+  }
+
+  void push(const T& value) {
+    const auto slots = reserve(size_ + 1);
+    std::construct_at(slots.data() + size_, value);
+    ++size_;
+  }
+
+  [[nodiscard]] std::span<const T> pop(const std::size_t first) noexcept {
+    const auto end = std::exchange(size_, first);
+    return slots_.subspan(first, end - first);
+  }
+
+private:
+  void grow(const std::size_t count) {
+    constexpr std::size_t initial = 16;
+    const auto capacity = std::max({count, initial, 2 * slots_.size()});
+    auto* next = scratch_->allocate<T>(capacity);
+    if (size_ != 0) {
+      std::uninitialized_copy_n(slots_.data(), size_, next);
+    }
+    slots_ = {next, capacity};
+  }
+
+  Arena* scratch_;
+  std::span<T> slots_{};
+  std::size_t size_{};
+};
+
 // Copies members sorted by key (last occurrence wins for duplicates); sorts indices
 // to preserve document order stability without moving Member structs.
-[[nodiscard]] Object stored_object(Arena& arena, const std::span<const Member> members,
-                                   std::vector<std::size_t>& order) {
+[[nodiscard]] Value stored_object(Arena& arena, const std::span<const Member> members,
+                                  Buffer<std::size_t>& indices,
+                                  const char* const begin) {
   if (in_key_order(members)) {
-    return stored_contents(arena, members);
+    return Builder::make(stored_contents(arena, members), false);
   }
-  order.resize(members.size());
+  const auto order = indices.reserve(members.size());
   for (std::size_t position = 0; position < order.size(); ++position) {
-    order[position] = position;
+    std::construct_at(order.data() + position, position);
   }
   std::ranges::sort(order, [members](const std::size_t left, const std::size_t right) {
     const auto compared = members[left].key <=> members[right].key;
     return std::is_eq(compared) ? left < right : std::is_lt(compared);
   });
-  // Allocates for all members; slots dropped by duplicate keys stay unused.
   auto* const stored = arena.allocate<Member>(members.size());
   std::size_t kept = 0;
+  std::size_t repeated = members.size();
   for (std::size_t index = 0; index < order.size(); ++index) {
     const Member& member = members[order[index]];
     const bool replaced =
         index + 1 < order.size() && members[order[index + 1]].key == member.key;
-    if (!replaced) {
+    if (replaced) {
+      repeated = std::min(repeated, order[index + 1]);
+    } else {
       std::construct_at(stored + kept, member);
       ++kept;
     }
   }
-  return {stored, kept};
+  // When keys repeat, one already allocated slot after the visible members
+  // can hold the diagnostic. A later view need never reparse the source.
+  if (kept < members.size()) {
+    std::construct_at(stored + kept, repeated_key(members, repeated, begin));
+  }
+  return Builder::make(Object{stored, kept}, kept < members.size());
 }
 
 struct Workspace {
   explicit Workspace(Arena& document_arena) noexcept : arena{&document_arena} {}
 
   Arena* arena;
+  // Deliberately uninitialized, including on the scalar-only path. The
+  // buffers share scratch space that is freed as soon as parsing finishes.
+  alignas(std::max_align_t) std::array<char, 2048> local;
+  Arena scratch{2 * sizeof(local), local};
   // Stacks of open container items; finished containers pop their tail slice.
-  std::vector<Value> values{};
-  std::vector<Member> members{};
-  std::vector<std::size_t> order{};
+  Buffer<Value> values{scratch};
+  Buffer<Member> members{scratch};
+  Buffer<std::size_t> order{scratch};
   // Scratch buffer for unescaping a string.
   std::string text{};
 };
-
-// Pre-reserve stacks so small documents avoid power-of-two reallocations.
-constexpr std::size_t initial_stack = 16;
-
-template <class T> void push(std::vector<T>& stack, const T& value) {
-  if (stack.capacity() == 0) {
-    stack.reserve(initial_stack);
-  }
-  stack.push_back(value);
-}
 
 // Shared recursive-descent grammar for parser (Build=true) and allocation-free
 // validator (Build=false); fail() isolates rejection state from the hot path.
@@ -292,17 +358,17 @@ template <bool Build> class Reader {
 public:
   using Out = std::conditional_t<Build, Value, Discard>;
   using Text = std::conditional_t<Build, std::string_view, Discard>;
-  using Work = std::conditional_t<Build, Workspace, Discard>;
+  using Work = std::conditional_t<Build, Workspace*, Discard>;
 
   explicit Reader(const std::string_view text, const std::size_t depth = 0) noexcept
     requires(!Build)
       : begin_(text.data()), cursor_(text.data()), end_(text.data() + text.size()),
         depth_(depth) {}
 
-  Reader(const std::string_view text, Arena& arena) noexcept
+  Reader(const std::string_view text, Workspace* const workspace) noexcept
     requires Build
       : begin_(text.data()), cursor_(text.data()), end_(text.data() + text.size()),
-        work_(arena) {}
+        work_(workspace) {}
 
   [[nodiscard]] bool document(Out& out) {
     skip_whitespace();
@@ -358,7 +424,7 @@ private:
   // Current stack depth marking where the newly opened container's items begin.
   [[nodiscard]] std::size_t open_values() const noexcept {
     if constexpr (Build) {
-      return work_.values.size();
+      return work_->values.size();
     } else {
       return 0;
     }
@@ -366,7 +432,7 @@ private:
 
   [[nodiscard]] std::size_t open_members() const noexcept {
     if constexpr (Build) {
-      return work_.members.size();
+      return work_->members.size();
     } else {
       return 0;
     }
@@ -467,14 +533,12 @@ private:
         return false;
       }
       if constexpr (Build) {
-        push(work_.values, element);
+        work_->values.push(element);
       }
     }
     --depth_;
     if constexpr (Build) {
-      const std::span<const Value> elements{work_.values};
-      emit(out, stored_contents(*work_.arena, elements.subspan(first)));
-      work_.values.resize(first);
+      emit(out, stored_contents(*work_->arena, work_->values.pop(first)));
     }
     return true;
   }
@@ -498,7 +562,7 @@ private:
       return false;
     }
     if constexpr (Build) {
-      push(work_.members, Member{.key = key, .value = element});
+      work_->members.push(Member{.key = key, .value = element});
     }
     return true;
   }
@@ -520,9 +584,8 @@ private:
     }
     --depth_;
     if constexpr (Build) {
-      const std::span<const Member> members{work_.members};
-      emit(out, stored_object(*work_.arena, members.subspan(first), work_.order));
-      work_.members.resize(first);
+      out =
+          stored_object(*work_->arena, work_->members.pop(first), work_->order, begin_);
     }
     return true;
   }
@@ -537,7 +600,7 @@ private:
   }
 
   // Unescaped strings slice directly into the arena's input copy; escaped strings
-  // assemble runs in work_.text before copying into the arena.
+  // assemble runs in work_->text before copying into the arena.
   [[nodiscard]] bool read_string(Text& text) {
     const char* const quote = cursor_++;
     const char* run = cursor_;
@@ -576,10 +639,10 @@ private:
   void keep_run(const char* const run, bool& escaped) {
     if constexpr (Build) {
       if (!escaped) {
-        work_.text.clear();
+        work_->text.clear();
         escaped = true;
       }
-      work_.text.append(run, cursor_);
+      work_->text.append(run, cursor_);
     } else {
       static_cast<void>(run);
       static_cast<void>(escaped);
@@ -592,9 +655,9 @@ private:
         text = std::string_view{run, cursor_};
         return;
       }
-      work_.text.append(run, cursor_);
-      text = stored_text(*work_.arena, work_.text.data(),
-                         work_.text.data() + work_.text.size());
+      work_->text.append(run, cursor_);
+      text = stored_text(*work_->arena, work_->text.data(),
+                         work_->text.data() + work_->text.size());
     } else {
       static_cast<void>(text);
       static_cast<void>(run);
@@ -643,7 +706,7 @@ private:
       return fail(Fault::invalid_escape, backslash);
     }
     if constexpr (Build) {
-      work_.text.push_back(decoded);
+      work_->text.push_back(decoded);
     }
     return true;
   }
@@ -682,7 +745,7 @@ private:
       return false;
     }
     if constexpr (Build) {
-      append_utf8(work_.text, code_point);
+      append_utf8(work_->text, code_point);
     }
     return true;
   }
@@ -928,88 +991,6 @@ void write_value(const Value& value, std::string& output) {
 
 } // namespace
 
-JsonKind Value::kind() const noexcept {
-  constexpr std::uint64_t kind_mask = (std::uint64_t{1} << kind_bits) - 1U;
-  return static_cast<JsonKind>(meta_ & kind_mask);
-}
-
-bool Value::is_null() const noexcept { return kind() == JsonKind::null; }
-
-std::optional<bool> Value::boolean() const noexcept {
-  if (kind() != JsonKind::boolean) {
-    return std::nullopt;
-  }
-  return payload_.boolean;
-}
-
-std::optional<std::int64_t> Value::integer() const noexcept {
-  switch (kind()) {
-  case JsonKind::signed_integer:
-    return payload_.signed_integer;
-  case JsonKind::unsigned_integer:
-    if (payload_.unsigned_integer <=
-        static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) {
-      return static_cast<std::int64_t>(payload_.unsigned_integer);
-    }
-    return std::nullopt;
-  default:
-    return std::nullopt;
-  }
-}
-
-std::optional<std::int64_t> Value::signed_integer() const noexcept {
-  if (kind() != JsonKind::signed_integer) {
-    return std::nullopt;
-  }
-  return payload_.signed_integer;
-}
-
-std::optional<std::uint64_t> Value::unsigned_integer() const noexcept {
-  if (kind() != JsonKind::unsigned_integer) {
-    return std::nullopt;
-  }
-  return payload_.unsigned_integer;
-}
-
-std::optional<double> Value::number() const noexcept {
-  switch (kind()) {
-  case JsonKind::number:
-    return payload_.number;
-  case JsonKind::unsigned_integer:
-    return static_cast<double>(payload_.unsigned_integer);
-  case JsonKind::signed_integer:
-    return static_cast<double>(payload_.signed_integer);
-  default:
-    return std::nullopt;
-  }
-}
-
-std::optional<std::string_view> Value::string() const noexcept {
-  if (kind() != JsonKind::string) {
-    return std::nullopt;
-  }
-  return std::string_view{payload_.text, extent()};
-}
-
-Array Value::elements() const noexcept {
-  if (kind() != JsonKind::array) {
-    return {};
-  }
-  return {payload_.elements, extent()};
-}
-
-Object Value::members() const noexcept {
-  if (kind() != JsonKind::object) {
-    return {};
-  }
-  return {payload_.members, extent()};
-}
-
-std::size_t Value::size() const noexcept {
-  const JsonKind held = kind();
-  return held == JsonKind::array || held == JsonKind::object ? extent() : 0;
-}
-
 const Value* Value::find(const std::string_view key) const noexcept {
   const Object all = members();
   const auto found = std::ranges::lower_bound(all, key, {}, &Member::key);
@@ -1019,8 +1000,17 @@ const Value* Value::find(const std::string_view key) const noexcept {
   return &found->value;
 }
 
-std::string_view Value::source() const noexcept {
-  return source_.empty() ? std::string_view{"null"} : source_;
+bool parse_scalar(const std::string_view text, Value& out) {
+  if (text.empty() || is_whitespace(text.back())) {
+    return false;
+  }
+  const char first = text.front();
+  if (first != 't' && first != 'f' && first != '-' && !is_digit(first)) {
+    return false;
+  }
+  // Only a literal or number can start this way. Neither uses the
+  // container stacks, unescaping buffer or document arena.
+  return Reader<true>{text, nullptr}.document(out);
 }
 
 std::expected<Document, Rejection> parse(const std::string_view text) {
@@ -1032,7 +1022,8 @@ std::expected<Document, Rejection> parse(const std::string_view text) {
   const std::string_view owned =
       stored_text(arena, text.data(), text.data() + text.size());
   Value root{};
-  Reader<true> reader{owned, arena};
+  Workspace workspace{arena};
+  Reader<true> reader{owned, &workspace};
   if (!reader.document(root)) {
     return std::unexpected(reader.rejection());
   }
@@ -1083,26 +1074,65 @@ std::string_view reason(const Fault fault) noexcept {
   return fault_reasons[std::to_underlying(fault)];
 }
 
-Position locate(const std::string_view text, const std::size_t offset) noexcept {
+JsonLocation locate(const std::string_view text, const std::size_t offset) noexcept {
   const auto before = text.substr(0, offset);
   const auto line_feed = before.rfind('\n');
   const auto line =
       line_feed == std::string_view::npos ? before : before.substr(line_feed + 1);
   return {
+      .offset = offset,
       .line = 1U + static_cast<std::size_t>(std::ranges::count(before, '\n')),
       .column = 1U + static_cast<std::size_t>(std::ranges::count_if(
                          line, [](const char byte) { return !is_continuation(byte); })),
   };
 }
 
-std::string describe(const std::string_view text, const Rejection rejection) {
-  const auto position = locate(text, rejection.offset);
-  std::string description{reason(rejection.fault)};
+namespace {
+
+[[nodiscard]] json_parse_error describe(std::string description,
+                                        const JsonLocation position) {
   description.append(" at line ");
   description.append(std::to_string(position.line));
   description.append(", column ");
   description.append(std::to_string(position.column));
-  return description;
+  return {.description = std::move(description), .location = position};
+}
+
+} // namespace
+
+json_parse_error describe(const std::string_view text, const Rejection rejection) {
+  return describe(std::string{reason(rejection.fault)}, locate(text, rejection.offset));
+}
+
+const Member* Value::repeated_key() const noexcept {
+  if ((meta_ & duplicate_bit) != 0) {
+    return payload_.members + extent();
+  }
+  for (const auto& member : members()) {
+    if (member.value.size() != 0) {
+      if (const auto* repeated = member.value.repeated_key()) {
+        return repeated;
+      }
+    }
+  }
+  for (const auto& element : elements()) {
+    if (element.size() != 0) {
+      if (const auto* repeated = element.repeated_key()) {
+        return repeated;
+      }
+    }
+  }
+  return nullptr;
+}
+
+std::optional<json_parse_error> Value::duplicate_error() const {
+  const auto* repeated = repeated_key();
+  if (repeated == nullptr) {
+    return std::nullopt;
+  }
+  const auto prefix = repeated->value.source();
+  return describe("duplicate key " + quote(repeated->key),
+                  locate(prefix, prefix.size()));
 }
 
 void write(const Value& value, std::string& output) { write_value(value, output); }
@@ -1175,3 +1205,19 @@ std::string quote(const std::string_view text) {
 }
 
 } // namespace scrydantic::detail::json
+
+namespace scrydantic::detail {
+
+std::expected<json_node, json_parse_error>
+json_input::parse(const std::string_view text) & {
+  json::Arena arena{json::first_chunk_for(text.size()), local_};
+  json::Workspace workspace{arena};
+  json::Reader<true> reader{text, &workspace};
+  if (!reader.document(root_)) {
+    return std::unexpected(json::describe(text, reader.rejection()));
+  }
+  chunks_ = std::move(arena).take_chunks();
+  return json_node{&root_};
+}
+
+} // namespace scrydantic::detail

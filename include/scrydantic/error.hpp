@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -14,7 +15,7 @@ namespace scrydantic {
 
 /// Classification of a decode Issue.
 enum class IssueKind : std::uint8_t {
-  /// Input text is not valid JSON (always at `$`, reason from JsonView::parse()).
+  /// Rejected JSON input. The path identifies the root or a coerced string.
   invalid_json,
   wrong_type,
   out_of_range,
@@ -27,10 +28,12 @@ enum class IssueKind : std::uint8_t {
   /// Tagged variant's tag key value matches no declared tag.
   unknown_tag,
   wrong_size,
-  /// Value violates range, multiple_of, length, or items.
+  /// Value violates a literal or a numeric, length or size constraint.
   violated_constraint,
   /// Value rejected by a scrydantic::check or scrydantic::validator.
   failed_check,
+  /// Multiple distinct input keys designate one member.
+  conflicting_member,
 };
 
 /// Path step from root to an issue: object member key or zero-based array index.
@@ -42,6 +45,10 @@ struct Issue {
   std::vector<PathSegment> path{};
   /// Sentence-tail reason (model-safe: schema/input words or validator model_message).
   std::string reason{};
+  /// The program supplied this value through a model initializer.
+  bool from_default{};
+  /// Decoded key for unknown_member. The path still identifies its parent.
+  std::optional<std::string> unknown_key{};
 
   [[nodiscard]] bool operator==(const Issue&) const = default;
 };
@@ -52,6 +59,31 @@ inline constexpr std::size_t max_issues = 64;
 /// Formats a path as JSONPath rooted at `$` (e.g. `$.shapes[0].radius`).
 [[nodiscard]] std::string json_path(std::span<const PathSegment> path);
 
+/// RFC 6901 string form (empty for the root, without a URI fragment prefix).
+[[nodiscard]] std::string json_pointer(std::span<const PathSegment> path);
+
+/// Stage of a failed bound tool invocation, independent of any nested issues.
+enum class ErrorStage : std::uint8_t {
+  unspecified,
+  unknown_tool,
+  arguments,
+  invalid_default,
+  supplier,
+  handler,
+  result_validation,
+  result_encoding,
+};
+
+/// Position in JSON input. The byte offset starts at zero. Lines and Unicode
+/// code-point columns start at one, with LF starting a new line.
+struct JsonLocation {
+  std::size_t offset{};
+  std::size_t line{};
+  std::size_t column{};
+
+  [[nodiscard]] bool operator==(const JsonLocation&) const = default;
+};
+
 /// Error value returned by fallible Scrydantic operations.
 struct Error {
   /// Host-side diagnostic (uses validator `message` for failed_check when non-empty).
@@ -60,6 +92,11 @@ struct Error {
   std::string model_message{};
   /// Issues collected (at most max_issues) for decode()/validate(); empty otherwise.
   std::vector<Issue> issues{};
+  ErrorStage stage{};
+  /// True only when the report discarded at least one further issue.
+  bool truncated{};
+  /// Present for input parser failures. End of input has offset text.size().
+  std::optional<JsonLocation> location{};
 };
 
 /// Builds a validator rejection or tool refusal Error; empty host_message copies

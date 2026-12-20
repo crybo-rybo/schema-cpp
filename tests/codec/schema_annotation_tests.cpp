@@ -85,8 +85,20 @@ struct InvalidDescription {
   [[= scrydantic::description{"\xff"}]] int value;
 };
 
+// Schema-only failures must not poison the cached codec checks.
+static_assert(scrydantic::Encodable<InvalidDescription>);
+static_assert(scrydantic::Decodable<InvalidDescription>);
 static_assert(mentions(scrydantic::supported_value_diagnostic<InvalidDescription>(),
                        "value: scrydantic::description contains invalid UTF-8"));
+
+// An input key that is not UTF-8 can never match. Encoding never writes it.
+struct InvalidAlias {
+  [[= scrydantic::alias{"\xff"}]] int value;
+};
+static_assert(!scrydantic::Decodable<InvalidAlias>);
+static_assert(scrydantic::Encodable<InvalidAlias>);
+static_assert(mentions(scrydantic::decodable_diagnostic<InvalidAlias>(),
+                       "value: scrydantic::alias contains invalid UTF-8"));
 
 struct DoubleDescribedMember {
   [[= scrydantic::description{"First description"}]]

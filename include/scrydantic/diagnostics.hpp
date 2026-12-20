@@ -6,6 +6,7 @@
 
 #include <meta>
 #include <scrydantic/codec.hpp>
+#include <scrydantic/detail/defaults.hpp>
 #include <scrydantic/detail/meta.hpp>
 #include <scrydantic/detail/tools.hpp>
 #include <scrydantic/tools.hpp>
@@ -19,6 +20,26 @@ namespace scrydantic {
 template <typename Type>
 [[nodiscard]] consteval std::string_view supported_value_diagnostic() {
   return detail::supported_diagnostic<Type>();
+}
+
+/// First known default that violates a built-in constraint. Unknown initializers
+/// and user validators are skipped. An empty diagnostic does not prove validity.
+template <typename Type> [[nodiscard]] consteval std::string_view default_diagnostic() {
+  if constexpr (constexpr auto problem = supported_value_diagnostic<Type>();
+                !problem.empty()) {
+    return problem;
+  } else {
+    if (const auto issue = detail::root_default_problem<Type>(); !issue.empty()) {
+      return issue;
+    }
+    template for (constexpr auto owner : detail::default_owners(^^Type)) {
+      if (const auto issue = detail::object_default_problem<typename[:owner:]>();
+          !issue.empty()) {
+        return issue;
+      }
+    }
+    return {};
+  }
 }
 
 /// Diagnostic reason why Type does not satisfy Encodable, or empty.

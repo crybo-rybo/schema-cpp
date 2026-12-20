@@ -49,16 +49,41 @@ bound[0].input_schema.text;       // {"additionalProperties":false,"properties":
 bound[0].invoke(R"({"a":2,"b":3})")->text;  // "5"
 ```
 
-**[Read the guide](docs/guide.md)** for the supported types, the annotations,
-constraints and validators, error handling, [partial updates](docs/guide.md#partial-updates),
-[field visitation](docs/guide.md#field-visitation-and-metadata), and tool binding.
-[`examples/tool_host.cpp`](examples/tool_host.cpp) is a small host for a few
-annotated functions: it lists each tool's schemas, calls tools by name, and
-handles each way a call can fail, a tool that throws included.
+## What it provides
+
+- **Reflected models and containers:** Plain aggregates, enums, optionals,
+  tagged and kind-dispatched `std::variant`, vectors, arrays, sets, tuples,
+  string-keyed maps, protocol `literal` values, recursive models, raw `Json`
+  payloads, and custom `adapter<T>` conversions for non-aggregate domain types.
+- **Compile-time JSON Schema:** Generates canonical `schema_v<T>` strings at
+  compile time, with recursive `$defs` and optional compact reference sharing
+  (`SchemaMode::compact`).
+- **Annotations, validation, and normalization:** Field renaming (`name`,
+  `alias`, `rename_all`), `flatten`, `transparent`, `skip`, `extra`,
+  `skip_null`, `default_on_error`, declarative constraints (`range`, `length`,
+  `items`, `properties`, `multiple_of`), decode-time normalizers, and custom
+  member or class validators.
+- **Strict decoding and structured errors:** Reports structured issues with
+  JSONPath and RFC 6901 JSON Pointer locations, parser positions, optional
+  duplicate-key rejection, scalar/structure coercion, and separate host vs.
+  model-safe diagnostics.
+- **Partial updates and field visitation:** Reflected `patch_t<T>`, `diff`,
+  `apply_patch`, and compile-time/runtime field visitors.
+- **Tool binding and dispatch:** Turn annotated functions, member functions, or
+  plain callables into `BoundTool`s and `ToolSet` registries with typed
+  argument decoding, context suppliers, and result validation.
+- **Standalone C++23 JSON core:** Link `scrydantic::json` and include
+  `<scrydantic/json.hpp>` for parsing, `JsonView` inspection, JSON Pointers,
+  and canonical or pretty formatting without C++26 reflection.
+
+**[Read the guide](docs/guide.md)** for full documentation. See
+[`examples/configuration.cpp`](examples/configuration.cpp) for a model and
+validation walkthrough, and [`examples/tool_host.cpp`](examples/tool_host.cpp)
+for a complete multi-tool host.
 
 ## Requirements
 
-- GCC 16.2 or newer. It is the only compiler that implements C++26 reflection.
+- GCC 16.2 or newer with C++26 reflection.
 - CMake 3.30 or newer.
 
 ## Add it to your project
@@ -80,7 +105,9 @@ Or install it (`cmake --install build/dev --prefix <prefix>`) and use
 `find_package(scrydantic 0.8 CONFIG REQUIRED)`.
 
 The `scrydantic::scrydantic` target turns on C++26 and `-freflection` for you.
-Scrydantic is pre-1.0, so a minor release can change the API.
+For a C++23 target that only needs JSON, link `scrydantic::json` instead. It
+still needs GCC 16.2 or newer, like the rest of the package.
+Scrydantic is pre-1.0, so minor releases may change the API.
 
 ## Build and test
 

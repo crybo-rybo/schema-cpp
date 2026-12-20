@@ -122,10 +122,13 @@ struct Reply {
     return {.outcome = Outcome::returned, .text = std::move(result->text)};
   }
   const scrydantic::Error& error = result.error();
-  if (!error.issues.empty()) {
+  using scrydantic::ErrorStage;
+  if (error.stage == ErrorStage::arguments) {
     return {.outcome = Outcome::bad_arguments, .text = error.model_message};
   }
-  if (!error.model_message.empty()) {
+  if ((error.stage == ErrorStage::unknown_tool || error.stage == ErrorStage::supplier ||
+       error.stage == ErrorStage::handler) &&
+      !error.model_message.empty()) {
     return {.outcome = Outcome::refused, .text = error.model_message};
   }
   std::clog << name << " failed: " << error.message << '\n';

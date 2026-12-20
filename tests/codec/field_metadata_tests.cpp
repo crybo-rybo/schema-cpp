@@ -857,6 +857,116 @@ TEST_CASE("for_each_field visits the original members in declaration order") {
                                 &row.middle.inner.alpha, &row.middle.beta, &row.first});
 }
 
+constexpr auto visited_keys(const auto& object) {
+  std::vector<std::string_view> keys{};
+  scrydantic::for_each_key_value(object, [&](std::string_view key, auto& value) {
+    static_assert(std::is_const_v<std::remove_reference_t<decltype(value)>>);
+    keys.push_back(key);
+  });
+  return keys;
+}
+
+TEST_CASE("key-value visits follow the same layout without requesting descriptors") {
+  static_assert(visited_keys(Empty{}).empty());
+  static_assert(visited_keys(RenamedPair{}) ==
+                keys_in_declaration_order<RenamedPair>());
+  static_assert(visited_keys(Event{}) == keys_in_declaration_order<Event>());
+  static_assert(visited_keys(Patch{}) == keys_in_declaration_order<Patch>());
+  static_assert(visited_keys(Borrowed{}) == keys_in_declaration_order<Borrowed>());
+
+  const OuterFlat row{};
+  CHECK(visited_keys(row) == keys_in_declaration_order<OuterFlat>());
+  std::vector<const int*> addresses{};
+  scrydantic::for_each_key_value(
+      row, [&](std::string_view, auto& value) { addresses.push_back(&value); });
+  CHECK(addresses ==
+        std::vector<const int*>{&row.last, &row.middle.omega, &row.middle.inner.zeta,
+                                &row.middle.inner.alpha, &row.middle.beta, &row.first});
+
+  struct Nested {
+    Borrowed child;
+  };
+  const Nested nested{.child = {.text = "Oslo"}};
+  scrydantic::for_each_key_value(nested, [&](std::string_view key, auto& value) {
+    static_assert(std::same_as<decltype(value), const Borrowed&>);
+    CHECK(key == "child");
+    CHECK(&value == &nested.child);
+  });
+}
+
+struct Address {
+  [[ = scrydantic::name{"homeCity"},
+     = scrydantic::check<&known_city> ]] std::string city;
+  [[= scrydantic::skip_null]] std::optional<std::string> label;
+};
+
+struct Contact {
+  [[= scrydantic::flatten]] Address address;
+};
+
+struct Profile {
+  const int id{1};
+  [[= scrydantic::flatten]] Contact contact;
+};
+
+TEST_CASE("key-value edits reach renamed fields through nested flattened owners") {
+  static_assert([] {
+    OuterFlat row{};
+    int position = 0;
+    scrydantic::for_each_key_value(
+        row, [&](std::string_view, int& value) { value = ++position; });
+    return row.middle.inner.zeta == 3 && row.first == 6;
+  }());
+
+  Profile profile{.contact = {.address = {.city = " Oslo ", .label = {}}}};
+  auto& address = profile.contact.address;
+  std::vector<std::string_view> keys{};
+  scrydantic::for_each_key_value(profile, [&](std::string_view key, auto& value) {
+    keys.push_back(key);
+    using Reference = decltype(value);
+    if constexpr (std::same_as<Reference, std::string&>) {
+      CHECK(&value == &address.city);
+      value.erase(value.find_last_not_of(' ') + 1);
+      value.erase(0, value.find_first_not_of(' '));
+    } else if constexpr (std::same_as<Reference, std::optional<std::string>&>) {
+      CHECK(&value == &address.label);
+      CHECK_FALSE(value);
+      value = "home";
+    } else {
+      static_assert(std::same_as<Reference, const int&>);
+      CHECK(&value == &profile.id);
+    }
+  });
+  CHECK(keys == std::vector<std::string_view>{"id", "homeCity", "label"});
+  CHECK(address.city == "Oslo");
+  CHECK(address.label == "home");
+  CHECK(scrydantic::validate(profile));
+  scrydantic::for_each_key_value(profile, [](std::string_view, auto& value) {
+    if constexpr (std::same_as<decltype(value), std::string&>) {
+      value = "Unknown";
+    }
+  });
+  CHECK_FALSE(scrydantic::validate(profile));
+}
+
+TEST_CASE("read-only visits keep mutable and reference members const") {
+  struct References {
+    int& external;
+    mutable int cache{};
+  };
+  struct Envelope {
+    [[= scrydantic::flatten]] References& refs;
+  };
+  int external = 1;
+  References refs{external};
+  Envelope envelope{refs};
+  const auto read = [](const auto&, auto& value) {
+    static_assert(std::same_as<decltype(value), const int&>);
+  };
+  scrydantic::for_each_key_value(std::as_const(envelope), read);
+  scrydantic::for_each_field(envelope, read);
+}
+
 TEST_CASE("declaration_order_v visits fields and members in declaration order") {
   CHECK(header_in_declaration_order<Row>() ==
         std::vector<std::string>{"title@2 text", "id@1 number", "weight@-1 text"});

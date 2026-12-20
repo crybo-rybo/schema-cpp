@@ -5,6 +5,7 @@
 
 #include "mentions.hpp"
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
@@ -157,7 +158,7 @@ struct[[= transparent]] Port {
   bool operator==(const Port&) const = default;
 };
 
-struct Server {
+struct RecoverableServer {
   std::string host;
   [[= default_on_error]] Port port{.value = 8080};
 };
@@ -454,7 +455,8 @@ TEST_CASE("a patch keeps explicit nulls and rejects invalid nested replacements"
 }
 
 TEST_CASE("required members beside default_on_error still fail cleanly without leaks") {
-  for (const auto count : {scrydantic::max_issues, scrydantic::max_issues + 1}) {
+  for (const auto count : {scrydantic::max_issues - 1, scrydantic::max_issues,
+                           scrydantic::max_issues + 1}) {
     INFO(count << " invalid elements");
     std::string big_bad = R"({"required_name":123,"even":3,"many":[)";
     for (std::size_t index = 0; index < count; ++index) {
@@ -478,14 +480,18 @@ TEST_CASE("required members beside default_on_error still fail cleanly without l
     CHECK(even.model_message == "$.even must be even");
 
     const auto& many = recovered.back();
-    REQUIRE(many.issues.size() == scrydantic::max_issues);
-    CHECK(scrydantic::json_path(many.issues.back().path) == "$.many[63]");
+    REQUIRE(many.issues.size() == std::min(count, scrydantic::max_issues));
+    CHECK(many.truncated == (count > scrydantic::max_issues));
+    CHECK_FALSE(even.truncated);
+    CHECK(scrydantic::json_path(many.issues.back().path) ==
+          "$.many[" + std::to_string(many.issues.size() - 1) + "]");
     CHECK(many.message.ends_with(
               "\nfurther issues past the first 64 were not reported") ==
           (count > scrydantic::max_issues));
     CHECK(many.model_message == many.message);
 
     REQUIRE_FALSE(result.has_value());
+    CHECK_FALSE(result.error().truncated);
     REQUIRE(result.error().issues.size() == 1U);
     CHECK(result.error().issues[0].kind == scrydantic::IssueKind::wrong_type);
     CHECK(scrydantic::json_path(result.error().issues[0].path) == "$.required_name");
@@ -498,6 +504,35 @@ TEST_CASE("required members beside default_on_error still fail cleanly without l
   REQUIRE(missing.error().issues.size() == 1U);
   CHECK(missing.error().issues[0].kind == scrydantic::IssueKind::missing_member);
   CHECK(scrydantic::json_path(missing.error().issues[0].path) == "$.required_name");
+}
+
+TEST_CASE("nested recovery keeps host reasons indexed within each report") {
+  struct Child {
+    [[= check<&must_be_even>]] int first;
+    [[ = default_on_error, = check<&must_be_even> ]] int middle = 4;
+    [[= check<&must_be_even>]] int last;
+  };
+  struct Parent {
+    [[= check<&must_be_even>]] int before;
+    [[= default_on_error]] Child child{};
+    [[= check<&must_be_even>]] int after;
+  };
+  std::vector<scrydantic::Error> reports;
+  const auto answer = scrydantic::decode<Parent>(
+      R"({"before":1,"child":{"first":3,"middle":5,"last":7},"after":9})", {},
+      [&](const scrydantic::Error& error) { reports.push_back(error); });
+  REQUIRE_FALSE(answer);
+  REQUIRE(reports.size() == 2);
+  CHECK(reports[0].model_message == "$.child.middle must be even");
+  CHECK(reports[1].model_message ==
+        "$.child.first must be even\n$.child.last must be even");
+  CHECK(answer.error().model_message == "$.before must be even\n$.after must be even");
+  for (const auto* report : std::array<const scrydantic::Error*, 3>{
+           &reports[0], &reports[1], &answer.error()}) {
+    CHECK_FALSE(report->truncated);
+    CHECK_FALSE(report->message.contains("must be even"));
+    CHECK(report->message.contains("host detail"));
+  }
 }
 
 TEST_CASE("class-level default_on_error covers optional members and keeps required "
@@ -570,16 +605,18 @@ TEST_CASE("enclosing class validators run with defaulted values") {
 
 TEST_CASE("default_on_error interacts with transparent, flatten, nesting, coercion, "
           "and tools") {
-  const auto bad_port = scrydantic::decode<Server>(R"({"host":"a","port":80})");
+  const auto bad_port =
+      scrydantic::decode<RecoverableServer>(R"({"host":"a","port":80})");
   REQUIRE(bad_port.has_value());
   CHECK(bad_port->port == Port{.value = 8080});
 
   const auto bad_port_kind =
-      scrydantic::decode<Server>(R"({"host":"a","port":"http"})");
+      scrydantic::decode<RecoverableServer>(R"({"host":"a","port":"http"})");
   REQUIRE(bad_port_kind.has_value());
   CHECK(bad_port_kind->port == Port{.value = 8080});
 
-  const auto good_port = scrydantic::decode<Server>(R"({"host":"a","port":9000})");
+  const auto good_port =
+      scrydantic::decode<RecoverableServer>(R"({"host":"a","port":9000})");
   REQUIRE(good_port.has_value());
   CHECK(good_port->port == Port{.value = 9000});
 

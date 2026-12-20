@@ -69,6 +69,27 @@ std::string json_path(const std::span<const PathSegment> path) {
   return text;
 }
 
+std::string json_pointer(const std::span<const PathSegment> path) {
+  std::string text{};
+  for (const auto& segment : path) {
+    text.push_back('/');
+    if (const auto* index = std::get_if<std::size_t>(&segment)) {
+      text.append(std::to_string(*index));
+      continue;
+    }
+    for (const char byte : std::get<std::string>(segment)) {
+      if (byte == '~') {
+        text.append("~0");
+      } else if (byte == '/') {
+        text.append("~1");
+      } else {
+        text.push_back(byte);
+      }
+    }
+  }
+  return text;
+}
+
 Error unknown_tool_error(const std::string_view name,
                          const std::span<const std::string_view> known) {
   std::string message{"unknown tool "};
@@ -86,7 +107,9 @@ Error unknown_tool_error(const std::string_view name,
     }
     separator = ", ";
   }
-  return tool_error(std::move(message));
+  auto error = tool_error(std::move(message));
+  error.stage = ErrorStage::unknown_tool;
+  return error;
 }
 
 } // namespace scrydantic

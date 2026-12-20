@@ -2,12 +2,15 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <scrydantic/detail/json_compact.hpp>
 #include <scrydantic/error.hpp>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 
 namespace scrydantic {
 
@@ -18,6 +21,12 @@ class json_node;
 /// Unvalidated serialized JSON boundary value (validated by consuming operations).
 struct Json {
   std::string text{};
+};
+
+/// Optional checks after the JSON grammar has been accepted.
+struct JsonParseOptions {
+  /// Reject repeated decoded names within an object. Otherwise the last wins.
+  bool reject_duplicate_keys{};
 };
 
 /// Kind of a JSON value observed through JsonView.
@@ -39,6 +48,122 @@ enum class JsonKind : std::uint8_t {
 /// Maximum array/object nesting depth accepted on parse or encode.
 inline constexpr std::size_t max_json_depth = 256;
 
+/// A borrowed JSON value yielded by elements() or members(). Keep a JsonView
+/// of the document or a range obtained from one alive. Nested ranges obtained
+/// from a JsonRef also borrow the document.
+class JsonRef final {
+public:
+  [[nodiscard]] JsonKind kind() const noexcept;
+  [[nodiscard]] bool is_null() const noexcept { return kind() == JsonKind::null; }
+  [[nodiscard]] bool is_bool() const noexcept { return kind() == JsonKind::boolean; }
+  [[nodiscard]] bool is_integer() const noexcept {
+    const auto type = kind();
+    return type == JsonKind::signed_integer || type == JsonKind::unsigned_integer;
+  }
+  [[nodiscard]] bool is_number() const noexcept {
+    const auto type = kind();
+    return type == JsonKind::signed_integer || type == JsonKind::unsigned_integer ||
+           type == JsonKind::number;
+  }
+  [[nodiscard]] bool is_string() const noexcept { return kind() == JsonKind::string; }
+  [[nodiscard]] bool is_array() const noexcept { return kind() == JsonKind::array; }
+  [[nodiscard]] bool is_object() const noexcept { return kind() == JsonKind::object; }
+  [[nodiscard]] bool empty() const noexcept;
+
+  [[nodiscard]] std::optional<bool> boolean() const noexcept;
+  [[nodiscard]] std::optional<std::int64_t> integer() const noexcept;
+  [[nodiscard]] std::optional<std::int64_t> signed_integer() const noexcept;
+  [[nodiscard]] std::optional<std::uint64_t> unsigned_integer() const noexcept;
+  [[nodiscard]] std::optional<double> number() const noexcept;
+  [[nodiscard]] std::optional<std::string_view> string() const noexcept;
+  [[nodiscard]] std::size_t size() const noexcept;
+  [[nodiscard]] std::optional<JsonRef> at(std::size_t index) const noexcept;
+  [[nodiscard]] std::optional<JsonRef> find(std::string_view name) const noexcept;
+  [[nodiscard]] std::optional<JsonRef> at_pointer(std::string_view pointer) const;
+  [[nodiscard]] auto elements() const;
+  [[nodiscard]] auto members() const;
+  [[nodiscard]] std::size_t depth() const noexcept;
+  [[nodiscard]] std::string_view source() const noexcept;
+  [[nodiscard]] Json to_json() const;
+  [[nodiscard]] Json to_pretty_json(std::size_t indent = 2) const;
+  [[nodiscard]] bool operator==(const JsonRef& other) const noexcept;
+
+private:
+  friend class JsonView;
+  explicit JsonRef(const void* value) noexcept : value_{value} {}
+  [[nodiscard]] JsonRef ref() const noexcept { return *this; }
+  [[nodiscard]] JsonRef element(std::size_t index) const noexcept;
+  [[nodiscard]] std::pair<std::string_view, JsonRef>
+  member(std::size_t index) const noexcept;
+
+  template <JsonKind Kind, typename Handle> class children;
+
+  const void* value_;
+};
+
+// A range holds its parent once. The iterator only borrows the parent and
+// cannot be obtained from a temporary range outside a range-for loop.
+template <JsonKind Kind, typename Handle> class JsonRef::children {
+  class cursor {
+  public:
+    using value_type = std::conditional_t<Kind == JsonKind::array, JsonRef,
+                                          std::pair<std::string_view, JsonRef>>;
+    using difference_type = std::ptrdiff_t;
+    using iterator_concept = std::forward_iterator_tag;
+
+    cursor() = default;
+    cursor(JsonRef parent, std::size_t index) noexcept
+        : parent_(parent), index_(index) {}
+
+    [[nodiscard]] value_type operator*() const noexcept {
+      if constexpr (Kind == JsonKind::array) {
+        return parent_.element(index_);
+      } else {
+        return parent_.member(index_);
+      }
+    }
+
+    cursor& operator++() noexcept {
+      ++index_;
+      return *this;
+    }
+    cursor operator++(int) noexcept {
+      const auto old = *this;
+      ++*this;
+      return old;
+    }
+    bool operator==(const cursor& other) const noexcept {
+      return index_ == other.index_ && parent_.value_ == other.parent_.value_;
+    }
+
+  private:
+    JsonRef parent_{nullptr};
+    std::size_t index_{};
+  };
+
+public:
+  explicit children(const Handle& parent) noexcept : parent_{parent} {}
+
+  [[nodiscard]] std::size_t size() const noexcept {
+    return parent_.kind() == Kind ? parent_.size() : 0;
+  }
+  [[nodiscard]] bool empty() const noexcept { return size() == 0; }
+  [[nodiscard]] cursor begin() const& noexcept { return {parent_.ref(), 0}; }
+  [[nodiscard]] cursor end() const& noexcept { return {parent_.ref(), size()}; }
+  cursor begin() const&& = delete;
+  cursor end() const&& = delete;
+
+private:
+  Handle parent_;
+};
+
+inline auto JsonRef::elements() const {
+  return children<JsonKind::array, JsonRef>{*this};
+}
+inline auto JsonRef::members() const {
+  return children<JsonKind::object, JsonRef>{*this};
+}
+
 /// Read-only shared handle into a parsed immutable JSON document (object keys in
 /// lexicographic order).
 class JsonView final {
@@ -47,52 +172,83 @@ public:
 
   /// Parses JSON text; on failure returns an Error with 1-based line/code-point column
   /// and empty `issues` (see docs/guide.md for reason strings).
-  [[nodiscard]] static Result<JsonView> parse(std::string_view text);
+  [[nodiscard]] static Result<JsonView> parse(std::string_view text,
+                                              JsonParseOptions options = {});
 
   /// Parses `json.text`, as parse(std::string_view) does.
-  [[nodiscard]] static Result<JsonView> parse(const Json& json);
+  [[nodiscard]] static Result<JsonView> parse(const Json& json,
+                                              JsonParseOptions options = {});
 
-  [[nodiscard]] JsonKind kind() const noexcept;
+  [[nodiscard]] JsonKind kind() const noexcept { return ref().kind(); }
+  [[nodiscard]] bool is_null() const noexcept { return ref().is_null(); }
+  [[nodiscard]] bool is_bool() const noexcept { return ref().is_bool(); }
+  /// Both integer kinds, including values above the signed 64-bit limit.
+  [[nodiscard]] bool is_integer() const noexcept { return ref().is_integer(); }
+  /// Includes integer, fractional and exponent spellings.
+  [[nodiscard]] bool is_number() const noexcept { return ref().is_number(); }
+  [[nodiscard]] bool is_string() const noexcept { return ref().is_string(); }
+  [[nodiscard]] bool is_array() const noexcept { return ref().is_array(); }
+  [[nodiscard]] bool is_object() const noexcept { return ref().is_object(); }
+  /// True for null, an empty string, an empty array or an empty object.
+  [[nodiscard]] bool empty() const noexcept { return ref().empty(); }
 
-  [[nodiscard]] std::optional<bool> boolean() const noexcept;
-
-  /// Reads any negative or non-negative whole number fitting int64_t (unlike
-  /// signed_integer()).
-  [[nodiscard]] std::optional<std::int64_t> integer() const noexcept;
-
-  [[nodiscard]] std::optional<std::int64_t> signed_integer() const noexcept;
-
-  [[nodiscard]] std::optional<std::uint64_t> unsigned_integer() const noexcept;
-
-  [[nodiscard]] std::optional<double> number() const noexcept;
-
-  [[nodiscard]] std::optional<std::string_view> string() const noexcept;
-
-  [[nodiscard]] std::size_t size() const noexcept;
+  [[nodiscard]] std::optional<bool> boolean() const noexcept { return ref().boolean(); }
+  /// Reads either integer kind when the value fits int64_t.
+  [[nodiscard]] std::optional<std::int64_t> integer() const noexcept {
+    return ref().integer();
+  }
+  [[nodiscard]] std::optional<std::int64_t> signed_integer() const noexcept {
+    return ref().signed_integer();
+  }
+  [[nodiscard]] std::optional<std::uint64_t> unsigned_integer() const noexcept {
+    return ref().unsigned_integer();
+  }
+  [[nodiscard]] std::optional<double> number() const noexcept { return ref().number(); }
+  [[nodiscard]] std::optional<std::string_view> string() const noexcept {
+    return ref().string();
+  }
+  [[nodiscard]] std::size_t size() const noexcept { return ref().size(); }
 
   [[nodiscard]] std::optional<JsonView> at(std::size_t index) const noexcept;
-
   [[nodiscard]] std::optional<std::string_view>
   key_at(std::size_t index) const noexcept;
-
   [[nodiscard]] std::optional<JsonView> value_at(std::size_t index) const noexcept;
-
   [[nodiscard]] std::optional<JsonView> find(std::string_view name) const noexcept;
 
-  /// Nesting depth of canonicalized value (`encode_verbatim` may preserve deeper
-  /// duplicates).
-  [[nodiscard]] std::size_t depth() const noexcept;
+  /// RFC 6901 string form. Malformed pointers and missing values return nullopt.
+  [[nodiscard]] std::optional<JsonView> at_pointer(std::string_view pointer) const;
 
-  /// Original unformatted JSON slice from the parsed input (or `"null"` if empty).
-  [[nodiscard]] std::string_view source() const noexcept;
+  /// A range of borrowed JsonRef elements. Empty for non-arrays.
+  [[nodiscard]] auto elements() const {
+    return JsonRef::children<JsonKind::array, JsonView>{*this};
+  }
+  /// A range of (key, JsonRef) pairs in sorted key order. Empty for non-objects.
+  [[nodiscard]] auto members() const {
+    return JsonRef::children<JsonKind::object, JsonView>{*this};
+  }
 
-  /// Serializes the viewed value as canonical JSON (sorted keys).
-  [[nodiscard]] Json to_json() const;
+  /// Nesting depth of the canonicalized value.
+  [[nodiscard]] std::size_t depth() const noexcept { return ref().depth(); }
+  /// Original unformatted JSON slice from the parsed input.
+  [[nodiscard]] std::string_view source() const noexcept { return ref().source(); }
+  /// Canonical JSON with sorted keys.
+  [[nodiscard]] Json to_json() const { return ref().to_json(); }
+  /// Canonical spelling with line breaks and indent spaces per level.
+  [[nodiscard]] Json to_pretty_json(std::size_t indent = 2) const {
+    return ref().to_pretty_json(indent);
+  }
+  [[nodiscard]] bool operator==(const JsonView& other) const noexcept {
+    return ref() == other.ref();
+  }
 
 private:
   friend class detail::json_node;
+  friend class JsonRef;
 
   explicit JsonView(std::shared_ptr<const void> value) noexcept;
+  [[nodiscard]] JsonRef ref() const noexcept { return JsonRef{value_.get()}; }
+  [[nodiscard]] std::optional<JsonView>
+  own(std::optional<JsonRef> child) const noexcept;
 
   std::shared_ptr<const void> value_{};
 };

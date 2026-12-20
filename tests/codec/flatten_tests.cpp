@@ -3,6 +3,8 @@
 // an issue inside one is reported; and every use of flatten that the compiler
 // rejects, with its diagnostic.
 
+#include "mentions.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -278,6 +280,26 @@ struct BoundedFlattened {
   [[ = flatten, = scrydantic::items{.max = 3} ]] Page page;
 };
 
+// Schema annotations would describe a node that a flattened member lacks.
+struct TitledFlattened {
+  [[ = flatten, = scrydantic::title{"Page"} ]] Page page;
+};
+struct FormattedFlattened {
+  [[ = flatten, = scrydantic::format{"uri"} ]] Page page;
+};
+struct DeprecatedFlattened {
+  [[ = flatten, = scrydantic::deprecated ]] Page page;
+};
+struct KeywordFlattened {
+  [[ = flatten, = scrydantic::keyword{"$comment", R"("page")"} ]] Page page;
+};
+struct KeywordStringFlattened {
+  [[ = flatten, = scrydantic::keyword_string{"$id", "relative"} ]] Page page;
+};
+struct DoublyFlattened {
+  [[ = flatten, = flatten ]] Page page;
+};
+
 struct[[= flatten]] FlattenedClass {
   std::int32_t value;
 };
@@ -507,7 +529,26 @@ static_assert(scrydantic::supported_value_diagnostic<SkippedFlattened>() ==
 static_assert(scrydantic::supported_value_diagnostic<BoundedFlattened>() ==
               "flat::BoundedFlattened does not satisfy scrydantic::SupportedValue: "
               "flat::BoundedFlattened::page: carries scrydantic::items, which applies "
-              "to std::vector and std::inplace_vector members, not to flat::Page");
+              "to std::vector, std::inplace_vector, std::set and std::unordered_set "
+              "members, not to flat::Page");
+
+template <typename Model>
+consteval bool rejects_flattened(const std::string_view annotation) {
+  return !scrydantic::SupportedValue<Model> && !scrydantic::Encodable<Model> &&
+         !scrydantic::Decodable<Model> &&
+         mentions(scrydantic::supported_value_diagnostic<Model>(),
+                  "::page: carries scrydantic::flatten together with " +
+                      std::string{annotation} +
+                      "; a flattened member has no JSON key or schema node of its "
+                      "own; annotate flat::Page or its fields instead");
+}
+static_assert(rejects_flattened<TitledFlattened>("scrydantic::title"));
+static_assert(rejects_flattened<FormattedFlattened>("scrydantic::format"));
+static_assert(rejects_flattened<DeprecatedFlattened>("scrydantic::deprecated"));
+static_assert(rejects_flattened<KeywordFlattened>("scrydantic::keyword"));
+static_assert(rejects_flattened<KeywordStringFlattened>("scrydantic::keyword_string"));
+static_assert(mentions(scrydantic::supported_value_diagnostic<DoublyFlattened>(),
+                       "::page: has more than one scrydantic::flatten annotation"));
 
 static_assert(scrydantic::supported_value_diagnostic<FlattenedClass>() ==
               "flat::FlattenedClass does not satisfy scrydantic::SupportedValue: "

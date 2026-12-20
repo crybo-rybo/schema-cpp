@@ -12,6 +12,7 @@
 #include <meta>
 #include <optional>
 #include <scrydantic/annotations.hpp>
+#include <scrydantic/detail/annotation_rules.hpp>
 #include <scrydantic/detail/json_number.hpp>
 #include <scrydantic/detail/json_string.hpp>
 #include <scrydantic/detail/model.hpp>
@@ -35,6 +36,7 @@ inline constexpr std::array constraint_annotations{
     constraint_annotation{.what = ^^multiple_of, .name = "scrydantic::multiple_of"},
     constraint_annotation{.what = ^^length, .name = "scrydantic::length"},
     constraint_annotation{.what = ^^items, .name = "scrydantic::items"},
+    constraint_annotation{.what = ^^properties, .name = "scrydantic::properties"},
     constraint_annotation{.what = ^^pattern, .name = "scrydantic::pattern"},
 };
 
@@ -57,6 +59,10 @@ size_limits(const std::meta::info annotation) {
     const auto size = std::meta::extract<length>(annotation);
     return {size.min, size.max};
   }
+  if (annotation_matches(annotation, ^^properties)) {
+    const auto size = std::meta::extract<properties>(annotation);
+    return {size.min, size.max};
+  }
   const auto size = std::meta::extract<items>(annotation);
   return {size.min, size.max};
 }
@@ -67,12 +73,17 @@ consteval std::meta::info constrained_type(const std::meta::info member) {
   return kind_of(type) == value_kind::optional ? owned_type(element_of(type)) : type;
 }
 
-// Checked constraints in declaration order (pattern is schema-only).
+// Pattern is schema-only.
+consteval bool is_checked_constraint(const std::meta::info annotation) {
+  return is_constraint(annotation) && !annotation_matches(annotation, ^^pattern);
+}
+
+// Checked constraints in declaration order.
 consteval std::vector<std::meta::info>
 checked_constraints_of(const std::meta::info member) {
   std::vector<std::meta::info> constraints{};
   for (const auto annotation : std::meta::annotations_of(member)) {
-    if (is_constraint(annotation) && !annotation_matches(annotation, ^^pattern)) {
+    if (is_checked_constraint(annotation)) {
       constraints.push_back(annotation);
     }
   }
@@ -388,12 +399,15 @@ consteval std::string applicability_problem(const std::meta::info annotation,
     applies = kind == value_kind::integer || kind == value_kind::floating;
     members = "integer and floating-point";
   } else if (annotation_matches(annotation, ^^items)) {
-    if (sequence_kind_of(type) == sequence_kind::exact) {
+    if (kind == value_kind::tuple || sequence_kind_of(type) == sequence_kind::exact) {
       return "carries scrydantic::items, which does not apply to " + display(declared) +
              ", whose size is fixed";
     }
     applies = kind == value_kind::sequence;
-    members = "std::vector and std::inplace_vector";
+    members = "std::vector, std::inplace_vector, std::set and std::unordered_set";
+  } else if (annotation_matches(annotation, ^^properties)) {
+    applies = kind == value_kind::map;
+    members = "map";
   }
   if (applies) {
     return {};
@@ -426,15 +440,16 @@ consteval std::string annotation_problem(const std::meta::info annotation,
   return size_problem(constraint_name(annotation), min, max);
 }
 
-consteval std::string constraint_problem(const std::meta::info member) {
+consteval std::string constraint_problem(const annotation_set& annotations) {
   for (const auto& constraint : constraint_annotations) {
-    if (annotation_count(member, constraint.what) > 1) {
+    if (annotations.duplicate(constraint.what)) {
       return "has more than one " + owned_text(constraint.name) + " annotation";
     }
   }
-  for (const auto annotation : std::meta::annotations_of(member)) {
+  for (const auto annotation : annotations.values) {
     if (is_constraint(annotation)) {
-      if (auto text = annotation_problem(annotation, member); !text.empty()) {
+      if (auto text = annotation_problem(annotation, annotations.entity);
+          !text.empty()) {
         return text;
       }
     }
@@ -488,9 +503,10 @@ consteval void append_keywords_of(std::vector<schema_keyword>& keywords,
     if (sequence_kind_of(type) == sequence_kind::bounded) {
       max = std::min(max, sequence_extent(type));
     }
-    append_size_keywords(keywords,
-                         annotation_matches(annotation, ^^length) ? "Length" : "Items",
-                         min, max);
+    const auto suffix = annotation_matches(annotation, ^^length)       ? "Length"
+                        : annotation_matches(annotation, ^^properties) ? "Properties"
+                                                                       : "Items";
+    append_size_keywords(keywords, suffix, min, max);
   }
 }
 
@@ -592,12 +608,17 @@ struct checked_size {
 };
 
 consteval std::string counted(const std::size_t count, const std::string_view noun) {
+  if (noun == "property" && count != 1) {
+    return decimal(count) + " properties";
+  }
   return decimal(count) + " " + owned_text(noun) + (count == 1U ? "" : "s");
 }
 
 consteval checked_size checked_size_of(const std::meta::info annotation) {
   const auto [min, max] = size_limits(annotation);
-  const auto noun = annotation_matches(annotation, ^^length) ? "character" : "item";
+  const auto noun = annotation_matches(annotation, ^^length)       ? "character"
+                    : annotation_matches(annotation, ^^properties) ? "property"
+                                                                   : "item";
   return {.min = min,
           .max = max,
           .min_reason = static_string("must have at least " + counted(min, noun)),
@@ -615,15 +636,20 @@ template <typename Number> consteval Number bound_value(const bound value) {
   }
 }
 
-consteval std::vector<std::meta::info> validators_of(const std::meta::info entity) {
+consteval std::vector<std::meta::info>
+validators_of(const std::vector<std::meta::info>& annotations) {
   std::vector<std::meta::info> validators{};
-  for (const auto annotation : std::meta::annotations_of(entity)) {
+  for (const auto annotation : annotations) {
     if (annotation_matches(annotation, ^^check_t)) {
       validators.push_back(
           std::meta::template_arguments_of(std::meta::type_of(annotation))[0]);
     }
   }
   return validators;
+}
+
+consteval std::vector<std::meta::info> validators_of(const std::meta::info entity) {
+  return validators_of(std::meta::annotations_of(entity));
 }
 
 template <std::meta::info Entity>
@@ -655,6 +681,52 @@ consteval bool is_null_pointer(const std::meta::info pointer) {
                         std::meta::substitute(variable, {std::meta::type_of(pointer)}));
 }
 
+consteval std::meta::info
+normalizer_of(const std::vector<std::meta::info>& annotations) {
+  for (const auto annotation : annotations) {
+    if (annotation_matches(annotation, ^^normalize_t)) {
+      return std::meta::template_arguments_of(std::meta::type_of(annotation))[0];
+    }
+  }
+  return {};
+}
+
+template <std::meta::info Entity>
+inline constexpr auto normalizer_v = normalizer_of(std::meta::annotations_of(Entity));
+
+template <typename T, typename Result> using normalizer_function = Result(T&);
+template <typename T, typename Result>
+using noexcept_normalizer_function = Result(T&) noexcept;
+
+consteval std::string normalizer_problem(const annotation_set& annotations,
+                                         const std::meta::info type) {
+  if (annotations.duplicate<^^normalize_t>()) {
+    return "has more than one scrydantic::normalize annotation";
+  }
+  const auto normalizer = normalizer_of(annotations.values);
+  const auto pointer = std::meta::type_of(normalizer);
+  if (!std::meta::is_pointer_type(pointer) ||
+      !std::meta::is_function_type(std::meta::remove_pointer(pointer))) {
+    return "scrydantic::normalize requires a pointer to a function";
+  }
+  if (is_null_pointer(normalizer)) {
+    return "carries a scrydantic::normalize of a null function pointer";
+  }
+  const auto function = std::meta::dealias(std::meta::remove_pointer(pointer));
+  for (const auto alias : {(^^normalizer_function), (^^noexcept_normalizer_function)}) {
+    for (const auto result : {(^^void), (^^Status)}) {
+      if (function ==
+          std::meta::dealias(std::meta::substitute(alias, {type, result}))) {
+        return {};
+      }
+    }
+  }
+  return "carries scrydantic::normalize with an invalid signature; a normalizer here "
+         "takes " +
+         display(std::meta::add_lvalue_reference(type)) +
+         " and returns void or scrydantic::Status";
+}
+
 consteval std::string validator_problem(const std::meta::info validator,
                                         const std::meta::info type) {
   const auto pointer = std::meta::type_of(validator);
@@ -676,9 +748,14 @@ consteval std::string validator_problem(const std::meta::info validator,
   return {};
 }
 
-consteval std::string validators_problem(const std::meta::info entity,
+consteval std::string validators_problem(const annotation_set& annotations,
                                          const std::meta::info type) {
-  const auto validators = validators_of(entity);
+  if (annotations.has<^^normalize_t>()) {
+    if (auto text = normalizer_problem(annotations, type); !text.empty()) {
+      return text;
+    }
+  }
+  const auto validators = validators_of(annotations.values);
   for (const auto validator : validators) {
     if (auto text = validator_problem(validator, type); !text.empty()) {
       return text;
@@ -760,8 +837,13 @@ consteval std::string member_validator_signature_problem(const std::meta::info f
 
 consteval std::string member_validator_problem(const std::meta::info fn,
                                                const std::meta::info type) {
-  if (annotation_count(fn, ^^validator_t) > 1) {
+  const annotation_set annotations{fn, on_validator};
+  if (annotations.duplicate<^^validator_t>()) {
     return "has more than one scrydantic::validator annotation";
+  }
+  if (annotations.misplaced != std::meta::info{}) {
+    return "carries " + own_annotation_name(annotations.misplaced) +
+           ", which does not apply to validator functions";
   }
   if (!std::meta::is_public(fn)) {
     return "is not public";
@@ -791,7 +873,7 @@ consteval bool object_has_checks(const std::meta::info type) {
   if (!validators_of(type).empty() || !member_validators_of(type).empty()) {
     return true;
   }
-  for (const auto member : data_members_of(type)) {
+  for (const auto member : data_members_of(type, true)) {
     if (is_flattened(member) ? object_has_checks(plain_type(std::meta::type_of(member)))
                              : !checked_constraints_of(member).empty() ||
                                    !validators_of(member).empty()) {
@@ -805,12 +887,18 @@ consteval bool value_has_checks(const std::meta::info reflected,
                                 std::vector<std::meta::info>& visited) {
   const auto type = plain_type(reflected);
   switch (kind_of(type)) {
+  case value_kind::adapted:
+    return true; // Conversion to the representation is itself fallible.
   case value_kind::optional:
   case value_kind::indirect:
   case value_kind::sequence:
     return value_has_checks(element_of(type), visited);
   case value_kind::map:
     return value_has_checks(mapped_of(type), visited);
+  case value_kind::tuple:
+    return std::ranges::any_of(
+        std::meta::template_arguments_of(type),
+        [&](const auto item) { return value_has_checks(item, visited); });
   case value_kind::variant:
     return std::ranges::any_of(alternatives_of(type), [&](const std::meta::info alt) {
       return alternative_kind_of(alt) != alternative_kind::null &&
@@ -826,7 +914,7 @@ consteval bool value_has_checks(const std::meta::info reflected,
       return true;
     }
     return std::ranges::any_of(
-        data_members_of(type), [&](const std::meta::info member) {
+        data_members_of(type, true), [&](const std::meta::info member) {
           return value_has_checks(value_type_of(member), visited);
         });
   }

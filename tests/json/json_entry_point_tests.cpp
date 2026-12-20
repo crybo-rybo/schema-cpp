@@ -27,6 +27,9 @@ namespace core = scrydantic::detail;
 // Every entry point's verdict on `input`, each checked against the document's.
 [[nodiscard]] bool core_accepts(const std::string_view input) {
   const auto document = json::parse(input);
+  core::json_input scratch;
+  const auto borrowed = scratch.parse(input);
+  REQUIRE(borrowed.has_value() == document.has_value());
   const auto viewed = JsonView::parse(scrydantic::Json{.text = std::string{input}});
   const auto compacted = scrydantic::compact_json(input);
   std::string appended{};
@@ -40,14 +43,18 @@ namespace core = scrydantic::detail;
   REQUIRE(canonicalized == document.has_value());
   if (!document) {
     // The whole error: the document's rejection, for the host and the model.
-    const auto description = json::describe(input, document.error());
-    CHECK(viewed.error().message == "JSON text is not valid: " + description);
+    const auto error = json::describe(input, document.error());
+    CHECK(borrowed.error().description == error.description);
+    CHECK(borrowed.error().location == error.location);
+    CHECK(viewed.error().message == "JSON text is not valid: " + error.description);
+    CHECK(viewed.error().location == error.location);
     CHECK(viewed.error().model_message == viewed.error().message);
     CHECK(viewed.error().issues.empty());
     CHECK(appended.empty());
     return false;
   }
   const auto written = json::write(*document);
+  CHECK(borrowed->to_json().text == written);
   CHECK(viewed->to_json().text == written);
   CHECK(appended == written);
   const auto reparsed = JsonView::parse(*compacted);
@@ -159,6 +166,51 @@ TEST_CASE("the JSON core keeps the last of duplicate object keys") {
   CHECK(nested->find("o")->find("k")->unsigned_integer() == 2U);
 }
 
+TEST_CASE("duplicate rejection compares decoded keys within each object") {
+  constexpr scrydantic::JsonParseOptions unique{.reject_duplicate_keys = true};
+  for (const std::string_view text : {
+           R"({"count":0,"\u0063ount":2})",
+           R"({"z":0,"a":1,"z":2,"a":3,"z":4})",
+           R"({"":{"":{},"":[]}})",
+           R"([{"a":0},{"outer":[{"b":1,"b":2}]}])",
+           R"({"\"\\":1,"\u0022\u005c":2})",
+           R"({"\ud83d\ude00":1,"😀":2})",
+           R"({"\u0000":1,"\u0000":2})",
+       }) {
+    CAPTURE(text);
+    CHECK(scrydantic::is_valid_json(text));
+    CHECK(scrydantic::compact_json(text) == text);
+    const auto parsed = JsonView::parse(text);
+    REQUIRE(parsed);
+    CHECK(parsed->source() == text);
+    CHECK(JsonView::parse(parsed->to_json(), unique));
+    const auto rejected = JsonView::parse(text, unique);
+    REQUIRE_FALSE(rejected);
+    CHECK(rejected.error().issues.empty());
+    CHECK(rejected.error().model_message == rejected.error().message);
+    CHECK(rejected.error().message.contains("duplicate key"));
+  }
+  CHECK(JsonView::parse(R"([{"a":1},{"\u0061":2},{"a":{"a":0}}])", unique));
+  CHECK(JsonView::parse(R"({"a":1,"A":2,"":0})", unique));
+}
+
+TEST_CASE("the first repetition in an object points to its second opening quote") {
+  constexpr scrydantic::JsonParseOptions unique{.reject_duplicate_keys = true};
+  const scrydantic::Json text{.text = " \n"
+                                      R"({"z":1,"a":"é", "\u007a":2,"a":3,"z":4})"};
+  const auto parsed = JsonView::parse(text);
+  REQUIRE(parsed);
+  CHECK(parsed->to_json().text == R"({"a":3,"z":4})");
+  const auto rejected = JsonView::parse(text, unique);
+  REQUIRE_FALSE(rejected);
+  CHECK(rejected.error().location == scrydantic::JsonLocation{19, 2, 17});
+  CHECK(rejected.error().message ==
+        R"(JSON text is not valid: duplicate key "z" at line 2, column 17)");
+  const auto broken = JsonView::parse(R"({"x":0,"x":1}?)", unique);
+  REQUIRE_FALSE(broken);
+  CHECK(broken.error().message == JsonView::parse(R"({"x":0,"x":1}?)").error().message);
+}
+
 TEST_CASE("every entry point writes the core's canonical text") {
   // One input per canonical-form rule; core_accepts compares every entry point's
   // output with the document writer's.
@@ -207,6 +259,19 @@ TEST_CASE("a formatted number is the spelling the canonical writer gives it") {
     CHECK(parsed->number() == value);
     CHECK(parsed->to_json().text == text);
   }
+}
+
+TEST_CASE("canonical append keeps keys and strings alive when reading its own buffer") {
+  const std::string payload = R"({"b":"a long unescaped string","a":1.00})";
+  const std::string canonical = R"({"a":1,"b":"a long unescaped string"})";
+  std::string output = "prefix" + payload;
+  CHECK(core::append_canonical_json(output, std::string_view{output}.substr(6)) ==
+        core::json_validity::valid);
+  CHECK(output == "prefix" + payload + canonical);
+  output = payload;
+  CHECK(core::append_canonical_json(output, output, scrydantic::max_json_depth) ==
+        core::json_validity::too_deep);
+  CHECK(output == payload);
 }
 
 TEST_CASE("appending canonical JSON leaves the output alone on a rejection") {
@@ -417,7 +482,34 @@ TEST_CASE("a borrowed node reads what its view reads") {
     const auto view = JsonView::parse(text);
     REQUIRE(view);
     check_same_value(*view, core::json_node{*view});
+    core::json_input scratch;
+    const auto borrowed = scratch.parse(text);
+    REQUIRE(borrowed);
+    check_same_value(*view, *borrowed);
+    CHECK(borrowed->source().data() == text.data() + text.find_first_not_of(' '));
   }
+}
+
+TEST_CASE("borrowed input keeps object, array and sort stacks intact across spills") {
+  std::string object{"{"};
+  for (int index = 80; index > 0; --index) {
+    object += '"' + std::to_string(index) + R"(":[1,2,3],)";
+  }
+  object += R"("\u0031":"last\nvalue"})";
+  std::string input = "[";
+  for (int index = 0; index < 128; ++index) {
+    input += R"({"key":0},)";
+  }
+  input += object + ']';
+  const auto view = JsonView::parse(input);
+  REQUIRE(view);
+  core::json_input scratch;
+  const auto borrowed = scratch.parse(input);
+  REQUIRE(borrowed);
+  check_same_value(*view, *borrowed);
+  const auto duplicate = borrowed->duplicate_error();
+  REQUIRE(duplicate);
+  CHECK(duplicate->location.offset == input.find(R"("\u0031")"));
 }
 
 TEST_CASE("a borrowed node finds no value where its view finds none") {
@@ -453,9 +545,9 @@ TEST_CASE("a borrowed node outlives the view it came from while another view liv
   const auto node = [&] {
     // A child view shares the document; the node borrowed from it stays valid
     // for as long as `document` keeps the document alive.
-    const auto outer = *document->find("outer");
+    const auto outer = document->find("outer").value();
     return core::json_node{outer}.find("inner");
   }();
-  REQUIRE(node);
-  CHECK(node.at(0).string() == "kept");
+  CHECK((node && node.kind() == scrydantic::JsonKind::array && node.size() == 1 &&
+         node.at(0).string() == "kept"));
 }

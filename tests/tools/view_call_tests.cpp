@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <scrydantic/scrydantic.hpp>
@@ -106,6 +107,7 @@ using scrydantic::Result;
   }
   return left.error().message == right.error().message &&
          left.error().model_message == right.error().model_message &&
+         left.error().location == right.error().location &&
          left.error().issues == right.error().issues;
 }
 
@@ -144,6 +146,8 @@ static_assert(!std::is_invocable_v<const scrydantic::ToolFunction<>&, const Sess
 
 // A handler stays move-only, and is made from a callable of either form.
 static_assert(std::is_nothrow_move_constructible_v<scrydantic::ToolFunction<>>);
+static_assert(sizeof(scrydantic::ToolFunction<>) <
+              2 * sizeof(std::move_only_function<Result<Json>(Json) const>));
 static_assert(std::is_nothrow_move_assignable_v<scrydantic::ToolFunction<>>);
 static_assert(!std::is_copy_constructible_v<scrydantic::ToolFunction<>>);
 static_assert(!std::is_copy_assignable_v<scrydantic::ToolFunction<Session>>);
@@ -248,6 +252,7 @@ TEST_CASE("text that is not JSON is the text call's failure alone") {
 
   const auto from_text = walk.invoke(json(R"({"steps" 3})"));
   REQUIRE_FALSE(from_text);
+  CHECK(from_text.error().location == scrydantic::JsonLocation{9, 1, 10});
   CHECK(from_text.error().message ==
         "tool arguments are not valid JSON: expected ':' at line 1, column 10");
   CHECK(from_text.error().model_message == from_text.error().message);
@@ -258,7 +263,138 @@ TEST_CASE("text that is not JSON is the text call's failure alone") {
   // view shows as one: it is the wrong type, not text that failed to parse.
   const auto from_view = walk.invoke(arguments_of(request_with(R"("{\"steps\" 3}")")));
   REQUIRE_FALSE(from_view);
+  CHECK_FALSE(from_view.error().location);
   CHECK(from_view.error().model_message == "$ must be an object");
+}
+
+TEST_CASE("JSON input positions agree across parse, decode and bound tools") {
+  const auto tools = scrydantic::bind<^^trail_tools>();
+  const auto& walk = named(tools, "walk");
+  struct Example {
+    std::string_view text;
+    scrydantic::JsonLocation expected;
+  };
+  for (const auto& [text, expected] :
+       std::initializer_list<Example>{{"", {0, 1, 1}},
+                                      {"[1,\n", {4, 2, 1}},
+                                      {"true false", {5, 1, 6}},
+                                      {"[\n  \"é😀\" x]", {13, 2, 8}},
+                                      {R"(["\u00e9" x])", {10, 1, 11}},
+                                      {R"("x\q")", {2, 1, 3}},
+                                      {R"(["open)", {1, 1, 2}}}) {
+    CAPTURE(text);
+    const auto parsed = JsonView::parse(text);
+    REQUIRE_FALSE(parsed);
+    CHECK(parsed.error().location == expected);
+    CHECK(parsed.error().message.ends_with(" at line " + std::to_string(expected.line) +
+                                           ", column " +
+                                           std::to_string(expected.column)));
+    CHECK(parsed.error().issues.empty());
+    for (const auto& result :
+         {scrydantic::decode<Point>(text).error(),
+          scrydantic::decode<Point>(json(std::string{text})).error(),
+          walk.invoke(text).error()}) {
+      CHECK(result.location == expected);
+      REQUIRE(result.issues.size() == 1);
+      CHECK(result.issues.front().kind == scrydantic::IssueKind::invalid_json);
+      CHECK(result.issues.front().path.empty());
+    }
+  }
+  struct Positive {
+    [[= scrydantic::range{.min = 1}]] int count;
+  };
+  CHECK_FALSE(scrydantic::validate(Positive{0}).error().location);
+  CHECK_FALSE(scrydantic::encode(json("{")).error().location);
+  CHECK_FALSE(scrydantic::decode<Point>(R"("{")", {.coerce_structures = true})
+                  .error()
+                  .location);
+}
+
+TEST_CASE("typed inputs can reject duplicates in text, views and subtrees") {
+  constexpr scrydantic::DecodeOptions unique{.coerce_structures = true,
+                                             .reject_duplicate_keys = true};
+  int calls = 0;
+  const auto tool = scrydantic::make_tool<Point>(
+      "mark", "Mark a point",
+      [&](Point point) {
+        ++calls;
+        return point.x;
+      },
+      unique);
+  const auto raw = json("  "
+                        R"({"x":1,"y":3,"\u0078":2})");
+  const auto view = JsonView::parse(raw).value();
+  CHECK(scrydantic::decode<Point>(view)->x == 2);
+  for (const auto& err :
+       {scrydantic::decode<Point>(raw.text, unique).error(),
+        scrydantic::decode<Point>(raw, unique).error(),
+        scrydantic::decode<Json>(view, unique).error(), tool.invoke(raw.text).error(),
+        tool.invoke(raw).error(), tool.invoke(view).error()}) {
+    CHECK(err.location == scrydantic::JsonLocation{15, 1, 16});
+    REQUIRE(err.issues.size() == 1);
+    CHECK(err.issues.front().kind == scrydantic::IssueKind::invalid_json);
+    CHECK(err.issues.front().path.empty());
+    CHECK(err.model_message.contains(R"(duplicate key "x")"));
+  }
+  const auto coerced = tool.invoke(scrydantic::escape_json_string(raw.text));
+  REQUIRE_FALSE(coerced);
+  CHECK(coerced.error().stage == scrydantic::ErrorStage::arguments);
+  CHECK_FALSE(coerced.error().location);
+  CHECK(calls == 0);
+
+  const auto tally = std::make_shared<Tally>();
+  const auto tools = scrydantic::bind(tally, {.reject_duplicate_keys = true});
+  const auto& add = named(tools, "add");
+  const auto rejected = add.invoke(arguments_of(request_with(R"({"by":5,"by":7})")));
+  REQUIRE_FALSE(rejected);
+  CHECK(rejected.error().stage == scrydantic::ErrorStage::arguments);
+  CHECK(rejected.error().location->offset ==
+        request_with(R"({"by":5,"by":7})").rfind(R"("by")"));
+  CHECK_FALSE(add.invoke(R"({"by":5,"by":7})"));
+  CHECK(add.invoke(
+               arguments_of(R"({"other":{"x":1,"x":2},"call":{"arguments":{"by":3}}})"))
+            ->text == "3");
+}
+
+TEST_CASE("an issue limit cannot recover a rejected duplicate in a coerced object") {
+  struct Row {
+    [[= scrydantic::default_on_error]] Point point{};
+  };
+  struct Input {
+    [[= scrydantic::default_on_error]] std::vector<Row> rows{};
+  };
+  struct Direct {
+    [[= scrydantic::default_on_error]] std::vector<Point> rows{};
+  };
+  constexpr scrydantic::DecodeOptions unique{.coerce_structures = true,
+                                             .reject_duplicate_keys = true};
+  int calls = 0;
+  const auto tool = scrydantic::make_tool<Input>(
+      "read", "Read points", [&](Input) { return ++calls; }, unique);
+  std::string prefix = "[";
+  for (std::size_t i = 0; i < scrydantic::max_issues; ++i) {
+    prefix += "null,";
+  }
+  const auto point = scrydantic::escape_json_string(R"({"x":0,"x":1,"y":2})");
+  const auto input = R"({"rows":)" + prefix + R"({"point":)" + point + "}]}";
+  const auto view = JsonView::parse(input).value();
+  for (const auto& err :
+       {scrydantic::decode<Input>(input, unique).error(), tool.invoke(view).error()}) {
+    REQUIRE(err.issues.size() == 1);
+    CHECK(err.issues.front().kind == scrydantic::IssueKind::invalid_json);
+    CHECK(scrydantic::json_path(err.issues.front().path) == "$.rows[64].point");
+  }
+  CHECK(calls == 0);
+  const auto direct = prefix + point + "]";
+  CHECK(scrydantic::decode<Direct>(R"({"rows":)" + direct + "}", unique)
+            .error()
+            .issues.front()
+            .kind == scrydantic::IssueKind::invalid_json);
+  const auto capped = scrydantic::decode<std::vector<Point>>(direct, unique);
+  REQUIRE_FALSE(capped);
+  CHECK(capped.error().issues.size() == scrydantic::max_issues);
+  CHECK(capped.error().truncated);
+  CHECK(scrydantic::decode<Input>(R"({"rows":)" + prefix + "null]}", unique));
 }
 
 // The host's parser read `1e2` as a number with an exponent, which is not an
@@ -288,7 +424,9 @@ TEST_CASE("a view call decodes the document the host parsed, not a copy of it") 
 TEST_CASE("arguments spelled in braces are text") {
   const auto set = scrydantic::ToolSet<>::make(scrydantic::bind<^^trail_tools>());
   REQUIRE(set);
-  const auto direct = set->find("walk")->invoke({.text = R"({"steps":1})"});
+  const auto* walk = set->find("walk");
+  REQUIRE(walk != nullptr);
+  const auto direct = walk->invoke({.text = R"({"steps":1})"});
   REQUIRE(direct);
   CHECK(direct->text == "2");
   const auto by_name = set->invoke("walk", {R"({"steps":2})"});
@@ -475,15 +613,73 @@ TEST_CASE("a handler written to read text is given text, as passed or as the vie
   CHECK(echoed->text == R"("ed[ 1 , 2 ]")");
 }
 
+struct Payload {
+  [[= scrydantic::default_on_error]] int id = 0;
+  Json raw;
+  std::string name;
+};
+
+TEST_CASE("custom views and typed payloads outlive a temporary text call") {
+  JsonView retained{};
+  const scrydantic::ToolFunction<> custom =
+      [&](const JsonView& arguments) -> Result<Json> {
+    retained = arguments.find("raw").value();
+    return json("{}");
+  };
+  Payload stored{};
+  const auto typed = scrydantic::bind_handler<Payload>(
+      [&](Payload arguments) { stored = std::move(arguments); });
+  constexpr std::string_view source =
+      R"({"name":"one\nline","raw":{ "z":3.00, "a":1, "z":2 }})";
+  REQUIRE(custom(std::string{source}));
+  REQUIRE(typed(std::string{source}));
+  CHECK(retained.source() == R"({ "z":3.00, "a":1, "z":2 })");
+  CHECK(stored.raw.text == retained.source());
+  CHECK(stored.name == "one\nline");
+  CHECK(retained.to_json().text == R"({"a":1,"z":2})");
+}
+
+TEST_CASE("a recovery callback can invoke a typed tool before decoding resumes") {
+  const auto tool = scrydantic::bind_handler<Payload>(
+      [](Payload inner) { return inner.name + ":" + inner.raw.text; });
+  bool called = false;
+  const auto outer = scrydantic::decode<Payload>(
+      R"({"id":"bad","name":"outer\nvalue","raw":[1.00, 2]})", {}, [&](const auto&) {
+        const auto nested = tool(std::string{R"({"name":"inner","raw":[3]})"});
+        REQUIRE(nested);
+        CHECK(nested->text == R"("inner:[3]")");
+        called = true;
+      });
+  REQUIRE(called);
+  REQUIRE(outer);
+  CHECK(outer->id == 0);
+  CHECK(outer->raw.text == "[1.00, 2]");
+  CHECK(outer->name == "outer\nvalue");
+}
+
+TEST_CASE("a custom handler chooses its own failure stage") {
+  const scrydantic::ToolFunction<> custom = [](const JsonView&) -> Result<Json> {
+    return std::unexpected(
+        scrydantic::Error{.stage = scrydantic::ErrorStage::supplier});
+  };
+  CHECK(custom("{}").error().stage == scrydantic::ErrorStage::supplier);
+  CHECK(custom(JsonView{}).error().stage == scrydantic::ErrorStage::supplier);
+  CHECK(custom("{").error().stage == scrydantic::ErrorStage::arguments);
+}
+
 TEST_CASE("an empty handler tests as empty, and a moved one keeps its form") {
   scrydantic::ToolFunction<> empty{};
   CHECK_FALSE(empty);
   CHECK(empty == nullptr);
   const scrydantic::ToolFunction<Session> null{nullptr};
   CHECK_FALSE(null);
+  Result<Json> (*missing)(const JsonView&) = nullptr;
+  empty = missing;
+  CHECK(empty == nullptr);
 
   auto tools = scrydantic::bind<^^trail_tools>();
   scrydantic::ToolFunction<> walk = std::move(tools[0].invoke);
+  CHECK_FALSE(tools[0].invoke);
   REQUIRE(walk);
   CHECK(walk != nullptr);
   const auto walked = walk(arguments_of(request_with(R"({"steps":4})")));
@@ -491,6 +687,7 @@ TEST_CASE("an empty handler tests as empty, and a moved one keeps its form") {
   CHECK(walked->text == "8");
 
   empty = std::move(walk);
+  CHECK(walk == nullptr);
   REQUIRE(empty);
   const auto again = empty(json(R"({"steps":5})"));
   REQUIRE(again);

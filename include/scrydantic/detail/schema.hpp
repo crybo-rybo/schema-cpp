@@ -19,15 +19,20 @@
 #include <utility>
 #include <vector>
 
-// Consteval JSON Schema generator; writes non-recursive schemas inline and recursive
-// schemas via "$defs" (or "#" for a recursive root).
+// Consteval JSON Schema generator. Each document owns its references and inline cache.
 namespace scrydantic::detail {
 
 using schema_keywords = std::vector<schema_keyword>;
 
+struct schema_definition {
+  schema_node node{};
+  std::string name{};
+  bool shared{};
+};
+
 struct schema_references {
   std::optional<schema_node> root{};
-  std::vector<schema_node> definitions{};
+  std::vector<schema_definition> definitions{};
   // Inline schemas may contain references to this root. Never reuse them across roots.
   std::vector<std::pair<schema_node, std::string>> inlined{};
 };
@@ -180,11 +185,37 @@ consteval void append_sequence_schema(std::vector<char>& output,
   if (kind == sequence_kind::exact) {
     keywords.push_back({.key = "minItems", .value = decimal(sequence_extent(type))});
   }
-  if (kind != sequence_kind::dynamic &&
+  if (kind == sequence_kind::set) {
+    keywords.push_back({.key = "uniqueItems", .value = "true"});
+  }
+  if ((kind == sequence_kind::bounded || kind == sequence_kind::exact) &&
       !std::ranges::contains(keywords, std::string_view{"maxItems"},
                              &schema_keyword::key)) {
     keywords.push_back({.key = "maxItems", .value = decimal(sequence_extent(type))});
   }
+  append_typed_schema(output, "array", std::move(keywords));
+}
+
+consteval void append_tuple_schema(std::vector<char>& output,
+                                   const std::meta::info type, schema_keywords keywords,
+                                   schema_references& references) {
+  const auto elements = std::meta::template_arguments_of(type);
+  // JSON Schema requires a non-empty prefixItems list when present.
+  if (!elements.empty()) {
+    keywords.push_back(written_keyword("prefixItems", [&](std::vector<char>& prefix) {
+      prefix.push_back('[');
+      for (std::size_t index = 0; index < elements.size(); ++index) {
+        if (index != 0) {
+          prefix.push_back(',');
+        }
+        append_schema(prefix, elements[index], {}, {}, references);
+      }
+      prefix.push_back(']');
+    }));
+  }
+  keywords.push_back({.key = "items", .value = "false"});
+  keywords.push_back({.key = "minItems", .value = decimal(elements.size())});
+  keywords.push_back({.key = "maxItems", .value = decimal(elements.size())});
   append_typed_schema(output, "array", std::move(keywords));
 }
 
@@ -236,7 +267,7 @@ consteval void append_field_schema(std::vector<char>& output, const field_layout
 
 // default_tag alternative keeps its tag property but omits tag_key from "required".
 consteval void append_object_keys(std::vector<char>& output, const schema_node node,
-                                  const std::vector<field_layout>& fields,
+                                  const std::span<const field_layout> fields,
                                   const bool required_only,
                                   schema_references& references) {
   const auto key_of_tag = tag_key_of(node.type);
@@ -275,8 +306,9 @@ consteval void append_object_keys(std::vector<char>& output, const schema_node n
 }
 
 // Each defaulted argument depends on its predecessor, transitively.
-consteval void append_argument_dependencies(schema_keywords& keywords,
-                                            const std::vector<field_layout>& fields) {
+consteval void
+append_argument_dependencies(schema_keywords& keywords,
+                             const std::span<const field_layout> fields) {
   std::vector<const field_layout*> defaults{};
   for (const auto& field : fields) {
     if (field.depth == 0 && field.omit_null && is_defaulted_argument(field.member)) {
@@ -299,13 +331,72 @@ consteval void append_argument_dependencies(schema_keywords& keywords,
       }));
 }
 
+// extract() needs a structural type. A pointer and size let a reflected node
+// reuse the codec's cached layouts.
+struct field_span {
+  const field_layout* data{};
+  std::size_t size{};
+};
+
+template <typename Type>
+inline constexpr field_span schema_fields_v{field_layouts_v<Type>.data(),
+                                            field_layouts_v<Type>.size()};
+
+consteval std::span<const field_layout> schema_fields_of(const std::meta::info type) {
+  const auto fields = std::meta::extract<field_span>(
+      std::meta::substitute((^^schema_fields_v), {type}));
+  return {fields.data, fields.size};
+}
+
+// An input alias names a declared field, not an extension. Schemas advertise
+// only canonical names, so keep aliases out of additionalProperties as a closed
+// object does. Otherwise a caller could follow the schema and send a canonical
+// name and its alias together, which decoding rejects as a conflict.
+consteval void append_alias_exclusion(schema_keywords& keywords,
+                                      const std::span<const field_layout> fields) {
+  std::vector<std::string_view> aliases{};
+  for (const auto& field : fields) {
+    for (const auto annotation : std::meta::annotations_of(field.member)) {
+      if (annotation_matches(annotation, ^^alias)) {
+        aliases.push_back(annotation_text(annotation));
+      }
+    }
+  }
+  if (aliases.empty()) {
+    return;
+  }
+  std::ranges::sort(aliases);
+  std::string names{R"({"not":{"enum":[)"};
+  for (std::size_t i = 0; i < aliases.size(); ++i) {
+    if (i != 0) {
+      names += ',';
+    }
+    names += string_value(aliases[i]);
+  }
+  names += "]}}";
+  keywords.push_back({.key = "propertyNames", .value = std::move(names)});
+}
+
 consteval void append_object_schema(std::vector<char>& output, const schema_node node,
                                     schema_keywords keywords,
-                                    schema_references& references) {
-  append_type_keywords(keywords, node.type);
-  const auto fields = fields_of(node.type);
+                                    schema_references& references,
+                                    const bool shared = false) {
+  if (!shared) {
+    append_type_keywords(keywords, node.type);
+  }
+  const auto fields = schema_fields_of(node.type);
   append_argument_dependencies(keywords, fields);
-  keywords.push_back({.key = "additionalProperties", .value = "false"});
+  if (const auto member = extra_field_of(node.type).member;
+      member != std::meta::info{}) {
+    keywords.push_back(
+        written_keyword("additionalProperties", [&](std::vector<char>& values) {
+          append_schema(values, mapped_of(std::meta::type_of(member)), {}, {},
+                        references);
+        }));
+    append_alias_exclusion(keywords, fields);
+  } else {
+    keywords.push_back({.key = "additionalProperties", .value = "false"});
+  }
   keywords.push_back(written_keyword("properties", [&](std::vector<char>& properties) {
     properties.push_back('{');
     append_object_keys(properties, node, fields, false, references);
@@ -332,9 +423,15 @@ consteval void append_node(std::vector<char>& output, const schema_node node,
   if (references.root == node) {
     return append_reference(output, "#", std::move(keywords));
   }
-  if (std::ranges::contains(references.definitions, node)) {
-    return append_reference(output, "#/$defs/" + definition_name(node).value(),
-                            std::move(keywords));
+  for (const auto& definition : references.definitions) {
+    if (definition.node != node) {
+      continue;
+    }
+    // Move metadata to the reference so member overrides still replace class values.
+    if (definition.shared) {
+      append_type_keywords(keywords, node.type);
+    }
+    return append_reference(output, "#/$defs/" + definition.name, std::move(keywords));
   }
   if (!keywords.empty()) {
     return append_object_schema(output, node, std::move(keywords), references);
@@ -438,17 +535,14 @@ consteval void append_transparent_schema(std::vector<char>& output,
                 in_sequence_items);
 }
 
-// `member` keywords sit outside optional "anyOf"; `value` keywords sit inside.
-// `in_sequence_items` tracks direct sequence elements for titled enum "anyOf".
-consteval void append_schema(std::vector<char>& output, const std::meta::info reflected,
-                             const schema_keywords& member,
-                             const schema_keywords& value,
-                             schema_references& references,
-                             const bool in_sequence_items) {
-  const auto type = plain_type(reflected);
-  auto keywords = member;
-  keywords.append_range(value);
-  switch (kind_of(type)) {
+template <typename Type>
+inline constexpr static_text literal_text_v{literal_json_v<Type>.data(),
+                                            literal_json_v<Type>.size()};
+
+consteval void append_leaf_schema(std::vector<char>& output, const std::meta::info type,
+                                  const value_kind kind, schema_keywords keywords,
+                                  const bool in_sequence_items) {
+  switch (kind) {
   case value_kind::boolean:
     return append_typed_schema(output, "boolean", std::move(keywords));
   case value_kind::integer:
@@ -457,17 +551,48 @@ consteval void append_schema(std::vector<char>& output, const std::meta::info re
     return append_typed_schema(output, "number", std::move(keywords));
   case value_kind::string:
     return append_typed_schema(output, "string", std::move(keywords));
+  case value_kind::literal: {
+    const auto text = std::meta::extract<static_text>(
+        std::meta::substitute((^^literal_text_v), {type}));
+    keywords.push_back({.key = "const", .value = owned_text({text.data, text.size})});
+    return append_typed_schema(output, words_of(alternative_kind_of(type)).name,
+                               std::move(keywords));
+  }
   case value_kind::json:
     return append_schema_object(output, std::move(keywords));
   case value_kind::enumeration:
     return append_enum_schema(output, type, std::move(keywords), in_sequence_items);
+  default:
+    throw std::meta::exception(u8"schema generation reached a type "
+                               u8"outside SupportedValue",
+                               type);
+  }
+}
+
+// `member` keywords sit outside optional "anyOf"; `value` keywords sit inside.
+// `in_sequence_items` tracks direct sequence elements for titled enum "anyOf".
+consteval void append_schema(std::vector<char>& output, const std::meta::info reflected,
+                             const schema_keywords& member,
+                             const schema_keywords& value,
+                             schema_references& references,
+                             const bool in_sequence_items) {
+  const auto type = plain_type(reflected);
+  const auto kind = kind_of(type);
+  auto keywords = member;
+  keywords.append_range(value);
+  switch (kind) {
   case value_kind::optional:
     return append_optional_schema(output, type, member, value, references);
+  case value_kind::adapted:
+    return append_schema(output, adapter_of(type).wire, member, value, references,
+                         in_sequence_items);
   case value_kind::indirect:
     return append_schema(output, element_of(type), member, value, references,
                          in_sequence_items);
   case value_kind::sequence:
     return append_sequence_schema(output, type, std::move(keywords), references);
+  case value_kind::tuple:
+    return append_tuple_schema(output, type, std::move(keywords), references);
   case value_kind::map:
     return append_map_schema(output, type, std::move(keywords), references);
   case value_kind::variant:
@@ -479,9 +604,8 @@ consteval void append_schema(std::vector<char>& output, const std::meta::info re
     return append_node(output, {.type = type, .tagged = false}, std::move(keywords),
                        references);
   default:
-    throw std::meta::exception(u8"schema generation reached a type "
-                               u8"outside SupportedValue",
-                               type);
+    return append_leaf_schema(output, type, kind, std::move(keywords),
+                              in_sequence_items);
   }
 }
 
@@ -489,13 +613,13 @@ consteval void append_definitions(std::vector<char>& output,
                                   schema_references& references) {
   output.push_back('{');
   bool first = true;
-  for (const auto node : references.definitions) {
+  for (const auto& definition : references.definitions) {
     if (!first) {
       output.push_back(',');
     }
-    append_json_string(output, definition_name(node).value());
+    append_json_string(output, definition.name);
     output.push_back(':');
-    append_object_schema(output, node, {}, references);
+    append_object_schema(output, definition.node, {}, references, definition.shared);
     first = false;
   }
   output.push_back('}');
@@ -505,12 +629,38 @@ consteval std::string_view static_schema(const std::vector<char>& text) {
   return {std::define_static_string(text), text.size()};
 }
 
-consteval schema_references references_of(const std::meta::info type) {
-  return {.root = root_node(type), .definitions = definitions_of(type)};
+consteval schema_references references_of(const std::meta::info type,
+                                          const bool compact = false) {
+  schema_references references{.root = root_node(type)};
+  schema_graph graph{compact};
+  graph.add(type);
+  auto& definitions = references.definitions;
+  std::size_t next = 0;
+  for (const auto& entry : graph.nodes) {
+    if (entry.node == references.root) {
+      continue;
+    }
+    if (entry.recursive) {
+      definitions.push_back(
+          {.node = entry.node, .name = definition_name(entry.node).value()});
+    } else if (graph.compact && entry.uses > 1) {
+      // Decimal names cannot collide with recursive C++ names. Even an empty
+      // object saves 76 bytes on its second use. Two refs and a new $defs cost
+      // at most 52 + 3 * digits, including separators.
+      auto name = decimal(next++);
+      if (name.size() <= 7) {
+        definitions.push_back(
+            {.node = entry.node, .name = std::move(name), .shared = true});
+      }
+    }
+  }
+  std::sort(definitions.begin(), definitions.end(),
+            [](const auto& left, const auto& right) { return left.name < right.name; });
+  return references;
 }
 
-consteval std::string_view make_schema(const std::meta::info type) {
-  auto references = references_of(type);
+consteval std::string_view make_schema(const std::meta::info type, const bool compact) {
+  auto references = references_of(type, compact);
   schema_keywords keywords{};
   if (!references.definitions.empty()) {
     keywords.push_back(written_keyword("$defs", [&](std::vector<char>& definitions) {
@@ -526,21 +676,23 @@ consteval std::string_view make_schema(const std::meta::info type) {
   return static_schema(output);
 }
 
-template <typename Value> consteval std::string_view checked_schema() {
+template <typename Value>
+consteval std::string_view checked_schema(const bool compact) {
   constexpr std::string_view problem = supported_diagnostic<Value>();
   static_assert(problem.empty(), problem);
   if constexpr (problem.empty()) {
-    return make_schema(^^Value);
+    return make_schema(^^Value, compact);
   } else {
     return {};
   }
 }
 
-template <typename Args> consteval std::string_view checked_input_schema() {
+template <typename Args>
+consteval std::string_view checked_input_schema(const bool compact) {
   constexpr std::string_view problem = tool_arguments_diagnostic<Args>();
   static_assert(problem.empty(), problem);
   if constexpr (problem.empty()) {
-    return make_schema(^^Args);
+    return make_schema(^^Args, compact);
   } else {
     return {};
   }
@@ -553,7 +705,7 @@ template <typename Type> consteval auto object_fields() {
     return std::array<FieldDescriptor, 0>{};
   } else {
     constexpr auto layouts = field_layouts_v<Type>;
-    const bool has_schema = value_problem(^^Type, value_family::supported).empty();
+    const bool has_schema = value_problem_v<Type, value_family::supported>.empty();
     auto references = has_schema ? references_of(^^Type) : schema_references{};
     std::array<FieldDescriptor, layouts.size()> fields{};
     for (std::size_t index = 0; index < layouts.size(); ++index) {

@@ -1,10 +1,11 @@
 # Scrydantic guide
 
-Everything is in one header, `<scrydantic/scrydantic.hpp>`, and in the
-`scrydantic` namespace. The examples below leave out the `scrydantic::` prefix
-in prose, but not in code.
+Everything is in `<scrydantic/scrydantic.hpp>`, in the `scrydantic` namespace
+(or `<scrydantic/json.hpp>` for the C++23 JSON core alone). Examples below use
+qualified names in code.
 
 - [Models](#models)
+- [Adapting a domain type](#adapting-a-domain-type)
 - [Annotations](#annotations)
 - [Schemas](#schemas)
 - [Encoding](#encoding)
@@ -28,13 +29,17 @@ constructors of its own. Its members can be any of these types:
 | integers, such as `int` or `std::uint64_t` | an integer within the type's range |
 | `float`, `double` | a finite number |
 | `std::string` | a string |
+| `scrydantic::literal<Value>` | a fixed string, integer or boolean |
 | a scoped `enum class` | the enumerator's name, as a string: its identifier, or the `name` annotation it carries |
 | `std::optional<T>` | `T` or `null` |
 | `std::vector<T>` (not `vector<bool>`) | an array |
 | `std::inplace_vector<T, N>` | an array of zero to `N` elements, including for `bool` |
 | `std::array<T, N>` | an array of exactly `N` elements |
-| `std::map<std::string, T>`, `std::unordered_map<std::string, T>` | an object with any keys, each value a `T` |
+| `std::set<T>`, `std::unordered_set<T>` | an array of distinct elements, sorted on output |
+| `std::tuple<Ts...>`, `std::pair<A, B>` | an array with one element of the declared type at each position |
+| `std::map<std::string, T>`, `std::unordered_map<std::string, T>`, `std::flat_map<std::string, T>` | an object with any keys, each value a `T` |
 | `std::indirect<T>` | whatever `T` is |
+| a [class with an adapter](#adapting-a-domain-type) | the adapter's wire type |
 | another aggregate | an object |
 | `std::variant<A, B, ...>` | the alternative that the value's JSON kind selects; aggregates with a `tag` are objects that also carry the tag, under `"type"` or the key a `tag_key` names |
 | `std::monostate`, as a variant alternative | `null` |
@@ -42,8 +47,11 @@ constructors of its own. Its members can be any of these types:
 
 `std::int8_t` and `std::uint8_t` are character types in C++, so they are
 rejected. Use `std::int16_t`. `char` and the other character types are rejected
-too. Encoding also accepts `std::string_view` and reference members, which
-decoding cannot fill and which have no schema.
+too. Encoding also accepts `std::string_view`, `std::span<T>`,
+`std::span<const T>`, and reference members. These borrow data for the
+duration of the call. They have no schema and decoding cannot fill them.
+A span of either fixed or dynamic extent encodes as an array without copying
+its elements into an owning container.
 
 A decoded `Json` member holds the value's source text as written in the input,
 without surrounding whitespace. Key order, internal whitespace, duplicate keys,
@@ -77,7 +85,35 @@ struct Reading {
 
 To make an optional member also optional on input, see `skip_null` below.
 
-**Maps.** Use a map for an object whose keys are data, not member names:
+**Literal values.** `literal<Value>` is a stateless fixed-value field (integer,
+boolean, or UTF-8 string exposed via `literal::value`) that emits `"const"` in
+schemas and requires an exact match on decode. With a default initializer it
+may be omitted; without one it is required. A value of another JSON type is a
+`wrong_type` issue and any other value a `violated_constraint`. A variant
+counts a literal as its JSON kind: in `std::variant<literal<2>, double>`, any
+number other than `2` decodes as the `double`.
+
+```cpp
+struct Envelope {
+  scrydantic::literal<"2.0"> jsonrpc;
+  scrydantic::literal<2> revision{};
+};
+```
+
+**Sets and tuples.** `std::set` and `std::unordered_set` emit
+`"uniqueItems":true`, reject duplicate inputs at the offending index (including
+after coercion), and support `items` bounds. Encoding sorts scalars by value
+and other elements by canonical JSON bytes (failing if two distinct C++ values
+encode identically). Standard C++ ordering/hash requirements apply to element
+types, including adapted types. Floating-point sets compare by value, as
+`uniqueItems` does, so `-0` and `0` are duplicates even under a comparison
+that tells them apart.
+
+`std::pair` and `std::tuple` emit JSON Schema 2020-12 `prefixItems` with
+`items: false` and exact `minItems`/`maxItems` (omitting `prefixItems` for an
+empty tuple). Wrong lengths report at the array; element issues report by index.
+
+**Maps.** Use a map when the input supplies the keys.
 
 ```cpp
 struct Scores { std::map<std::string, int> by_player; };
@@ -92,11 +128,27 @@ scrydantic::decode<Scores>(R"({"by_player":{"amy":"two","a b":1.5}})")
 ```
 
 The key type must be `std::string`. The mapped type can be any type from the
-table. A custom comparator, hash, or allocator is fine. Encoding writes the
+table. For boolean flags use `std::map<std::string, bool>` or specify
+`std::deque<bool>` as the fifth template argument of `std::flat_map`. Its
+usual `std::vector<bool>` storage cannot supply the references its iterators
+require. A custom comparator, hash, or allocator is fine. Encoding writes the
 keys in sorted order whatever order the map keeps them in, so an
 `unordered_map` is sorted each time it is written. If the input repeats a key,
-the last one wins. `std::multimap` is rejected, and so are constraints on a
-map: `items` on one is a compile error.
+the last one wins. `std::multimap` is rejected. For a size bound on a map,
+use `properties`. The `items` annotation applies to arrays.
+
+```cpp
+struct Metadata {
+  [[= scrydantic::properties{.min = 1, .max = 8}]]
+  std::flat_map<std::string, std::string> labels;
+};
+```
+
+This emits `"minProperties":1` and `"maxProperties":8`. Decoding checks the
+maximum against the parsed object's distinct keys before allocating map
+storage or decoding entries. Both `decode` and `validate` check the final
+entry count. A `std::flat_map` default can appear in the schema when the
+compiler can build it at compile time, including with a custom comparator.
 
 **Recursion.** A model can contain itself through `std::vector<T>`, a map, or
 `std::optional<std::indirect<T>>`:
@@ -110,6 +162,54 @@ struct Comment {
 
 A type whose default value would be infinite, such as one that holds a plain
 `std::indirect` of itself, does not compile.
+
+## Adapting a domain type
+
+Specialize `scrydantic::adapter<T>` for a non-aggregate class with its own
+invariants or private constructor. Define the specialization in a shared header
+visible to all translation units before first use, with a complete unqualified
+`wire_type` (`SupportedValue`) and static `from_wire` / `to_wire` functions:
+
+```cpp
+struct [[= scrydantic::transparent]] ProductCode {
+  [[= scrydantic::length{.min = 5, .max = 16}]] std::string text;
+};
+
+template <> struct scrydantic::adapter<ProductId> {
+  using wire_type = ProductCode;
+
+  static scrydantic::Result<ProductId> from_wire(ProductCode code) {
+    auto id = ProductId::parse(std::move(code.text));
+    if (!id) {
+      return scrydantic::fail("must start with sku-");
+    }
+    return std::move(*id);
+  }
+
+  static scrydantic::Result<ProductCode> to_wire(const ProductId& id) {
+    return ProductCode{id.text()};
+  }
+};
+```
+
+- **Schema & constraints:** `schema_v<T>` matches `schema_v<wire_type>`. Put
+  representation constraints on `wire_type`; member `check` runs on the adapted
+  value after conversion. Schema defaults are not generated through adapters.
+- **Decode / encode / validate:** Decoding decodes and checks `wire_type`, then
+  calls `from_wire` (refusals become `failed_check` at the current path).
+  Encoding calls `to_wire` and writes using the requested spelling. `validate`
+  and `encode_checked` convert via `to_wire` and validate `wire_type`, so keep
+  `to_wire` deterministic and side-effect-free.
+- **Type rules:** Adapters cannot override built-in types, aggregates, enums,
+  or transparent wrappers, and cycles are rejected. Decoded domain types must
+  be move-constructible and move-assignable (they need not be
+  default-constructible at the root or in containers, though an enclosing
+  aggregate still needs a default constructor via member initializers or
+  `std::optional`). Wrapping a nullable `wire_type` in `std::optional` is
+  rejected as ambiguous.
+- **Patches:** an adapted field makes its model checked, so `apply_patch`
+  validates a copy and needs a copy-constructible model (a move-only domain
+  type is a compile-time diagnostic there).
 
 ## Annotations
 
@@ -126,18 +226,22 @@ Annotation text used in schemas and tool descriptions must be valid UTF-8.
 | `deprecated` | member, class, enum | Marks the schema `"deprecated":true`. Written to the schema only. |
 | `keyword{"key", "json"}`, `keyword_string{"key", "text"}` | member, class, enum | Adds a keyword of your choosing, such as `examples`, to the schema. It is written to the schema only. Decoding does not check it. |
 | `name{"..."}` | member, enumerator, tool | Replaces the member's JSON key, the enumerator's JSON string, or the tool's name. |
+| `alias{"..."}` | member | Accepts a legacy spelling on input. Repeat to accept several names for one field. |
 | `rename_all{rule}` | class, enum | Derives the JSON key of every member, or the JSON string of every enumerator, from its identifier, by `camel_case`, `pascal_case`, `kebab_case`, or `screaming_snake_case`. A `name` still wins. |
 | `tag{"..."}` | class | The class's tag when it is a variant alternative: the value its object carries under `"type"`. |
 | `tag_key{"..."}` | class with a `tag` | Names the key that the tag is carried under, in place of `"type"`. |
 | `default_tag` | class with a `tag` | Makes the class the alternative that an object without the tag is read as. |
+| `skip` | defaulted data member | Keeps internal state out of the JSON contract. |
 | `skip_null` | class, optional member | Leaves out an empty optional instead of writing `null`, and lets the input leave it out. On a class, it applies to every optional member. |
 | `emit_null` | optional member | Writes `null` again for one member of a `skip_null` class. |
+| `extra` | string-keyed map member | Collects unknown properties and emits them at the same object level. |
 | `ignore_unknown` | class | Decoding ignores members the class does not declare, instead of rejecting them. |
 | `default_on_error` | class, optional-on-input member | Decoding keeps the member's default (or disengaged for a `skip_null` `std::optional`) when decoding its value fails, without reporting an issue. On a class, it applies to every member that is optional on input; required members stay strict. |
 | `flatten` | aggregate member | Makes the member's fields fields of the enclosing object. The member has no key of its own. |
 | `transparent` | single-member class | Serializes, decodes, validates, and generates schemas for a single-member struct as its sole member directly, with no enclosing JSON object. |
 | `tool{"..."}` | function | Makes the function a tool, with this description. |
-| `range`, `multiple_of`, `length`, `items`, `pattern` | member | Constraints. See [Constraints and validators](#constraints-and-validators). |
+| `range`, `multiple_of`, `length`, `items`, `properties`, `pattern` | member | Constraints. See [Constraints and validators](#constraints-and-validators). |
+| `normalize<&fn>` | member, class, tool parameter | Transforms a supplied value during decoding, before its checks. |
 | `check<&fn>` | member, class | Runs a validator after decoding, and in `validate`. |
 | `validator` | member function | Marks a public `const` (or `static` / `this const Class&`) member function as a class validator, with no forward declaration needed. |
 
@@ -158,6 +262,58 @@ struct [[= scrydantic::skip_null]] Profile {
 scrydantic::encode(Profile{.name = "Ada"})->text;
 // {"display_name":"Ada","phone":null}
 ```
+
+**Internal state.** Use `skip` for a cache, resource handle or other local
+state. Its type need not support JSON. Give the member an initializer and
+keep other Scrydantic annotations off that member.
+
+```cpp
+struct Session {
+  std::string user;
+  [[= scrydantic::skip]] std::chrono::steady_clock::time_point last_seen{};
+};
+```
+
+Decoding keeps the initializer. The member has no JSON key, schema entry,
+field descriptor or generated patch member. Both `diff` and `apply_patch`
+leave it alone. A matching key in the input follows the model's policy for
+unknown keys. Class validators still receive the entire object. Decoding still
+constructs the member, so a skipped `std::indirect` of its own class is a
+compile-time error; wrap it in `std::optional`.
+
+**Extension properties.** Use `extra` to keep properties that a newer
+producer added. The map holds exactly the unknown keys in the input, replacing
+any initializer. Editing a known field preserves them.
+
+```cpp
+struct Record {
+  int id;
+  [[= scrydantic::extra]] std::map<std::string, scrydantic::Json> extensions;
+};
+
+auto record = scrydantic::decode<Record>(R"({"z":[ 1 ],"id":5,"a":true})").value();
+record.id = 6;
+scrydantic::encode(record)->text;
+// {"a":true,"id":6,"z":[1]}
+scrydantic::encode_verbatim(record)->text;
+// {"a":true,"id":6,"z":[ 1 ]}
+```
+
+Use `std::map<std::string, T>`, `std::flat_map<std::string, T>` or
+`std::unordered_map<std::string, T>`.
+The schema uses the schema of `T` for `additionalProperties`, and
+`propertyNames` excludes any input aliases of the declared fields. With
+`scrydantic::Json` that allows any JSON value, and `encode_verbatim` keeps the
+original spelling of each captured value. With a typed model, decoding and
+`validate` report its errors at the extension key, such as `$.quota.limit`.
+Decoding fails if the map treats two distinct property names as equal.
+
+An object can have one `extra` map across all flattened members. Keep other
+Scrydantic annotations off the map and omit `ignore_unknown` on the object.
+Encoding combines the declared and dynamic keys in sorted order. A dynamic key
+that matches a declared name, input alias or active variant tag fails encoding,
+even if `skip_null` would omit that field. Field visitors and descriptors
+cover the declared keys. Visit the map directly for extensions.
 
 **Naming rules.** Where the JSON spells its keys in another convention than
 the C++ does, `rename_all` on the class derives every key from the member's
@@ -182,9 +338,8 @@ scrydantic::decode<Tool>(
 // $.inputSchema is a required member
 ```
 
-The derived key is the member's key everywhere: in the schema, in encoding and
-decoding, in issue paths, and in `keys_v`. On a scoped enum the same annotation
-derives the enumerators' strings:
+The derived key is the member's canonical key in the schema, encoded JSON and
+`keys_v`. On a scoped enum the same annotation derives the enumerators' strings.
 
 ```cpp
 enum class [[= scrydantic::rename_all{scrydantic::screaming_snake_case}]] Level {
@@ -224,6 +379,34 @@ that end with the same key do not compile, with or without a rule, and neither
 do two rules on one class or enum, or a rule on a member, an enumerator, or a
 tool function.
 
+**Legacy input names.** Add one `alias` per old spelling. The names are
+literal, even on a class with `rename_all`.
+
+```cpp
+struct User {
+  [[= scrydantic::alias{"userName"}, = scrydantic::alias{"login"}]]
+  std::string username;
+};
+
+auto user = scrydantic::decode<User>(R"({"userName":"Ada"})");
+scrydantic::encode(*user)->text; // {"username":"Ada"}
+```
+
+A patch or tool argument accepts the same spellings. A tool parameter that
+becomes a field may carry its own aliases. Schemas advertise the canonical
+name, so new callers send it. Field metadata, visits and output also use just
+that name. Missing fields use the canonical name in diagnostics. For input
+errors and recovery reports the path identifies the spelling that was read.
+Rechecking a typed object after a normalizer uses canonical names, since
+the function can change fields that did not appear in the input.
+
+Supplying two distinct names for the same field is an error even if the
+values agree or the field has `default_on_error`. The decoder reports
+`IssueKind::conflicting_member` at the second spelling in sorted key order,
+independent of the original input order. Repeating the same spelling follows
+the usual duplicate key policy. Aliases must be unique across the expanded
+object, including flattened fields and any variant tag key.
+
 **Enumerators.** An enumerator is written as its identifier, or as its enum's
 `rename_all` spells that, unless it carries a `name`, which gives an enum a
 value that is not a C++ identifier: a keyword, a value with punctuation, or one
@@ -256,7 +439,7 @@ in generated schemas. When at least one enumerator of an enum has a `title`,
 the schema replaces `"enum"` with `"oneOf"` of `{"const":"...","title":"..."}`
 entries (or `{"const":"..."}` for an untitled enumerator) for a single value,
 and uses `"anyOf"` in place of `"oneOf"` directly under a sequence's `"items"`
-(`std::vector`, `std::inplace_vector`, `std::array`), keeping `"type":"string"` in both:
+(a vector, fixed array, or set), keeping `"type":"string"` in both:
 
 ```cpp
 enum class Option : std::uint8_t {
@@ -312,7 +495,7 @@ each kind, and a value is the alternative of its own kind:
 | integer | an integer type |
 | number | `float` or `double` |
 | string | `std::string` or a scoped enum |
-| array | `std::vector<T>`, `std::inplace_vector<T, N>` or `std::array<T, N>` |
+| array | `std::vector`, `std::inplace_vector`, `std::array`, `std::set`, `std::unordered_set`, `std::pair`, or `std::tuple` |
 | object | an aggregate or a map |
 
 ```cpp
@@ -452,9 +635,10 @@ default member initializer on the flattened member makes every field under it
 optional.
 
 The member must be an aggregate itself, not a `std::optional` or a
-`std::indirect` of one. It cannot carry `name`, `description`, `check`, or
-`default_on_error`, because it has no key or value of its own, and two fields of
-one object cannot share a key.
+`std::indirect` of one. It has no key, value or schema node of its own, so it
+cannot carry other Scrydantic annotations such as `name`, `title`, a keyword,
+`check` or `default_on_error`; annotate the flattened class or its fields.
+Two fields of one object cannot share a key.
 
 **Transparent wrappers.** `transparent` turns a single-member struct into a
 reusable, type-safe domain type without wrapping its JSON in an object:
@@ -544,11 +728,36 @@ same:
 A member that `skip_null` applies to has no `default`. Its absence decodes as
 an empty optional, whatever its initializer.
 
-A default is the program's own value, so it is not checked against the
-member's constraints, as decoding does not check an absent member:
+By default, decoding trusts a member initializer when the key is absent.
+Its value can contradict the schema's constraints. For example,
 `[[= scrydantic::range{.min = 1}]] int count{};` has `"default":0` beside
 `"minimum":1`. Give such a member an initializer within its range, or none,
 which makes it required.
+
+To catch known conflicts while compiling, ask for a diagnostic explicitly.
+This also works with the umbrella header.
+
+```cpp
+#include <scrydantic/diagnostics.hpp>
+
+struct Batch {
+  [[= scrydantic::range{.min = 1}]] int count{1};
+};
+constexpr auto problem = scrydantic::default_diagnostic<Batch>();
+static_assert(problem.empty(), problem);
+```
+
+Changing the initializer to `{}` reports `Batch::count default must be at
+least 1`. The audit checks built-in numeric and size constraints, including
+Unicode code-point counts. It follows nested model types and reads the
+actual overrides on flattened fields, and checks inside each default value
+(nested objects, transparent wrappers and container elements), reporting a
+path such as `Request::limits default at .count must be at least 1`. Empty
+optionals, fields cleared by `skip_null` and adapted values are skipped. It
+never runs user validators. As
+with schema defaults, if the declaring object cannot be constructed in a
+constant expression, the audit skips that object's values. An empty result
+means it found no contradiction in the defaults it could inspect.
 
 **Descriptions.** `description{"..."}` gives a member's schema, a class's, or
 an enum's a `description`: what the value means, for a model or a person to
@@ -663,7 +872,10 @@ A member, a class, or an enum can carry several keywords, each with a key of
 its own. A key that Scrydantic writes itself is a compile error on any of them:
 `type`, `enum`, `const`, `oneOf`, `anyOf`, `items`, `properties`, `required`,
 `additionalProperties`, `$ref`, `$defs`, `description`, `title`, `default`, and
-the constraint keywords. A custom keyword goes where a title goes. A class's
+the constraint keywords other than the property counts. A set also reserves
+`uniqueItems`, a tuple or pair `prefixItems`, a map `minProperties` and
+`maxProperties`, and a class with `extra` `propertyNames`. A custom keyword
+goes where a title goes. A class's
 keyword is on its schema wherever the class appears, unless a member of that
 type sets the same key.
 
@@ -683,8 +895,8 @@ struct Routed {
 // "region":{"type":"string","x-header":"Region"}
 ```
 
-A schema is written in place, with no `$ref`, unless the type is recursive.
-Then every type that contains itself is defined once under `$defs`, and a
+**References.** By default, a schema is written in place unless the type is
+recursive. Nested recursive types are defined once under `$defs`, and a
 recursive root refers to itself as `{"$ref":"#"}`:
 
 ```cpp
@@ -698,6 +910,13 @@ scrydantic::schema_v<Comment>
 A member whose type is recursive states its own `description`, `default`,
 `title`, and custom keywords beside the `$ref`. JSON Schema 2019-09 and later
 read a keyword there, and draft-07 ignores it.
+
+**Compact schemas.** Pass `SchemaMode::compact` to `schema_v` or
+`input_schema_v` to share repeated object shapes in local `$defs` (requires
+JSON Schema 2019-09+ `$ref` sibling keyword support). Definitions are numbered
+per document in declaration order; recursive references keep their usual names,
+and models using custom `keyword`/`keyword_string` annotations stay in standard
+mode. Field descriptors still use `schema_v<T>`.
 
 A `Json` can hold any JSON value, so its schema is the empty schema `{}`, which
 accepts every value. It has one wherever it sits: as a member, an element, a
@@ -731,11 +950,11 @@ if (json) {
 }
 ```
 
-Encoding fails only for values that have no JSON form: a NaN or an infinity, an
-enum value that is not a declared enumerator, a string that is not UTF-8, an
-invalid `Json` payload, or nesting deeper than 256 levels. It does not check
-constraints or validators, because the value is the program's own. To check
-them, call [`validate`](#constraints-and-validators).
+Encoding rejects NaN, infinity, undeclared enum values, invalid UTF-8,
+invalid `Json` payloads and nesting deeper than 256 levels. It also rejects
+conflicting extension keys and duplicate set output. A domain adapter can
+refuse to convert a value. To check constraints and validators too, call
+[`validate` or `encode_checked`](#constraints-and-validators).
 
 `encode` re-spells a `Json` member canonically, so keys are sorted, whitespace
 is dropped, and a number in it that a 64-bit integer or `double` cannot hold
@@ -743,11 +962,22 @@ exactly loses digits. `encode_verbatim(value)` is the same, except that a
 `Json` member is copied byte for byte, preserving payloads built by your
 program or decoded from input. Tool results are encoded this way.
 
+To reuse an output buffer across calls, pass a `std::string&` to
+`encode_into(value, output)` or `encode_verbatim_into(value, output)`. Both
+append one value, return `Status`, and restore the buffer's prior contents on
+failure. Clear the buffer between calls to reuse capacity. Inputs that alias
+the output buffer are handled safely via temporary storage when needed.
+
 ## Decoding and errors
 
 `decode<T>(text)` parses JSON text and returns a `Result<T>`. The text can be
 a string literal, a `std::string`, a `std::string_view`, or a `Json`. It also
 accepts a `JsonView` that you have already parsed.
+
+Text decoding borrows the input until the call returns. Keep the storage
+alive and unchanged, including during normalization, validation and recovery
+callbacks. The decoded value owns its strings and any raw `Json` fields,
+including the original spelling of their contents.
 
 ```cpp
 auto reading = scrydantic::decode<Reading>(R"({"degrees":3,"label":null})");
@@ -761,14 +991,18 @@ required member, an unknown member, an unknown enumerator or tag, and an array
 of the wrong length are all errors. Decoding does not stop at the first one.
 It reports up to 64 (`max_issues`), and then stops.
 
-A failure is an `Error` with three parts:
+In an `Error`, `message` gives one line per issue for the host log.
+`model_message` uses words from the schema, the input, or a validator's
+model-facing text. Keep host messages private. An invalid model initializer
+leaves the whole model message empty.
 
-- `message`: one line for each issue, for your logs.
-- `model_message`: the same lines, safe to send back to a model. Every word in
-  it comes from the schema, the input, or a validator's model-facing text.
-- `issues`: the same issues as data. Each `Issue` has a `kind` (an
-  `IssueKind`), a `path`, and a `reason`. `json_path(issue.path)` spells the
-  path, such as `$.shapes[0].radius`.
+`issues` holds the structured report. Each `Issue` has a `kind` (an
+`IssueKind`), a `path`, and a model-safe `reason`. A failure from checking
+an initializer has `from_default` set. `error.truncated` means at least one
+more issue was discarded. Exactly 64 issues fit without truncation. The same
+limit applies independently to validation and to each recovery report. A
+failed initializer or rejected duplicate key still appears in a full report,
+replacing the latest other issue.
 
 ```cpp
 auto drawing = scrydantic::decode<Drawing>(
@@ -779,14 +1013,37 @@ drawing.error().message;
 // $.shapes[1].type must be one of: circle, square
 ```
 
+Here the first issue's path is the parent object. Its `unknown_key` owns
+the decoded string `"extra"`, even after the input document is gone. An
+empty key is an engaged optional holding `""`. Other issue kinds leave it
+empty. To address that member directly, append the key to a copy of the path.
+
+```cpp
+const auto& issues = drawing.error().issues;
+scrydantic::json_path(issues[1].path);     // $.shapes[0].radius
+scrydantic::json_pointer(issues[1].path);  // /shapes/0/radius
+auto path = issues[0].path;
+path.emplace_back(*issues[0].unknown_key);
+scrydantic::json_pointer(path);            // /extra
+```
+
+Both formatters are available from `<scrydantic/error.hpp>` in C++23.
+`json_pointer` produces the RFC 6901 string form. The root is `""`, an empty
+key gives `/`, and `a/b~c` followed by index 2 gives `/a~1b~0c/2`. URI
+fragment prefixes and percent encoding are separate steps.
+
 Text that is not JSON at all is one `IssueKind::invalid_json` issue at `$`.
-The message says why and where reading stopped. Lines and columns count from
-1, and a column counts characters (code points), not bytes:
+The parser also supplies `error.location`, an optional `JsonLocation`.
+Its `offset` counts bytes from zero. Its `line` and `column` count from one.
+A line starts after each LF, and each Unicode code point, including a tab,
+occupies one column. The position is in the original text, so each byte in an
+ASCII escape counts separately.
 
 ```cpp
 auto broken = scrydantic::decode<Reading>(R"({"degrees" 3})");
-broken.error().message;
-// JSON text is not valid JSON: expected ':' at line 1, column 12
+if (!broken && broken.error().location) {
+  auto at = *broken.error().location; // offset 11, line 1, column 12
+}
 ```
 
 Tool arguments that are not JSON fail the same way, as
@@ -797,6 +1054,22 @@ Tool arguments that are not JSON fail the same way, as
 `expected ',' or '}'`, `expected a digit`, `number out of range`,
 `unterminated string`, `unescaped control character`, `invalid escape`,
 `invalid UTF-8`, and `nesting deeper than 256`.
+
+`JsonView::parse` leaves `issues` empty. All three text entry points report
+the same position for a syntax failure. An unexpected end of input points
+one byte past the last byte (`offset == text.size()`). An unterminated string
+points to its opening quote. The location stores numbers only, so it
+survives the original text. Typed validation, encoding, and ordinary failures
+while decoding a parsed view have no input position. A malformed structure
+inside a coerced string produces a type issue at the string's path and leaves
+the outer location empty.
+
+**Duplicate keys.** By default the last occurrence of a key wins. Set
+`reject_duplicate_keys = true` on `JsonParseOptions` or `DecodeOptions` to
+reject repeated decoded keys (including escaped equivalents such as `"a"` and
+`"\u0061"`, nested objects, raw `Json` fields, previously parsed `JsonView`s,
+and coerced structures). Syntax errors take precedence; `default_on_error`
+cannot suppress a duplicate rejection. Distinct aliases are separate names.
 
 **Decoding text-only sources.** Some sources carry every value as text: the
 variables of a URL, the fields of a form, environment variables, command-line
@@ -891,6 +1164,13 @@ auto prefs = scrydantic::decode<Preferences>(text, {}, [](const scrydantic::Erro
 Like `ignore_unknown` and `DecodeOptions`, `default_on_error` does not change
 `encode`, `encode_verbatim`, `schema_v`, `input_schema_v`, or `fields_v`.
 
+**Checking defaults at runtime.** Set `DecodeOptions{.validate_defaults = true}`
+(on `decode`, `bind`, `make_tool`, or `bind_handler`) to validate omitted and
+recovered member initializers before class validators run. Failing defaults set
+`Issue::from_default = true`, prefix `message` with `default`, and leave
+`model_message` empty. C++ function default arguments cannot be inspected by
+reflection, so use a model member initializer when defaults must be checked.
+
 `Result<T>` is `std::expected<T, Error>`, and `Status` is `Result<void>`. Check
 a result before you use its value or its error. At `-O2`, GCC can give a false
 `-Wfree-nonheap-object` warning when you move the error out of a result that
@@ -905,13 +1185,16 @@ Constraints bound a member in its schema and in decoding at the same time:
 | `range{.min, .max, .exclusive_min, .exclusive_max}` | numbers | `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` |
 | `multiple_of{n}` | numbers | `multipleOf` |
 | `length{.min, .max}` | `std::string` | `minLength`, `maxLength` (counted in code points) |
-| `items{.min, .max}` | `std::vector`, `std::inplace_vector` | `minItems`, `maxItems` |
+| `items{.min, .max}` | `std::vector`, `std::inplace_vector`, `std::set`, `std::unordered_set` | `minItems`, `maxItems` |
+| `properties{.min, .max}` | string-keyed maps | `minProperties`, `maxProperties` |
 | `pattern{"..."}` | `std::string` | `pattern` |
 
 `std::inplace_vector<int, 10> scores` gives the schema `"maxItems":10`.
 An `items` maximum below capacity tightens that limit. A larger maximum has
 no effect. A minimum above capacity is a compile error. Decoding an array
 over capacity reports `wrong_size` at the array before decoding its elements.
+An array over an `items` maximum is likewise rejected before any element is
+decoded or converted, as its only issue, in `decode` and `validate` alike.
 With string elements, see the libstdc++ 16 limitation on defaults in
 [Schemas](#schemas).
 
@@ -923,6 +1206,29 @@ If you rely on a pattern, check it in a validator too.
 A constraint that cannot hold does not compile: `range{.min = -1}` on an
 unsigned member, `range{.max = 0.1}` on a `float` (write `0.1f`), or
 `multiple_of{0.1}`, since no `double` is exactly one tenth.
+
+**Normalizing input.** `[[= scrydantic::normalize<&fn>]]` transforms a supplied
+value during `decode` before constraints and validators run (`fn` takes `T&`
+and returns `void` or `Status`; one normalizer per declaration). On a member or
+tool parameter it unwraps `std::optional` and `std::indirect` (skipped when
+omitted or null); on a class or transparent wrapper it runs after members
+decode and rechecks nested values before class validators. After a class
+normalizer, members the input left out are rechecked like initializers: only
+with `validate_defaults`, marked `from_default`. Input limits (fixed capacity,
+`items` and `properties` maxima) apply before normalization. Normalization does
+not affect schemas, `validate`, or `encode`.
+
+```cpp
+inline void trim(std::string& text) {
+  text.erase(0, text.find_first_not_of(' '));
+  text.erase(text.find_last_not_of(' ') + 1);
+}
+
+struct Person {
+  [[= scrydantic::normalize<&trim>, = scrydantic::length{.min = 1}]]
+  std::string name;
+};
+```
 
 A validator is a function that takes `const T&` and returns a `Status`.
 `check<&fn>` runs it on a member after the member decodes and meets its
@@ -987,21 +1293,26 @@ status.error().message;
 ```
 
 `validate` goes through everything decoding goes through: optionals, vectors,
-arrays, maps, variants, nested and flattened members. It differs from decoding
-in two ways. It checks every member, including one that still holds its
-default, which decoding leaves unchecked when the input omits the member. And
-it checks a `float` or a `double` once, as the value it is, where decoding also
-checks the number as its text spelled it.
+arrays, maps, variants, nested and flattened members. It skips normalizers
+and checks every member, including one that still holds its default.
+It checks a `float` or a `double` once, as the value it is. Decoding also
+checks the number as its text spelled it unless a normalizer changes it.
 
-`validate` reports constraints and validators only. It does not check
-`pattern`, as decoding does not. It leaves to `encode` what `encode` refuses,
-such as an enum value that is not a declared enumerator or a string that is not
-UTF-8, and it takes any type that `encode` takes. A type with no constraints
-and no validators is always valid, and the call compiles to nothing.
+`validate` accepts any type that `encode` takes. It checks constraints,
+validators and [domain conversions](#adapting-a-domain-type). It skips
+schema-only keywords such as `pattern`. Encoding handles JSON representation
+checks such as undeclared enum values and invalid UTF-8. For a type without
+constraints, validators or adapters, the validation call compiles to nothing.
+
+**Checked encoding.** `encode_checked(value)` and
+`encode_verbatim_checked(value)` run `validate` before encoding, returning the
+validation error (with `issues` and `model_message`) if invalid or an encoding
+error if the value cannot be serialized. Ordinary `encode` and
+`encode_verbatim` skip validators.
 
 ## Partial updates
 
-`patch_t<T>` generates a plain aggregate for updating a model. Every JSON key
+`patch_t<T>` generates a plain aggregate for updating a model. Every declared key
 can be omitted independently, even when the model requires it. A supplied
 value replaces the old one. An explicit `null` clears an optional and fails
 for a field that cannot hold null.
@@ -1022,24 +1333,43 @@ auto status = scrydantic::decode<UpdateUser>(R"({"age":32,"nickname":null})")
 // On success, user is {"Ada", 32, std::nullopt}.
 ```
 
-Each JSON field has an outer `std::optional` for presence. With a hand-built
-`UpdateUser change{}`, `change.nickname.reset()` omits the key,
-`change.nickname.emplace()` sends `null`, and `change.nickname = "Ace"`
-sets a nickname. Encoding preserves all three choices, even with `skip_null`.
+Start a hand-built patch with `UpdateUser change{}`. Every field begins
+omitted. The generated members still use an outer `std::optional` for
+presence, so existing optional syntax works alongside the helpers.
 
-`change.nickname = std::nullopt` also omits the key. An explicit `null`
-leaves the outer optional engaged, so `if (change.nickname)` is true.
-In a `for_each_field` visitor, use `if (value)` and `encode(*value)` for
-present fields. The outer optional cannot be encoded on its own when it
-wraps another optional or a variant with `std::monostate`.
-Starting with `UpdateUser change{}` avoids the `-Wmissing-field-initializers`
-warning a partial initializer like `UpdateUser{.age = 32}` can trigger.
+| Operation | Equivalent optional syntax | Encoded patch |
+| --- | --- | --- |
+| `scrydantic::omit_field(change.nickname)` | `change.nickname.reset()` | `{}` |
+| `scrydantic::clear_field(change.nickname)` | `change.nickname.emplace()` | `{"nickname":null}` |
+| `scrydantic::set_field(change.nickname, "Ace")` | `change.nickname = "Ace"` | `{"nickname":"Ace"}` |
+
+`change.nickname = std::nullopt` omits the key. An explicit null leaves
+the outer optional engaged, even with `skip_null`. You can call
+`clear_field` for a model member of type `std::optional<T>` or a
+`std::variant` with a `std::monostate` alternative. A call such as
+`clear_field(change.age)` fails to compile.
+
+```cpp
+scrydantic::for_each_change(change, [](std::string_view key, const auto& value) {
+  if (auto json = scrydantic::encode(value)) {
+    std::println("{} = {}", key, json->text);
+  }
+});
+```
+
+`for_each_change` visits supplied replacements in declaration order with
+their final JSON keys. It removes the presence layer, so an explicit null
+is an encodable nullable value. To inspect omissions too, use
+`for_each_field` or `for_each_key_value` and test the outer optional.
+An omission has no standalone JSON value.
 
 The patch keeps JSON names, member schema annotations, constraints and member
 checks. Its schema has no required keys, field defaults or class-level
 annotations such as `title` and `description`. It rejects unknown keys even
-with `ignore_unknown` so that a typo cannot silently discard an update.
-It rejects invalid values even with `default_on_error`. A nested object is
+with `ignore_unknown` or `extra` so that a typo cannot silently discard an
+update. Neither `skip` members nor the extension map appear in the generated
+patch. At that object level, `diff` ignores them and `apply_patch` preserves
+them. The patch rejects invalid values even with `default_on_error`. A nested object is
 a complete replacement decoded by its own rules. A `flatten` member holds its own
 patch, so its fields can change independently under their usual keys.
 
@@ -1048,12 +1378,38 @@ parameters, whose positional dependencies prevent independent updates.
 
 `apply_patch` returns a `Status`. For models with checks, it runs `validate`
 on an updated copy, including unchanged fields and class validators.
-A validation failure leaves the original untouched. Supplied members are
+This requires a copy-constructible model, including skipped state and
+extension properties. A validation failure leaves the original untouched. Supplied members are
 checked during both decoding and application. Models without checks update
 only the supplied fields in place and can be patched at compile time.
-Both paths copy the supplied values. If an assignment throws during an
+
+Pass an lvalue patch to copy its supplied values and reuse it. With
+`apply_patch(user, std::move(change))`, replacements move into the model
+or its validation copy. Treat the patch as moved from even on validation
+failure. A checked model still pays for copying the original on a small
+edit. Assignment exceptions propagate. If an assignment throws during an
 in-place update or the final move into the original, earlier assignments
-may already have taken effect.
+may already have taken effect. Because both overloads exist,
+`&scrydantic::apply_patch<Model>` is ambiguous; name the reusable one with
+an explicit type, such as
+`scrydantic::Status (*)(Model&, const scrydantic::patch_t<Model>&)`.
+
+`diff(before, after)` builds a typed patch from two models. It compares
+flattened fields independently and copies each changed field from `after`.
+An array or nested object is a single replacement. For example, clearing a
+nickname in a copy of the original produces an explicit null.
+
+```cpp
+User original{"Ada", 31, "A"};
+User edited = original;
+edited.nickname.reset();
+auto changes = scrydantic::diff(original, edited);
+auto applied = scrydantic::apply_patch(original, std::move(changes));
+```
+
+The model itself needs no equality operator, though each replacement field type
+must be copy-constructible and equality-comparable (`Json` compares exact text;
+NaN counts as changed). `diff` does not validate; `apply_patch` does.
 
 The same patch type also works as the argument to `make_tool<UpdateUser>`.
 
@@ -1072,7 +1428,18 @@ std::vector<scrydantic::BoundTool<>> tools = scrydantic::bind<^^weather>();
 ```
 
 Each `BoundTool` has a `name`, a `description`, an `input_schema`, an
-`output_schema`, and an `invoke` handler. The handler takes the arguments as
+`output_schema`, and an `invoke` handler. Two optional function annotations
+give the host a display `title` and a `deprecated` flag for its catalog.
+They default to an empty string and `false`. They leave the tool name,
+schemas and invocation unchanged.
+
+```cpp
+[[= scrydantic::tool{"Read a record"}, = scrydantic::title{"Legacy lookup"},
+  = scrydantic::deprecated]]
+std::string lookup(int id);
+```
+
+The handler takes the arguments as
 JSON text (a `std::string_view`, string literal, `std::string`, or `Json`), or
 as a `JsonView` that is already parsed (see **Parsed arguments**), and returns
 a `Result<Json>`:
@@ -1099,13 +1466,36 @@ auto lenient = scrydantic::bind<^^weather>(
 lenient[0].invoke(R"({"city":"Oslo","days":"2"})"); // decodes days as 2
 ```
 
+**Compact tool schemas.** Pass `SchemaMode::compact` after the reflected
+function, namespace or argument type and before any context type. For example,
+using `Trip` from [Schemas](#schemas) gives the same compact input and output
+schemas through all three paths.
+
+```cpp
+namespace routes {
+[[= scrydantic::tool{"Reverse the trip"}]]
+inline Trip reverse(Trip trip) { return {trip.to, trip.from}; }
+}
+
+using scrydantic::SchemaMode::compact;
+static constexpr auto manifest = scrydantic::describe<^^routes, compact>();
+auto bound = scrydantic::bind<^^routes, compact>();
+auto manual = scrydantic::make_tool<Trip, compact>(
+    "reverse", "Reverse the trip", routes::reverse);
+```
+
+For a toolbox use `describe<Toolbox, compact>()` and `bind<compact>(box)`.
+Each input and each output is a separate document with its own local
+references. Suppliers, default arguments, validation and invocation work
+the same way in either mode.
+
 **Parameters.** A tool can take no parameters, any list of named parameters,
 which become the members of the argument object, or one aggregate, which is the
 argument object.
 
 A parameter in a list takes the annotations that a member takes, and they mean
 the same there: `description`, `name`, `title`, `format`, `deprecated`,
-`keyword`, `keyword_string`, the constraints, `check`, and `skip_null` on a
+`keyword`, `keyword_string`, the constraints, `normalize`, `check`, and `skip_null` on a
 `std::optional` parameter. A parameter with a default argument is optional. The
 input may leave it out, and the call then uses the function's own default:
 
@@ -1200,22 +1590,35 @@ take. It is a `std::optional<Json>`, and it is empty for a tool that returns
 succeeded. A tool that returns `Json` has the output schema `{}`.
 
 Before it encodes a result, the handler checks it as `validate` does, so a tool
-cannot answer with a value that misses a `range`, `multiple_of`, `length`, or
-`items` that its own output schema states, or that a validator rejects. A
+cannot answer with a value that misses a `range`, `multiple_of`, `length`,
+`items` or `properties` bound in its output schema, or that a validator rejects. A
 result that fails is a bug in the tool, which the model cannot fix, so `invoke`
 reports it to the host alone: see **Failures**. A result type with no
 constraints and no validators is not checked, and costs nothing.
 
-**Failures.** `invoke` returns the same `Error` type for three kinds of
-failure. A host tells them apart by `issues` and `model_message`:
+**Failures.** Route a bound call by `error.stage` (an `ErrorStage`).
+A handler may itself return a decode error with a full set of issues.
+The outer stage is still `handler`. Its issues, host message and truncation
+flag remain available, but such issues describe host data, so a `handler` or
+`supplier` error with issues has an empty `model_message`. A refusal from
+`fail` or `tool_error` keeps its model message. Every stage leaves
+`model_message` empty when the caller cannot act on it, so one rule suffices,
+as in `examples/tool_host.cpp`: send it for `arguments`, and for
+`unknown_tool`, `supplier` and `handler` when it is not empty.
 
-| Failure | `issues` | `model_message` |
-|---|---|---|
-| The arguments did not decode, or a validator rejected them. | not empty | describes the issues |
-| The tool refused the call with `fail()`. | empty | the tool's text for the model |
-| The result broke a constraint or failed a validator of its own type, or could not be encoded. This is a host-side bug. | empty | empty |
+| Stage | What failed |
+|---|---|
+| `unknown_tool` | Name lookup in the set. |
+| `arguments` | Parsing, decoding or checking the arguments. |
+| `invalid_default` | Checking an initializer while decoding the arguments. |
+| `supplier` | A context supplier returned a failure. |
+| `handler` | The function or callable returned a failure. |
+| `result_validation` | A constraint or validator rejected the return value. |
+| `result_encoding` | Writing the return value as JSON failed. |
+| `unspecified` | No stage was set, as for an ordinary `Error` built by hand. |
 
-`message` has the host's text. For example:
+Only send `model_message` to the caller, and only when the host permits it.
+`message` can include private details. For example, consider this tool.
 
 ```cpp
 namespace notes {
@@ -1230,31 +1633,19 @@ scrydantic::Result<std::string> read(std::int32_t id) {
 ```
 
 ```text
-arguments     issues  model_message            message
-{"id":"one"}  1       $.id must be an integer  $.id must be an integer
-{"id":0}      0       no note has id 0         notes table has no row 0
-{"id":1}      0                                the value holds a string that is not valid UTF-8, so it cannot be JSON
+arguments     stage            model_message            message
+{"id":"one"}  arguments        $.id must be an integer  $.id must be an integer
+{"id":0}      handler          no note has id 0         notes table has no row 0
+{"id":1}      result_encoding                           the value holds a string that is not valid UTF-8, so it cannot be JSON
 ```
 
-A result that breaks its own constraints fails the third way too, and its
-`message` gives each path in the result and the reason. A tool that returns a
-`Booking` with nine guests fails with:
+Invalid defaults and result failures have no model message. A result that
+breaks its own constraints has a host message with the path and reason,
+for example `result $.guests must be at most 8`.
 
-```text
-result $.guests must be at most 8
-```
-
-The table covers returned errors only. A handler does not catch: an exception
-thrown by the tool, or by a validator that throws although it must not, leaves
-`invoke`, and `ToolSet::invoke` after it, with its type and message intact. A
-host that calls tools for a model catches around the call, or the first tool
-that throws ends the host.
-
-Such a host reports all three, and a thrown exception, as a failed call. It
-returns the model's text for the first two, and logs the third as a failure of
-its own. For a tool that threw, the model gets a fixed message and the log gets
-the exception's text, which was written for a developer and can say what the
-model should not be told:
+Exceptions thrown by tools or suppliers propagate through `invoke`. A host
+can catch around the call and send a fixed failure message. Keep the text
+of an exception in the log too.
 
 ```cpp
 struct Reply { std::string text; bool is_error{}; };
@@ -1272,16 +1663,15 @@ Reply call(const scrydantic::BoundTool<>& tool, scrydantic::Json arguments) {
     return {.text = result->text};
   }
   const scrydantic::Error& error = result.error();
-  if (!error.issues.empty()) {
-    // Bad arguments: the model can correct them and call again.
+  using scrydantic::ErrorStage;
+  if (error.stage == ErrorStage::arguments) {
     return {.text = error.model_message, .is_error = true};
   }
-  if (!error.model_message.empty()) {
-    // The tool refused. `message` can say more than the model is told.
+  if ((error.stage == ErrorStage::supplier || error.stage == ErrorStage::handler) &&
+      !error.model_message.empty()) {
     std::clog << "refused: " << error.message << '\n';
     return {.text = error.model_message, .is_error = true};
   }
-  // The result was not valid, or could not be encoded.
   std::cerr << "tool failed: " << error.message << '\n';
   return {.text = "the tool failed", .is_error = true};
 }
@@ -1290,11 +1680,15 @@ Reply call(const scrydantic::BoundTool<>& tool, scrydantic::Json arguments) {
 A tool may throw a type that does not derive from `std::exception`. A host that
 runs tools it did not write adds `catch (...)`.
 
-`invoke` returns a tool's own `Error` unchanged, so the table holds only when a
-tool refuses with `fail()` and gives the model some text. If a tool returns
-the error from its own `decode` call, it looks like bad arguments. If it calls
-`fail("")`, it looks like a host-side bug. To avoid this, return `fail()` with
-text of your own.
+A custom raw handler that accepts a `JsonView` directly owns its failure
+policy. Scrydantic can identify a text parse failure before calling it.
+Once called, the handler chooses its own stage or leaves it `unspecified`.
+`bind` and `bind_handler` assign the stages for their typed calls.
+
+The new `Error` and `Issue` members have trailing defaults. Short aggregate
+initializers still work. Update structured bindings that list every field
+and rebuild consumers with the matching JSON library. Issue equality
+compares the new fields too.
 
 **Toolboxes.** `bind(std::shared_ptr<T>)` binds the tool member functions of
 an object. Each handler keeps the object alive:
@@ -1415,8 +1809,11 @@ that some uses see and others do not, and a compiler does not have to report
 it.
 
 **Dispatching by name.** `ToolSet<Context>::make(first, ...)` accepts one or more
-vectors of bound tools, in order, so a host can call each tool by name.
-It fails if two tools share a name or if one has no handler.
+bound tools, vectors of tools, or a mix. For example, a host can combine a
+single `make_tool` result with a namespace by calling
+`ToolSet<>::make(std::move(single), scrydantic::bind<^^weather>())`.
+The set preserves listing order and checks every name and handler across
+all groups. It fails if two tools share a name or if one has no handler.
 A name the set does not hold gets a refusal that lists the names it does, which
 `unknown_tool_error(name, known)` builds for a host that keeps its own table:
 
@@ -1433,21 +1830,29 @@ set->tools();                       // every tool, in the order given, to list
 A set does not change once it is made. To add or remove tools, take them back
 with `release()`, which leaves the set empty, and make a new set from them.
 
-**Parsed arguments.** A host usually receives a tool call inside a larger
-message, and parses the message to find the tool's name. Pass the arguments as
-the `JsonView` that you already have. The handler decodes that part of your
-document where it is, so nothing is written out as text and parsed a second
-time:
+**Parsed arguments.** When the host parses a request envelope with `JsonView`,
+pass the arguments subtree directly to `tools.invoke` to avoid re-serializing
+and reparsing:
 
 ```cpp
-auto message = scrydantic::JsonView::parse(
-    R"({"id":7,"call":{"name":"forecast","arguments":{"city":"Oslo","days":2}}})");
-auto call = message->find("call");
-auto arguments = call->find("arguments");
-
-set->invoke(*call->find("name")->string(), *arguments); // by name
-set->find("forecast")->invoke(*arguments);              // one tool
+auto message = scrydantic::JsonView::parse(text);
+if (message && message->kind() == scrydantic::JsonKind::object) {
+  auto name = message->find("name");
+  auto args = message->find("arguments");
+  if (name && name->string() && args && args->kind() == scrydantic::JsonKind::object) {
+    auto answer = tools.invoke(*name->string(), *args);
+    // Handle the result here.
+  }
+}
 ```
+
+A `JsonView` keeps its document alive. Strings read through it borrow
+storage from that document, so keep a view alive while using the name.
+Passing the arguments subtree directly avoids writing it out and parsing
+it again. If all you receive is argument text, pass that text to `invoke`.
+Typed bindings borrow it while decoding and pass owning values to the
+callable. A custom handler taking a `JsonView` can keep a copy of that view,
+even when the caller supplied temporary text.
 
 A view goes wherever `invoke` takes a `Json`: after the context if there is
 one, in a `ToolSet`, and in a `bind_handler` handler. Both calls return the same
@@ -1506,8 +1911,8 @@ tool.invoke(R"({"title":"Fix the lamp"})")->text; // 1
 ```
 
 **Without handlers.** `describe<^^ns>()`, or `describe<Toolbox>()` for a
-class, returns the name, description, input schema, and output schema of each
-tool as compile-time constants, for a manifest that needs no handlers. A
+class, returns each tool's name, description, title, deprecation flag and
+two schemas as compile-time constants for a manifest that needs no handlers. A
 descriptor's `output_schema` is a `std::string_view`, empty for a tool that
 returns no value:
 
@@ -1522,32 +1927,57 @@ result, see [For library authors](#for-library-authors).
 ## Working with raw JSON
 
 - `Json` holds JSON text in its `text` member. Making one does not parse it.
-- `JsonView::parse(text)` parses text into a read-only view, with `kind()`,
-  `find(key)`, `at(index)`, `key_at(index)`, `value_at(index)`, `string()`,
-  `integer()`, `signed_integer()`, `unsigned_integer()`, `number()`,
-  `boolean()`, `source()`, and `to_json()`. `integer()` reads any whole number
-  that fits a `std::int64_t`, negative or non-negative (`signed_integer()` reads
-  only negative whole numbers and `unsigned_integer()` reads non-negative ones).
-  Object keys and values are visited in sorted key order by `key_at(index)` and
-  `value_at(index)`. `source()` returns the value's original slice of the
-  parsed input (without surrounding whitespace), while `to_json()` writes its
-  canonical form. The document holds its own copy of the parsed text, so the
-  input need not outlive the view. `depth()` is how deep the value nests; the
-  parser and the encoder accept at most `max_json_depth`:
+- `JsonView::parse(text)` returns a read-only view. The document holds its own
+  copy of the parsed text. `source()` returns the original slice of the input
+  without surrounding whitespace. `to_json()` writes canonical JSON.
+  `depth()` counts nested arrays and objects, up to `max_json_depth`.
+- `kind()` tells you which representation the parser chose. You can also ask
+  `is_null()`, `is_bool()`, `is_integer()`, `is_number()`, `is_string()`,
+  `is_array()`, or `is_object()`. `empty()` is true for null, an empty string,
+  an empty array or an empty object. Both `0` and `false` are nonempty.
+- `boolean()`, `string()` and `number()` read values of the corresponding kind.
+  `is_number()` and `number()` include integers. `is_integer()` includes both
+  negative whole numbers (`signed_integer()`) and non-negative whole numbers
+  (`unsigned_integer()`). `integer()` reads either kind if it fits in
+  `std::int64_t`. The spellings `-0`, `1.0` and `1e2` parse as doubles.
+- `==` compares values recursively. Array order matters. Objects compare by
+  their decoded keys and final values. Numerically equal values like `-0` and
+  `0`, or `1` and `1.0`, compare equal without rounding large integers to doubles.
+- `elements()` visits array elements in order. `members()` visits object
+  members in sorted key order. Both give an empty range on the wrong kind.
 
   ```cpp
-  auto view = scrydantic::JsonView::parse(R"({"b":-2,"a":5})");
-  for (std::size_t i = 0; i < view->size(); ++i) {
-    auto key = *view->key_at(i);                // "a", then "b"
-    auto value = *view->value_at(i)->integer(); // 5, then -2
+  auto view = scrydantic::JsonView::parse(R"({"b":[-2],"a":[5]})");
+  for (auto [key, values] : view->members()) { // "a", then "b"
+    for (auto value : values.elements()) {
+      auto number = value.integer();          // 5, then -2
+    }
   }
   ```
+
+  A range obtained from a `JsonView` keeps the document alive even when the
+  original view goes away. Each `JsonRef`, key, string and nested range obtained
+  from a `JsonRef` borrows the document. Keep an owning view or the outer range
+  alive while using them.
+- To keep a child independently, call `at(index)`, `find(key)`, `value_at(index)`
+  or `at_pointer(pointer)` on a `JsonView`. Each returns an optional `JsonView`.
+  `key_at(index)` reads the key at the same sorted index as `value_at(index)`.
+  `at_pointer` accepts the RFC 6901 strings produced by `json_pointer`.
+  The empty string selects the root, `/` selects an empty key, and `/a~1b/~0/0`
+  selects the first element under keys `a/b` and `~`. Malformed pointers,
+  missing values and array indexes like `01` or `-` return `std::nullopt`.
+- `view->to_pretty_json()` and `encode_pretty(value)` add line breaks and two
+  spaces per level to canonical output. Pass an indentation width such as
+  `view->to_pretty_json(4)` or `encode_pretty(value, 4)` to change the spacing.
+  Zero keeps the line breaks. Keys, numbers and string escapes have the same
+  spelling as in `to_json()` and `encode()`.
 - `compact_json(text)` returns `text` without the whitespace between its
   tokens, keeping key order, duplicate members, string escapes, and number
   spellings as written, or `std::nullopt` when `text` is not exactly one JSON
-  value. It is `constexpr` and accepts the same inputs as `JsonView::parse` and
+  value. It is `constexpr` and accepts the same inputs as default parsing and
   `is_valid_json`.
-- `is_valid_json(text)` checks text without building a document.
+- `is_valid_json(text)` checks text without allocating or building a document.
+  It and `compact_json` check the JSON grammar and accept repeated keys.
 - `escape_json_string(text)` and `format_json_number(value)` spell a string or
   a number exactly as the encoder does, for JSON built by hand.
 
@@ -1600,6 +2030,27 @@ scrydantic::for_each_field(booking, [](const auto& field, const auto& value) {
   std::println("{} = {}", field.key, value);
 });
 ```
+
+When you only need the final JSON keys and member references,
+`for_each_key_value` skips generating field descriptions and schemas. It
+visits in the same declaration order, including empty optionals. Use
+`keys_v<T>` for just the names in encoded order.
+
+```cpp
+Booking draft{.city = "Oslo", .guests = 2};
+scrydantic::for_each_key_value(draft, [](std::string_view key, auto& value) {
+  if constexpr (std::same_as<decltype(value), std::string&>) {
+    if (key == "city") value = "Lima";
+  }
+});
+auto status = scrydantic::validate(draft);
+```
+
+A writable lvalue gives `for_each_key_value` direct access to its writable
+members. Pass a const object or `std::as_const(draft)` to read only. The
+visitor does no validation, so check the edited object with `validate`.
+With either visitor, keys have static storage and the member references
+last only as long as the members they refer to.
 
 Without an object, use `declaration_order_v<T>` to look up descriptors at
 run time or inspect member types with `template for`.
@@ -1776,6 +2227,22 @@ A function that returns `void` gives a `Status`. A function that returns a
 `Result` gives a `Result` of that `Result`, which keeps the function's failure
 apart from the supplier's. A function that returns an lvalue reference gives a
 `Result` of a `std::reference_wrapper`.
+
+**Encoding a completed call.** A custom executor can use
+`encode_tool_result(value)` on a returned value, `Result<T>` or `Status`.
+For a successful `void` call, use `encode_tool_result()`. The result is a
+`Result<Json>` with the same validation, verbatim JSON handling and failure
+stages as a bound tool. Acknowledgments are `{}`. Keep argument and supplier
+failures separate. With `try_apply`, check the outer result first.
+
+```cpp
+// A function returning T or Result<T>.
+auto applied = scrydantic::try_apply<Function, Context>(context, std::move(args));
+if (!applied) {
+  return std::unexpected(std::move(applied.error())); // supplier
+}
+return scrydantic::encode_tool_result(std::move(*applied));
+```
 
 **Finding your functions.** `annotated_functions_of` is the walk that `bind`
 finds tools with. It skips the templates and namespace aliases in a namespace,

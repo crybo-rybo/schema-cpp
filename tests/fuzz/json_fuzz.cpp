@@ -9,6 +9,7 @@
 //     whole-valued double such as 1.0 may come back as the equal integer 1,
 //     since canonical text spells it that way;
 //   - canonicalization is idempotent: the canonical text writes back as itself;
+//   - pretty output compacts back to that exact canonical text;
 //   - every object's keys are strictly increasing and find() reaches each one;
 //   - quoting the raw input yields a JSON string that, when it parses at all,
 //     holds exactly the input, and always parses when the input is ASCII;
@@ -27,6 +28,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <expected>
 #include <format>
 #include <print>
 #include <scrydantic/detail/json_text.hpp>
@@ -180,7 +182,8 @@ void check_rejection(const json::Rejection& rejection, const std::string_view in
   if (!json::validate(json::quote(input.substr(0, rejection.offset)))) {
     fail("the bytes before a rejection are not valid UTF-8", input);
   }
-  if (json::describe(input, rejection).empty()) {
+  const auto error = json::describe(input, rejection);
+  if (error.description.empty() || error.location.offset != rejection.offset) {
     fail("a rejection has no description", input);
   }
 }
@@ -205,10 +208,26 @@ void check_quoting(const std::string_view input) {
   }
 }
 
+void check_duplicates(const json::Value& original, const json::Value& compacted,
+                      const std::string_view input) {
+  const auto duplicate = original.duplicate_error();
+  if (duplicate.has_value() != compacted.duplicate_error().has_value()) {
+    fail("compaction changed duplicate key detection", input);
+  }
+  if (duplicate && input.substr(duplicate->location.offset, 1) != "\"") {
+    fail("duplicate key location does not point to a quote", input);
+  }
+}
+
 // The canonical text of `document` nests exactly as deep as it does: it stands
 // inside as many open containers as that leaves room for, and no more.
 void check_depth(const json::Value& document, const std::string_view input) {
   const auto canonical = json::write(document);
+  // Zero indentation bounds the output size linearly even for deep inputs.
+  const auto pretty = scrydantic::detail::pretty_json({.text = canonical}, 0);
+  if (scrydantic::compact_json(pretty.text) != canonical) {
+    fail("pretty output changed a JSON token", input);
+  }
   const auto nesting = json::nesting(document);
   if (nesting > json::max_depth) {
     fail("a document nests deeper than the parser accepts", input);
@@ -223,6 +242,23 @@ void check_depth(const json::Value& document, const std::string_view input) {
   }
 }
 
+void check_borrowed(const std::string_view input,
+                    const std::expected<json::Document, json::Rejection>& parsed) {
+  scrydantic::detail::json_input scratch;
+  const auto borrowed = scratch.parse(input);
+  if (borrowed.has_value() != parsed.has_value()) {
+    fail("borrowed parse disagrees with owning parse", input);
+  }
+  if (borrowed) {
+    if (borrowed->source() != parsed->source() ||
+        borrowed->to_json().text != json::write(*parsed)) {
+      fail("borrowed input describes a different tree", input);
+    }
+  } else if (borrowed.error().location.offset != parsed.error().offset) {
+    fail("borrowed and owning parse disagree on the rejected byte", input);
+  }
+}
+
 } // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
@@ -231,6 +267,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
   check_quoting(input);
 
   const auto parsed = json::parse(input);
+  check_borrowed(input, parsed);
   const auto compacted = scrydantic::compact_json(input);
   if (parsed.has_value() != json::validate(input)) {
     fail("validate disagrees with parse", input);
@@ -251,13 +288,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
   if (!reparsed_compact || !same_tree(*parsed, *reparsed_compact)) {
     fail("compacted text describes a different tree", input);
   }
+  check_duplicates(*parsed, *reparsed_compact, input);
   if (scrydantic::compact_json(*compacted) != compacted) {
     fail("compaction is not idempotent", input);
   }
 
   const auto canonical = json::write(*parsed);
   const auto reparsed = json::parse(canonical);
-  if (!reparsed || !json::validate(canonical)) {
+  if (!reparsed || !json::validate(canonical) || reparsed->duplicate_error()) {
     fail("canonical text does not parse", input);
   }
   if (!same_tree(*parsed, *reparsed)) {

@@ -5,6 +5,7 @@
 #include <meta>
 #include <optional>
 #include <scrydantic/annotations.hpp>
+#include <scrydantic/detail/annotation_rules.hpp>
 #include <scrydantic/detail/constraints.hpp>
 #include <scrydantic/detail/json_string.hpp>
 #include <scrydantic/detail/model.hpp>
@@ -34,11 +35,6 @@ consteval std::string_view extra_keyword_name(const std::meta::info annotation) 
     return "scrydantic::keyword_string";
   }
   return {};
-}
-
-consteval bool is_custom_keyword(const std::meta::info annotation) {
-  return annotation_matches(annotation, ^^keyword) ||
-         annotation_matches(annotation, ^^keyword_string);
 }
 
 // Annotations emitting fixed or custom keys that participate in duplicate-key checks.
@@ -114,7 +110,36 @@ consteval std::string_view extra_annotation_key(const std::meta::info annotation
   return keyword_key(annotation);
 }
 
-consteval std::string custom_keyword_problem(const std::meta::info annotation,
+// Earlier models use uniqueItems as a schema-only keyword on vectors, and
+// minProperties or maxProperties on classes. Reserve these keywords only where
+// the codec supplies them itself: on sets, tuples and maps, and propertyNames
+// on a class with an extra map, which uses it to exclude input aliases.
+consteval bool generated_shape_keyword(const std::meta::info entity,
+                                       const std::string_view key) {
+  const bool unique = key == "uniqueItems";
+  const bool positions = key == "prefixItems";
+  const bool count = key == "minProperties" || key == "maxProperties";
+  const bool names = key == "propertyNames";
+  if (!unique && !positions && !count && !names) {
+    return false;
+  }
+  const auto declared = std::meta::is_type(entity) ? entity : value_type_of(entity);
+  auto type = unwrap_transparent(declared, true);
+  if (kind_of(type) == value_kind::optional) {
+    type = unwrap_transparent(element_of(type), true);
+  }
+  if (unique) {
+    return sequence_kind_of(type) == sequence_kind::set;
+  }
+  if (names) {
+    return kind_of(type) == value_kind::aggregate &&
+           extra_field_of(type).member != std::meta::info{};
+  }
+  return kind_of(type) == (positions ? value_kind::tuple : value_kind::map);
+}
+
+consteval std::string custom_keyword_problem(const std::meta::info entity,
+                                             const std::meta::info annotation,
                                              const std::string_view key) {
   const auto shown = "the key \"" + owned_text(key) + "\"";
   if (key.empty()) {
@@ -124,7 +149,8 @@ consteval std::string custom_keyword_problem(const std::meta::info annotation,
     return "carries a scrydantic::keyword with " + shown +
            " whose value is not one JSON value";
   }
-  if (std::ranges::contains(reserved_keywords, key)) {
+  if (std::ranges::contains(reserved_keywords, key) ||
+      generated_shape_keyword(entity, key)) {
     return "carries a keyword annotation with " + shown +
            ", which Scrydantic writes itself; an annotation cannot replace a "
            "generated keyword";
@@ -132,18 +158,19 @@ consteval std::string custom_keyword_problem(const std::meta::info annotation,
   return {};
 }
 
-consteval std::string extra_keywords_problem(const std::meta::info entity) {
-  if (annotation_count(entity, ^^title) > 1) {
+consteval std::string extra_keywords_problem(const annotation_set& annotations) {
+  if (annotations.duplicate<^^title>()) {
     return "has more than one scrydantic::title annotation";
   }
   std::vector<std::string_view> keys{};
-  for (const auto annotation : std::meta::annotations_of(entity)) {
+  for (const auto annotation : annotations.values) {
     if (!is_keyed_extra_annotation(annotation)) {
       continue;
     }
     const auto key = extra_annotation_key(annotation);
     if (is_custom_keyword(annotation)) {
-      if (auto reason = custom_keyword_problem(annotation, key); !reason.empty()) {
+      if (auto reason = custom_keyword_problem(annotations.entity, annotation, key);
+          !reason.empty()) {
         return reason;
       }
     }

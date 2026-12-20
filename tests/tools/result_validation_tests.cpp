@@ -265,6 +265,8 @@ TEST_CASE("a result past max_issues says that the rest were not reported") {
       "result $[63].v must be at least 0\n"
       "further issues past the first 64 were not reported"));
   CHECK(listed.error().issues.empty());
+  CHECK(listed.error().truncated);
+  CHECK(listed.error().stage == scrydantic::ErrorStage::result_validation);
 }
 
 TEST_CASE("a result is checked before it is encoded") {
@@ -330,4 +332,41 @@ TEST_CASE("a result type with nothing to check is encoded as it is") {
   const auto code = named(tools, "code").invoke(json("{}"));
   REQUIRE(code);
   CHECK(code->text == R"({"text":"x1"})");
+}
+
+TEST_CASE("a custom executor encodes results exactly like a bound tool") {
+  using scrydantic::encode_tool_result;
+  using scrydantic::ErrorStage;
+  const auto plain = encode_tool_result(ranged_tools::Ranged{.v = 4});
+  REQUIRE(plain);
+  CHECK(plain->text == R"({"v":4})");
+  const scrydantic::Result<scrydantic::Json> raw{scrydantic::Json{.text = " [ 1 ] "}};
+  const auto verbatim = encode_tool_result(raw);
+  REQUIRE(verbatim);
+  CHECK(verbatim->text == raw->text);
+  const auto ack = encode_tool_result();
+  const auto status = encode_tool_result(scrydantic::Status{});
+  REQUIRE(ack);
+  REQUIRE(status);
+  CHECK(ack->text == "{}");
+  CHECK(status->text == ack->text);
+
+  const auto refused =
+      encode_tool_result(scrydantic::Status{scrydantic::fail("no", "private")});
+  REQUIRE_FALSE(refused);
+  CHECK(refused.error().stage == ErrorStage::handler);
+  CHECK(refused.error().model_message == "no");
+  CHECK(refused.error().message == "private");
+  const auto invalid =
+      encode_tool_result(scrydantic::Result<ranged_tools::Ranged>{ranged_tools::bad()});
+  const auto bound = scrydantic::bind<^^ranged_tools::bad>().front().invoke("{}");
+  REQUIRE_FALSE(invalid);
+  REQUIRE_FALSE(bound);
+  CHECK(invalid.error().stage == ErrorStage::result_validation);
+  CHECK(invalid.error().message == bound.error().message);
+  CHECK(invalid.error().model_message.empty());
+  const auto malformed = encode_tool_result(scrydantic::Json{.text = "{"});
+  REQUIRE_FALSE(malformed);
+  CHECK(malformed.error().stage == ErrorStage::result_encoding);
+  CHECK(malformed.error().model_message.empty());
 }

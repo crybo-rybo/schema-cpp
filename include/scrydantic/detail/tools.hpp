@@ -9,6 +9,7 @@
 #include <meta>
 #include <optional>
 #include <scrydantic/annotations.hpp>
+#include <scrydantic/detail/annotation_rules.hpp>
 #include <scrydantic/detail/constraints.hpp>
 #include <scrydantic/detail/failure.hpp>
 #include <scrydantic/detail/json_text.hpp>
@@ -21,6 +22,7 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 // Consteval model for bound functions and tools; binding.hpp emits runtime handlers.
@@ -282,12 +284,16 @@ template <typename Binding> inline constexpr bool is_bound_v = true;
 template <std::meta::info Diagnostic>
 inline constexpr bool is_bound_v<unbound_function<Diagnostic>> = false;
 
-// Records TU-accumulated tool name/description in mangling.
-template <typename Binding, std::meta::info Name, std::meta::info Description>
+// Capture the catalog metadata in the type. Declarations visible in another
+// translation unit may carry different annotations on this same function.
+template <typename Binding, std::meta::info Name, std::meta::info Description,
+          std::meta::info Title, bool Deprecated>
 struct bound_tool {
   using binding = Binding;
   static constexpr std::string_view name = constant_text_v<Name>;
   static constexpr std::string_view description = constant_text_v<Description>;
+  static constexpr std::string_view title = constant_text_v<Title>;
+  static constexpr bool deprecated = Deprecated;
 };
 
 // Records ordered bound_tool set in mangling as TU-visible declarations can differ.
@@ -374,11 +380,11 @@ consteval std::string entity_name(const std::meta::info entity) {
   return own;
 }
 
-consteval std::string key_annotation_problem(const std::meta::info function) {
-  if (has_annotation(function, ^^flatten_t)) {
+consteval std::string key_annotation_problem(const annotation_set& annotations) {
+  if (annotations.has<^^flatten_t>()) {
     return "carries scrydantic::flatten, which applies to data members";
   }
-  if (has_annotation(function, ^^rename_all)) {
+  if (annotations.has<^^rename_all>()) {
     return "carries scrydantic::rename_all, which applies to classes and enums; a "
            "tool's arguments keep the names of its parameters";
   }
@@ -386,8 +392,8 @@ consteval std::string key_annotation_problem(const std::meta::info function) {
 }
 
 consteval std::string
-tool_misplaced_annotation_problem(const std::meta::info function) {
-  for (const auto annotation : std::meta::annotations_of(function)) {
+tool_misplaced_annotation_problem(const annotation_set& annotations) {
+  if (const auto annotation = annotations.misplaced; annotation != std::meta::info{}) {
     if (is_constraint(annotation)) {
       return "carries " + owned_text(constraint_name(annotation)) +
              ", which applies to data members";
@@ -410,35 +416,37 @@ tool_misplaced_annotation_problem(const std::meta::info function) {
       return "carries " + owned_text(name) +
              ", which applies to data members and classes";
     }
+    return "carries " + own_annotation_name(annotation) +
+           ", which does not apply to functions";
   }
-  return {};
+  return extra_keywords_problem(annotations);
 }
 
 consteval std::string tool_annotation_problem(const std::meta::info function) {
-  if (annotation_count(function, ^^tool) > 1) {
+  const annotation_set annotations{function, on_tool};
+  if (annotations.duplicate<^^tool>()) {
     return "has more than one scrydantic::tool annotation";
   }
-  if (annotation_count(function, ^^name) > 1) {
+  if (annotations.duplicate<^^name>()) {
     return "has more than one scrydantic::name annotation";
   }
-  if (has_annotation(function, ^^description) || has_class_annotation(function) ||
-      has_annotation(function, ^^skip_null_t) ||
-      has_annotation(function, ^^emit_null_t)) {
+  if (annotations.has<^^description>() || annotations.has_class_annotation() ||
+      annotations.has<^^skip_null_t>() || annotations.has<^^emit_null_t>()) {
     return "carries a codec annotation (description, tag, tag_key, default_tag, "
            "skip_null, emit_null, or ignore_unknown), which applies to data members "
            "or classes; a tool's description is its scrydantic::tool text";
   }
-  if (auto reason = key_annotation_problem(function); !reason.empty()) {
+  if (auto reason = key_annotation_problem(annotations); !reason.empty()) {
     return reason;
   }
-  if (auto reason = tool_misplaced_annotation_problem(function); !reason.empty()) {
+  if (auto reason = tool_misplaced_annotation_problem(annotations); !reason.empty()) {
     return reason;
   }
-  if (!has_annotation(function, ^^name) && !std::meta::has_identifier(function)) {
+  if (!annotations.has<^^name>() && !std::meta::has_identifier(function)) {
     return "has no identifier to name the tool after; give it a "
            "scrydantic::name annotation";
   }
-  return annotation_text_problem(function);
+  return annotation_text_problem(annotations);
 }
 
 consteval std::string explicit_object_problem(const std::meta::info function,
@@ -657,15 +665,19 @@ consteval std::string supplied_order_problem(const std::meta::info function,
 consteval std::string
 parameter_keys_problem(const std::vector<std::meta::info>& values,
                        const std::vector<std::size_t>& positions) {
-  for (std::size_t left = 0; left < values.size(); ++left) {
-    for (std::size_t right = left + 1; right < values.size(); ++right) {
-      const auto key = json_key_of(values[left]);
-      if (key == json_key_of(values[right])) {
-        return "has " + parameter_label(values[left], positions[left]) + " and " +
-               parameter_label(values[right], positions[right]) +
-               ", which both map to the JSON key \"" + owned_text(key) + "\"";
-      }
+  const auto keys = accepted_keys(values, std::identity{});
+  if (const auto conflict =
+          first_duplicate(keys, [](const input_key& entry) { return entry.key; })) {
+    const auto left = keys[conflict.left].slot;
+    const auto right = keys[conflict.right].slot;
+    const auto key = owned_text(keys[conflict.left].key);
+    if (left == right) {
+      return "has " + parameter_label(values[left], positions[left]) +
+             " accepting the JSON key \"" + key + "\" more than once";
     }
+    return "has " + parameter_label(values[left], positions[left]) + " and " +
+           parameter_label(values[right], positions[right]) +
+           ", which both map to the JSON key \"" + key + "\"";
   }
   return {};
 }
@@ -678,6 +690,30 @@ consteval std::string unsupplied_note(const std::meta::info parameter,
   }
   return ", and " + display(supplier_of(type, context)) +
          " is not defined, so the context does not supply it";
+}
+
+// Annotations that shape a data member's place in an object, which a
+// parameter, always one argument under one key, does not have.
+consteval std::string_view
+member_annotation_problem(const annotation_set& annotations) {
+  if (annotations.has<^^flatten_t>()) {
+    return "carries scrydantic::flatten, which applies to data members; a "
+           "parameter is one argument under one key";
+  }
+  if (annotations.has<^^emit_null_t>()) {
+    return "carries scrydantic::emit_null, which undoes a class's skip_null for "
+           "one member; a parameter list has no skip_null to undo";
+  }
+  if (annotations.has<^^skip_t>()) {
+    return "carries scrydantic::skip, which applies to data members; every "
+           "parameter is an argument, so supply internal state from the "
+           "context instead";
+  }
+  if (annotations.has<^^extra_t>()) {
+    return "carries scrydantic::extra, which applies to data members; collect "
+           "extension properties in a member of an argument struct";
+  }
+  return {};
 }
 
 consteval std::string arguments_problem(const std::meta::info function,
@@ -698,17 +734,11 @@ consteval std::string arguments_problem(const std::meta::info function,
       return "has the unnamed " + label +
              "; an argument synthesized from a parameter is named after it";
     }
-    if (has_annotation(values[index], ^^flatten_t)) {
-      return "has " + label +
-             ": carries scrydantic::flatten, which applies to data members; a "
-             "parameter is one argument under one key";
+    const annotation_set annotations{values[index], on_parameter};
+    if (const auto reason = member_annotation_problem(annotations); !reason.empty()) {
+      return "has " + label + ": " + reason;
     }
-    if (has_annotation(values[index], ^^emit_null_t)) {
-      return "has " + label +
-             ": carries scrydantic::emit_null, which undoes a class's skip_null for "
-             "one member; a parameter list has no skip_null to undo";
-    }
-    if (has_annotation(values[index], ^^default_on_error_t) &&
+    if (annotations.has<^^default_on_error_t>() &&
         std::meta::has_default_argument(values[index])) {
       return "has " + label +
              ": carries scrydantic::default_on_error and has a default argument; "
@@ -716,12 +746,12 @@ consteval std::string arguments_problem(const std::meta::info function,
              "so use an argument struct or a scrydantic::skip_null std::optional "
              "parameter";
     }
-    const auto reason = parameter_value_problem(values[index]);
+    const auto reason = parameter_value_problem(annotations);
     if (!reason.empty()) {
       return "has " + label + ": " + reason + unsupplied_note(values[index], context);
     }
     if (std::meta::has_default_argument(values[index]) &&
-        has_annotation(values[index], ^^skip_null_t)) {
+        annotations.has<^^skip_null_t>()) {
       return "has " + label +
              ": carries scrydantic::skip_null and has a default argument; each says "
              "what an argument left out is, so keep the default argument alone";
@@ -731,11 +761,11 @@ consteval std::string arguments_problem(const std::meta::info function,
     return reason;
   }
   // Check merged $defs name collisions across all synthesized parameters.
-  std::vector<schema_node> held{};
+  schema_graph graph{};
   for (const auto value : values) {
-    append_held_nodes(held, std::meta::type_of(value));
+    graph.add(std::meta::type_of(value));
   }
-  const auto reason = definition_names_problem(recursive_nodes(std::move(held), {}));
+  const auto reason = definition_names_problem(graph.recursive_nodes());
   return reason.empty() ? std::string{} : "has, among its parameters, " + reason;
 }
 
@@ -937,11 +967,13 @@ consteval std::meta::info bound_function_of(const std::meta::info declared,
 
 consteval std::meta::info bound_tool_of(const std::meta::info function,
                                         const std::meta::info context) {
-  return std::meta::substitute(^^bound_tool,
-                               {
-                                   bound_function_of(function, context),
-                                   constant_text(tool_name_of(function)),
-                                   constant_text(tool_description_of(function))});
+  return std::meta::substitute(
+      ^^bound_tool,
+      {
+          bound_function_of(function, context), constant_text(tool_name_of(function)),
+          constant_text(tool_description_of(function)),
+          constant_text(annotated_text(function, ^^title).value_or("")),
+          std::meta::reflect_constant(has_annotation(function, ^^deprecated_t))});
 }
 
 consteval std::meta::info tool_set_of(const std::vector<std::meta::info>& functions,
@@ -988,8 +1020,11 @@ consteval std::string_view toolbox_diagnostic() {
   return unsatisfied(display(^^Type), "Toolbox", toolbox_problem(^^Type, ^^Context));
 }
 
-// Type-erased handler holding either a JsonView-taking or raw-Json-taking callable.
+// Typed bindings borrow nodes synchronously. Custom view handlers may retain a
+// JsonView, so their text calls always build a shared, owning document.
 template <typename... Leading> class tool_handler {
+  using node_function =
+      std::move_only_function<Result<Json>(Leading..., json_node) const>;
   using view_function =
       std::move_only_function<Result<Json>(Leading..., const JsonView&) const>;
   using text_function = std::move_only_function<Result<Json>(Leading..., Json) const>;
@@ -998,20 +1033,35 @@ public:
   tool_handler() noexcept = default;
   tool_handler(std::nullptr_t) noexcept {}
 
+  template <typename Handler>
+  tool_handler(std::in_place_type_t<json_node>, Handler&& handler)
+      : function_{std::in_place_type<node_function>, std::forward<Handler>(handler)} {}
+
   // Excludes tool_handler itself so copy attempts hit the deleted copy constructor.
   template <typename Handler>
     requires(!std::same_as<std::remove_cvref_t<Handler>, tool_handler> &&
              std::constructible_from<view_function, Handler>)
-  tool_handler(Handler&& handler) : view_{std::forward<Handler>(handler)} {}
+  tool_handler(Handler&& handler)
+      : function_{std::in_place_type<view_function>, std::forward<Handler>(handler)} {}
 
   template <typename Handler>
     requires(!std::same_as<std::remove_cvref_t<Handler>, tool_handler> &&
              !std::constructible_from<view_function, Handler> &&
              std::constructible_from<text_function, Handler>)
-  tool_handler(Handler&& handler) : text_{std::forward<Handler>(handler)} {}
+  tool_handler(Handler&& handler)
+      : function_{std::in_place_type<text_function>, std::forward<Handler>(handler)} {}
 
   [[nodiscard]] explicit operator bool() const noexcept {
-    return static_cast<bool>(view_) || static_cast<bool>(text_);
+    return std::visit(
+        [](const auto& handler) {
+          if constexpr (std::same_as<std::remove_cvref_t<decltype(handler)>,
+                                     std::monostate>) {
+            return false;
+          } else {
+            return static_cast<bool>(handler);
+          }
+        },
+        function_);
   }
 
   [[nodiscard]] friend bool operator==(const tool_handler& handler,
@@ -1021,10 +1071,14 @@ public:
 
   [[nodiscard]] Result<Json> operator()(Leading... leading,
                                         const JsonView& arguments) const {
-    if (view_) {
-      return view_(leading..., arguments);
+    if (const auto* typed = std::get_if<node_function>(&function_)) {
+      return (*typed)(leading..., json_node{arguments});
     }
-    return text_(leading..., Json{.text = std::string{arguments.source()}});
+    if (const auto* view = std::get_if<view_function>(&function_)) {
+      return (*view)(leading..., arguments);
+    }
+    return std::get<text_function>(function_)(
+        leading..., Json{.text = std::string{arguments.source()}});
   }
 
   // Templated on Text so braced `{"..."}` selects the Json overload unambiguously.
@@ -1032,15 +1086,15 @@ public:
   [[nodiscard]] Result<Json> operator()(Leading... leading,
                                         const Text& arguments) const {
     const std::string_view text{arguments};
-    if (text_) {
-      return text_(leading..., Json{.text = std::string{text}});
+    if (const auto* raw = std::get_if<text_function>(&function_)) {
+      return (*raw)(leading..., Json{.text = std::string{text}});
     }
     return call_text_on_view(leading..., text);
   }
 
   [[nodiscard]] Result<Json> operator()(Leading... leading, Json arguments) const {
-    if (text_) {
-      return text_(leading..., std::move(arguments));
+    if (const auto* raw = std::get_if<text_function>(&function_)) {
+      return (*raw)(leading..., std::move(arguments));
     }
     return call_text_on_view(leading..., std::string_view{arguments.text});
   }
@@ -1048,16 +1102,21 @@ public:
 private:
   [[nodiscard]] Result<Json> call_text_on_view(Leading... leading,
                                                const std::string_view arguments) const {
-    const auto view = json_node::parse(arguments);
-    if (!view) {
-      return std::unexpected(
-          invalid_json_error("tool arguments are not valid JSON", view.error()));
+    const auto call = [&](const auto& handler, const auto& parsed) -> Result<Json> {
+      if (!parsed) {
+        return argument_failure(
+            invalid_json_error("tool arguments are not valid JSON", parsed.error()));
+      }
+      return handler(leading..., *parsed);
+    };
+    if (const auto* typed = std::get_if<node_function>(&function_)) {
+      json_input input;
+      return call(*typed, input.parse(arguments));
     }
-    return view_(leading..., *view);
+    return call(std::get<view_function>(function_), json_node::parse(arguments));
   }
 
-  view_function view_{};
-  text_function text_{};
+  std::variant<std::monostate, node_function, view_function, text_function> function_{};
 };
 
 // Trait instead of conditional_t so `const void&` is never formed.

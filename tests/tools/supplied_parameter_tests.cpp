@@ -798,10 +798,18 @@ TEST_CASE("a supplier that refuses ends the call before the function runs") {
     const Session session{.user = "bob", .trace = &trace};
     const auto refused = tools[0].invoke(session, json(R"({"name":"q3"})"));
     REQUIRE_FALSE(refused);
+    CHECK(refused.error().stage == scrydantic::ErrorStage::supplier);
     CHECK(refused.error().message == "caller bob is no administrator");
     CHECK(refused.error().model_message == "only an administrator may do this");
     CHECK(refused.error().issues.empty());
     CHECK(trace == "a");
+    const auto view = scrydantic::JsonView::parse(R"({"name":"q3"})");
+    REQUIRE(view);
+    const auto parsed = tools[0].invoke(session, *view);
+    REQUIRE_FALSE(parsed);
+    CHECK(parsed.error().stage == scrydantic::ErrorStage::supplier);
+    CHECK(parsed.error().message == refused.error().message);
+    CHECK(trace == "aa");
   }
 
   SECTION("a later supplier refuses after an earlier one supplied") {
@@ -879,14 +887,21 @@ TEST_CASE("try_apply() returns a supplier's refusal") {
       ada, decoded<^^guarded_tools::halve, Session>(R"({"count":8})"));
   REQUIRE(halved);
   CHECK(*halved == 4);
+  const auto encoded = scrydantic::encode_tool_result(*halved);
+  REQUIRE(encoded);
+  CHECK(encoded->text == "4");
   const auto odd = scrydantic::try_apply<^^guarded_tools::halve, Session>(
       ada, decoded<^^guarded_tools::halve, Session>(R"({"count":7})"));
   REQUIRE(odd);
   REQUIRE_FALSE(*odd);
   CHECK(odd->error().model_message == "count is odd");
+  const auto failed = scrydantic::encode_tool_result(*odd);
+  REQUIRE_FALSE(failed);
+  CHECK(failed.error().stage == scrydantic::ErrorStage::handler);
   const auto denied = scrydantic::try_apply<^^guarded_tools::halve, Session>(
       bob, decoded<^^guarded_tools::halve, Session>(R"({"count":8})"));
   REQUIRE_FALSE(denied);
+  CHECK(denied.error().stage == scrydantic::ErrorStage::supplier);
   CHECK(denied.error().model_message == "only an administrator may do this");
 
   // A reference comes back as a reference_wrapper.

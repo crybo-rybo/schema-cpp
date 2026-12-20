@@ -1,11 +1,17 @@
 #pragma once
 
+#include <concepts>
 #include <meta>
 #include <optional>
 #include <scrydantic/annotations.hpp>
 #include <scrydantic/detail/meta.hpp>
 #include <scrydantic/detail/model.hpp>
+#include <scrydantic/detail/validate.hpp>
+#include <scrydantic/error.hpp>
+#include <scrydantic/json.hpp>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace scrydantic::detail {
@@ -60,17 +66,74 @@ template <typename Model> struct synthesized_patch {
   }
 };
 
-template <typename Model, typename Patch>
-constexpr void replace_members(Model& candidate, const Patch& changes) {
-  template for (constexpr std::meta::info member : declared_members_v<Patch>) {
+template <typename Value>
+constexpr bool same_patch_value(const Value& before, const Value& after) {
+  if constexpr (std::same_as<Value, Json>) {
+    return before.text == after.text;
+  } else if constexpr (std::equality_comparable<Value>) {
+    return before == after;
+  } else {
+    static_assert(false,
+                  "scrydantic::diff requires equality-comparable replacement values");
+  }
+}
+
+template <typename Model>
+constexpr void copy_differences(const Model& before, const Model& after,
+                                patch_type<Model>& changes) {
+  template for (constexpr std::meta::info member :
+                declared_members_v<patch_type<Model>>) {
     constexpr auto original = patch_source(member);
-    const auto& change = changes.[:member:];
+    const auto& previous = before.[:original:];
+    const auto& next = after.[:original:];
+    using Value = std::remove_cvref_t<decltype(next)>;
+    auto& field = changes.[:member:];
     if constexpr (is_flattened(member)) {
-      replace_members(candidate.[:original:], change);
-    } else if (change) {
-      candidate.[:original:] = *change;
+      detail::copy_differences(previous, next, field);
+    } else if constexpr (!std::is_copy_constructible_v<Value>) {
+      static_assert(false,
+                    "scrydantic::diff requires copy-constructible replacement values");
+    } else if (!detail::same_patch_value(previous, next)) {
+      field.emplace(next);
     }
   }
+}
+
+template <typename Model, typename Patch>
+constexpr void replace_members(Model& candidate, Patch&& changes) {
+  using Plain = std::remove_cvref_t<Patch>;
+  template for (constexpr std::meta::info member : declared_members_v<Plain>) {
+    constexpr auto original = patch_source(member);
+    auto& change = changes.[:member:];
+    if constexpr (is_flattened(member)) {
+      detail::replace_members(candidate.[:original:], std::forward_like<Patch>(change));
+    } else if (change) {
+      candidate.[:original:] = std::forward_like<Patch>(*change);
+    }
+  }
+}
+
+template <typename Model, typename Patch>
+[[nodiscard]] constexpr Status apply_changes(Model& value, Patch&& changes) {
+  if constexpr (has_checks_v<Model>) {
+    // An adapter's conversion can reject a value, so an adapted field makes a
+    // model checked even when it declares no constraints.
+    static_assert(std::is_copy_constructible_v<Model>,
+                  "scrydantic::apply_patch checks a copy of the model before "
+                  "committing it, so applying a patch to a model with checks, "
+                  "including any adapted field, requires copy construction");
+    if constexpr (std::is_copy_constructible_v<Model>) {
+      Model candidate = value;
+      detail::replace_members(candidate, std::forward<Patch>(changes));
+      if (auto status = detail::validate_root(candidate); !status) {
+        return status;
+      }
+      value = std::move(candidate);
+    }
+  } else {
+    detail::replace_members(value, std::forward<Patch>(changes));
+  }
+  return {};
 }
 
 } // namespace scrydantic::detail

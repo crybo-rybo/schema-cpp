@@ -60,7 +60,9 @@ TEST_CASE("failures other than decoding carry no issues") {
   const auto parsed = scrydantic::JsonView::parse(scrydantic::Json{.text = "{"});
   REQUIRE_FALSE(parsed);
   CHECK(parsed.error().issues.empty());
+  CHECK(parsed.error().location == scrydantic::JsonLocation{1, 1, 2});
   CHECK(scrydantic::tool_error("not today").issues.empty());
+  CHECK_FALSE(scrydantic::tool_error("not today").location);
 }
 
 TEST_CASE("rejection tells the host the model's text unless it is given its own") {
@@ -92,4 +94,14 @@ TEST_CASE("rejection and tool_error build the same error from the same text") {
     CHECK(rejected.model_message == refused.model_message);
     CHECK(rejected.issues == refused.issues);
   }
+}
+
+TEST_CASE("json_pointer formats the string form of RFC 6901 from path segments") {
+  CHECK(scrydantic::json_pointer(Path{}) == "");
+  CHECK(scrydantic::json_pointer(Path{""}) == "/");
+  CHECK(scrydantic::json_pointer(Path{"a/b~c", 2UZ}) == "/a~1b~0c/2");
+  CHECK(scrydantic::json_pointer(Path{"~1/~0", "", "01", 0UZ}) == "/~01~1~00//01/0");
+  CHECK(scrydantic::json_pointer(Path{"a.b", "星", "\"%# "}) == "/a.b/星/\"%# ");
+  CHECK(scrydantic::json_pointer(Path{std::numeric_limits<std::size_t>::max()}) ==
+        "/" + std::to_string(std::numeric_limits<std::size_t>::max()));
 }

@@ -5,10 +5,12 @@
 
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <scrydantic/detail/json_text.hpp>
 #include <scrydantic/json.hpp>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace scrydantic {
 
@@ -33,16 +35,31 @@ json_validity check_json(const std::string_view input,
 
 json_validity append_canonical_json(std::string& output, const std::string_view text,
                                     const std::size_t depth) {
-  const auto document = json::parse(text);
+  // Unescaped strings and keys borrow text until the writer finishes.
+  json_input input;
+  const auto document = input.parse(text);
   if (!document) {
     return json_validity::invalid;
   }
-  // Measured on the document, not while reading the text: the text may nest
-  // deeper in a member that a later one of the same key replaces.
-  if (depth + json::nesting(*document) > max_json_depth) {
+  const std::less<const char*> less{};
+  if (!less(text.data(), output.data()) &&
+      less(text.data(), output.data() + output.size())) [[unlikely]] {
+    std::string buffer;
+    const auto validity = document->append_canonical(buffer, depth);
+    output.append(buffer);
+    return validity;
+  }
+  return document->append_canonical(output, depth);
+}
+
+json_validity json_node::append_canonical(std::string& output,
+                                          const std::size_t depth) const {
+  // Only the surviving members contribute to the output depth. Duplicates
+  // that were discarded can be deeper than the canonical value.
+  if (depth + json::nesting(*value_) > max_json_depth) {
     return json_validity::too_deep;
   }
-  json::write(*document, output);
+  json::write(*value_, output);
   return json_validity::valid;
 }
 
@@ -56,6 +73,72 @@ void append_canonical_json_number(std::string& output, const double value) {
     return;
   }
   json::append_double(output, value);
+}
+
+namespace {
+
+// The input comes from one of the canonical writers. Skip quoted spans
+// without interpreting escapes or changing the spelling of any token.
+[[nodiscard]] std::size_t closing_quote(const std::string_view text,
+                                        std::size_t index) noexcept {
+  for (++index; index < text.size() && text[index] != '"'; ++index) {
+    if (text[index] == '\\') {
+      ++index;
+    }
+  }
+  return index;
+}
+
+} // namespace
+
+Json pretty_json(Json compact, const std::size_t indent) {
+  const std::string_view text = compact.text;
+  if (text.size() <= 2 || (text.front() != '[' && text.front() != '{')) {
+    return compact;
+  }
+  std::string output;
+  output.reserve(text.size());
+  std::string line{"\n"};
+  std::size_t first = 0;
+  const auto copy_to = [&](const std::size_t end) {
+    output.append(text.substr(first, end - first));
+    first = end;
+  };
+  for (std::size_t index = 0; index < text.size(); ++index) {
+    switch (text[index]) {
+    case '"':
+      index = closing_quote(text, index);
+      break;
+    case '[':
+    case '{':
+      if (text[index + 1] == ']' || text[index + 1] == '}') {
+        ++index;
+        break;
+      }
+      copy_to(index + 1);
+      line.append(indent, ' ');
+      output.append(line);
+      break;
+    case ']':
+    case '}':
+      copy_to(index);
+      line.resize(line.size() - indent);
+      output.append(line);
+      break;
+    case ',':
+      copy_to(index + 1);
+      output.append(line);
+      break;
+    case ':':
+      copy_to(index + 1);
+      output.push_back(' ');
+      break;
+    default:
+      break;
+    }
+  }
+  copy_to(text.size());
+  return Json{.text = std::move(output)};
 }
 
 } // namespace scrydantic::detail

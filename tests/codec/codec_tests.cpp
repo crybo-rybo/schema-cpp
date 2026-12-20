@@ -9,10 +9,13 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <flat_map>
 #include <inplace_vector>
 #include <limits>
+#include <map>
 #include <memory>
 #include <memory_resource>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <scrydantic/annotations.hpp>
@@ -20,6 +23,7 @@
 #include <scrydantic/diagnostics.hpp>
 #include <scrydantic/error.hpp>
 #include <scrydantic/json.hpp>
+#include <scrydantic/tools.hpp>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -1372,7 +1376,8 @@ TEST_CASE("decoding reports every issue in an object, in declaration order") {
   CHECK(decoded.error().issues ==
         Issues{
             {.kind = IssueKind::unknown_member,
-             .reason = R"(contains unknown member "extra")"},
+             .reason = R"(contains unknown member "extra")",
+             .unknown_key = "extra"},
             {.kind = IssueKind::wrong_type,
              .path = {"name"},
              .reason = "must be a string"},
@@ -1401,9 +1406,11 @@ TEST_CASE("decoding reports every issue in an object, in declaration order") {
   REQUIRE_FALSE(sparse);
   CHECK(sparse.error().issues == Issues{
                                      {.kind = IssueKind::unknown_member,
-                                      .reason = R"(contains unknown member "a")"},
+                                      .reason = R"(contains unknown member "a")",
+                                      .unknown_key = "a"},
                                      {.kind = IssueKind::unknown_member,
-                                      .reason = R"(contains unknown member "b")"},
+                                      .reason = R"(contains unknown member "b")",
+                                      .unknown_key = "b"},
                                      {.kind = IssueKind::missing_member,
                                       .path = {"name"},
                                       .reason = "is a required member"},
@@ -1573,7 +1580,8 @@ TEST_CASE("a variant reports its alternative's issues, or one issue for its tag"
         Issues{
             {.kind = IssueKind::unknown_member,
              .path = {"shapes", 0UZ},
-             .reason = R"(contains unknown member "side")"},
+             .reason = R"(contains unknown member "side")",
+             .unknown_key = "side"},
             {.kind = IssueKind::wrong_type,
              .path = {"shapes", 0UZ, "radius"},
              .reason = "must be a number"},
@@ -1620,6 +1628,7 @@ TEST_CASE("text that is not JSON is one issue at the root") {
       decode_text<Account>("{\n  \"name\": \"Zo\xC3\xAB\" \"age\": 3\n}");
   REQUIRE_FALSE(decoded);
   const std::string where = "expected ',' or '}' at line 2, column 17";
+  CHECK(decoded.error().location == scrydantic::JsonLocation{19, 2, 17});
   CHECK(decoded.error().issues == Issues{{.kind = IssueKind::invalid_json,
                                           .reason = "is not valid JSON: " + where}});
   CHECK(decoded.error().message == "JSON text is not valid JSON: " + where);
@@ -1703,7 +1712,8 @@ TEST_CASE("paths quote keys that are not identifiers") {
   REQUIRE_FALSE(decoded);
   CHECK(decoded.error().issues == Issues{
                                       {.kind = IssueKind::unknown_member,
-                                       .reason = R"(contains unknown member "x.y")"},
+                                       .reason = R"(contains unknown member "x.y")",
+                                       .unknown_key = "x.y"},
                                       {.kind = IssueKind::wrong_type,
                                        .path = {"content-type"},
                                        .reason = "must be a string"},
@@ -1741,6 +1751,7 @@ TEST_CASE("decoding reports at most max_issues issues, then says it stopped") {
     const auto& error = decoded.error();
     const std::size_t reported = std::min(count, scrydantic::max_issues);
     REQUIRE(error.issues.size() == reported);
+    CHECK(error.truncated == (count > scrydantic::max_issues));
     for (std::size_t index = 0; index < reported; ++index) {
       CHECK(error.issues[index] == scrydantic::Issue{.kind = IssueKind::wrong_type,
                                                      .path = {"values", index},
@@ -1796,7 +1807,8 @@ TEST_CASE("an issue past max_issues stops the whole decode") {
   REQUIRE(crowded.error().issues.size() == scrydantic::max_issues);
   CHECK(crowded.error().issues.back() ==
         scrydantic::Issue{.kind = IssueKind::unknown_member,
-                          .reason = R"(contains unknown member "k163")"});
+                          .reason = R"(contains unknown member "k163")",
+                          .unknown_key = "k163"});
   CHECK(crowded.error().message.ends_with("\n$ contains unknown member \"k163\"\n" +
                                           std::string{stopped_line}));
 }
@@ -2048,6 +2060,18 @@ struct Endless {
   std::indirect<Endless> next;
 };
 
+// Decoding constructs skipped state too, so an eager edge through it is a cycle.
+struct SkippedEndless {
+  [[= scrydantic::skip]] std::indirect<SkippedEndless> next{};
+  int value{};
+};
+
+struct SkippedLazy {
+  [[= scrydantic::skip]] std::optional<std::indirect<SkippedLazy>> next{};
+  [[= scrydantic::skip]] std::shared_ptr<std::mutex> lock{};
+  int value{};
+};
+
 struct Pong;
 
 struct Ping {
@@ -2249,6 +2273,16 @@ static_assert(scrydantic::SupportedValue<std::indirect<recursive::Chain>>);
 
 static_assert(!scrydantic::SupportedValue<recursive::Endless>);
 static_assert(!scrydantic::Encodable<recursive::Endless>);
+static_assert(!scrydantic::Decodable<recursive::SkippedEndless>);
+static_assert(scrydantic::Encodable<recursive::SkippedEndless>);
+static_assert(scrydantic::Decodable<recursive::SkippedLazy>);
+static_assert(scrydantic::SupportedValue<recursive::SkippedLazy>);
+static_assert(
+    mentions(scrydantic::decodable_diagnostic<recursive::SkippedEndless>(),
+             "recursive::SkippedEndless::next: recursive::SkippedEndless contains "
+             "itself through no std::optional, std::vector, or variant alternative "
+             "after the first, so default-constructing it, as decoding does, never "
+             "ends"));
 static_assert(!scrydantic::SupportedValue<recursive::Ping>);
 static_assert(!scrydantic::SupportedValue<recursive::Halves>);
 // Encoding builds nothing, so a variant to encode may hold its later alternative.
@@ -2717,4 +2751,327 @@ TEST_CASE("whatever the encoders write, the parser reads") {
   // Both outcomes are common, so the loop tests what it means to.
   CHECK(tally.accepted > 2000);
   CHECK(tally.refused > 2000);
+}
+
+TEST_CASE("unknown member issues retain decoded keys and point to the owning object") {
+  struct Renamed {
+    [[= scrydantic::name{"token"}]] int id{};
+  };
+  struct Record {
+    [[= scrydantic::flatten]] Renamed joined;
+  };
+  struct Request {
+    [[= scrydantic::name{"a/b~c"}]] std::vector<Record> rows;
+  };
+  const auto error = [] {
+    auto view = scrydantic::JsonView::parse(
+        R"({"a/b~c":[{},{"":0,"id":1,"a\u0000.\"/~星":2,"token":"bad"}]})");
+    REQUIRE(view);
+    auto failed = scrydantic::decode<Request>(*view);
+    REQUIRE_FALSE(failed);
+    return failed.error();
+  }();
+  REQUIRE(error.issues.size() == 4);
+  CHECK(error.issues[0].unknown_key == "");
+  CHECK(error.issues[1].unknown_key == std::string{"a\0.\"/~星", 9});
+  CHECK(error.issues[2].unknown_key == "id");
+  for (const auto& issue : error.issues) {
+    if (issue.kind == scrydantic::IssueKind::unknown_member) {
+      REQUIRE(issue.unknown_key.has_value());
+      CHECK(scrydantic::json_pointer(issue.path) == "/a~1b~0c/1");
+      CHECK(issue.reason == "contains unknown member " +
+                                scrydantic::escape_json_string(*issue.unknown_key));
+    } else {
+      CHECK_FALSE(issue.unknown_key);
+      CHECK(scrydantic::json_pointer(issue.path) == "/a~1b~0c/1/token");
+    }
+  }
+}
+
+namespace protocol_literals {
+using scrydantic::literal;
+using Version = literal<"2.0">;
+using Revision = literal<2>;
+using Enabled = literal<true>;
+
+struct Request {
+  Version jsonrpc;
+  Revision revision{};
+  Enabled enabled{};
+};
+
+static_assert(Version::value == "2.0" && Revision::value == 2 && Enabled::value);
+static_assert(scrydantic::schema_v<Version> == R"({"const":"2.0","type":"string"})");
+static_assert(scrydantic::schema_v<Revision> == R"({"const":2,"type":"integer"})");
+static_assert(scrydantic::schema_v<Enabled> == R"({"const":true,"type":"boolean"})");
+static_assert(
+    scrydantic::schema_v<Request> ==
+    R"({"additionalProperties":false,"properties":{"enabled":{"const":true,"default":true,"type":"boolean"},"jsonrpc":{"const":"2.0","type":"string"},"revision":{"const":2,"default":2,"type":"integer"}},"required":["jsonrpc"],"type":"object"})");
+static_assert(!scrydantic::SupportedValue<std::variant<Version, std::string>>);
+
+[[= scrydantic::tool{"Check the request"}]] inline Enabled check(Request) { return {}; }
+} // namespace protocol_literals
+
+TEST_CASE("literals round trip at roots, variants, patches and tools") {
+  using namespace protocol_literals;
+  const auto check_rt = []<typename T>(const std::string_view expected) {
+    CHECK(scrydantic::encode(T{})->text == expected);
+    CHECK(scrydantic::decode<T>(expected));
+    CHECK(scrydantic::validate(T{}));
+  };
+  check_rt.template operator()<Version>(R"("2.0")");
+  check_rt.template operator()<Revision>("2");
+  check_rt.template operator()<Enabled>("true");
+  check_rt.template operator()<literal<false>>("false");
+  check_rt.template operator()<literal<"">>(R"("")");
+  check_rt.template operator()<literal<"a\n\"b">>(R"("a\n\"b")");
+  check_rt.template operator()<literal<std::numeric_limits<std::int64_t>::min()>>(
+      "-9223372036854775808");
+  check_rt.template operator()<literal<std::numeric_limits<std::uint64_t>::max()>>(
+      "18446744073709551615");
+  CHECK_FALSE(scrydantic::decode<Revision>("3"));
+  CHECK_FALSE(scrydantic::decode<Enabled>("false"));
+  CHECK_FALSE(scrydantic::decode<Enabled>("1"));
+  CHECK_FALSE(scrydantic::decode<Version>("2"));
+
+  using Choice = std::variant<Enabled, Revision, Version>;
+  CHECK(scrydantic::decode<Choice>(R"("2.0")"));
+  CHECK(scrydantic::decode<Choice>("2"));
+  CHECK(scrydantic::decode<Choice>("true"));
+  CHECK_FALSE(scrydantic::decode<Choice>("1"));
+
+  const auto tools = scrydantic::bind<^^protocol_literals::check>();
+  REQUIRE(tools.size() == 1);
+  CHECK(tools[0].input_schema.text == scrydantic::schema_v<Request>);
+  CHECK(tools[0].output_schema->text == scrydantic::schema_v<Enabled>);
+  CHECK(tools[0].invoke(R"({"jsonrpc":"2.0"})")->text == "true");
+  const auto rejected = tools[0].invoke(R"({"jsonrpc":"1.0"})");
+  REQUIRE_FALSE(rejected);
+  CHECK(rejected.error().message == R"($.jsonrpc must equal "2.0")");
+  CHECK(rejected.error().issues[0].kind == scrydantic::IssueKind::violated_constraint);
+  CHECK_FALSE(scrydantic::decode<scrydantic::patch_t<Request>>(R"({"revision":3})"));
+  CHECK(scrydantic::decode<scrydantic::patch_t<Request>>(R"({"revision":2})"));
+}
+
+TEST_CASE("a literal reports a wrong type or a different constant consistently") {
+  using namespace protocol_literals;
+  const auto expect = [](const auto& decoded, const scrydantic::IssueKind kind,
+                         const std::string_view message) {
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error().issues.size() == 1);
+    CHECK(decoded.error().issues[0].kind == kind);
+    CHECK(decoded.error().message == message);
+  };
+  using enum scrydantic::IssueKind;
+  expect(scrydantic::decode<Version>("2"), wrong_type, "$ must be a string");
+  expect(scrydantic::decode<Version>(R"("1.0")"), violated_constraint,
+         R"($ must equal "2.0")");
+  expect(scrydantic::decode<Revision>(R"("2")"), wrong_type, "$ must be an integer");
+  expect(scrydantic::decode<Revision>("2.5"), wrong_type, "$ must be an integer");
+  expect(scrydantic::decode<Revision>("3"), violated_constraint, "$ must equal 2");
+  expect(scrydantic::decode<Enabled>("1"), wrong_type, "$ must be a boolean");
+  expect(scrydantic::decode<Enabled>("false"), violated_constraint,
+         "$ must equal true");
+
+  // The C++ width of the constant never shows through as a range limit.
+  using Short = literal<std::int16_t{2}>;
+  expect(scrydantic::decode<Short>("70000"), violated_constraint, "$ must equal 2");
+  expect(scrydantic::decode<Revision>("5000000000"), violated_constraint,
+         "$ must equal 2");
+  expect(scrydantic::decode<Revision>("-18446744073709551615"), wrong_type,
+         "$ must be an integer");
+  expect(scrydantic::decode<literal<std::numeric_limits<std::uint64_t>::max()>>("-1"),
+         violated_constraint, "$ must equal 18446744073709551615");
+
+  constexpr scrydantic::DecodeOptions coerce{.coerce_scalars = true};
+  CHECK(scrydantic::decode<Revision>(R"("2")", coerce));
+  CHECK(scrydantic::decode<Short>(R"("2")", coerce));
+  expect(scrydantic::decode<Short>(R"("70000")", coerce), violated_constraint,
+         "$ must equal 2");
+  expect(scrydantic::decode<Short>(R"("x")", coerce), wrong_type,
+         "$ must be an integer");
+}
+
+TEST_CASE("an integer literal beside a floating alternative falls back on any other "
+          "integer") {
+  using namespace protocol_literals;
+  using Choice = std::variant<Revision, double>;
+  static_assert(scrydantic::SupportedValue<Choice>);
+  const auto exact = scrydantic::decode<Choice>("2");
+  REQUIRE(exact);
+  CHECK(std::holds_alternative<Revision>(*exact));
+  const auto fraction = scrydantic::decode<Choice>("2.5");
+  REQUIRE(fraction);
+  CHECK(*exact != *fraction);
+  CHECK(std::get<double>(*fraction) == 2.5);
+  const auto other = scrydantic::decode<Choice>("3");
+  REQUIRE(other);
+  CHECK(std::get<double>(*other) == 3.0);
+  const auto huge = scrydantic::decode<Choice>("18446744073709551615");
+  REQUIRE(huge);
+  CHECK(std::holds_alternative<double>(*huge));
+
+  constexpr scrydantic::DecodeOptions coerce{.coerce_scalars = true};
+  const auto quoted = scrydantic::decode<Choice>(R"("2")", coerce);
+  REQUIRE(quoted);
+  CHECK(std::holds_alternative<Revision>(*quoted));
+  const auto quoted_other = scrydantic::decode<Choice>(R"("3")", coerce);
+  REQUIRE(quoted_other);
+  CHECK(std::get<double>(*quoted_other) == 3.0);
+  CHECK_FALSE(scrydantic::decode<Choice>(R"("2")"));
+
+  // Without a floating alternative, a different integer is still rejected.
+  using Exact = std::variant<Revision, Version>;
+  CHECK_FALSE(scrydantic::decode<Exact>("3"));
+}
+
+namespace encode_into_cases {
+struct Event {
+  std::string label;
+  scrydantic::Json payload;
+};
+struct[[ = scrydantic::skip_null, = scrydantic::tag{"event"} ]] SparseEvent {
+  std::optional<int> a;
+  std::optional<int> z;
+};
+struct DeepNode {
+  std::optional<std::indirect<DeepNode>> next{};
+};
+} // namespace encode_into_cases
+
+TEST_CASE("encode_pretty indents canonical model and raw JSON output") {
+  using encode_into_cases::Event;
+  const Event event{.label = "Ada", .payload = {.text = R"({"z":[],"a":1.50})"}};
+  const auto pretty = scrydantic::encode_pretty(event);
+  REQUIRE(pretty);
+  CHECK(pretty->text == "{\n  \"label\": \"Ada\",\n  \"payload\": {\n    \"a\": 1.5,\n "
+                        "   \"z\": []\n  }\n}");
+  CHECK(scrydantic::compact_json(pretty->text) == scrydantic::encode(event)->text);
+  CHECK(scrydantic::encode_pretty(std::vector{1, 2}, 4)->text == "[\n    1,\n    2\n]");
+  CHECK(scrydantic::encode_pretty(Event{.label = "", .payload = {.text = "{"}})
+            .error()
+            .message == "$.payload is not valid JSON");
+}
+
+TEST_CASE("encode_into preserves spellings, tag placement and error rollback") {
+  using namespace encode_into_cases;
+  const Event event{.label = "Ada", .payload = {.text = R"({"z":[],"a":1.50})"}};
+
+  std::string buffer{"["};
+  buffer.reserve(256);
+  const auto capacity = buffer.capacity();
+  REQUIRE(scrydantic::encode_into(event, buffer));
+  buffer += ',';
+  REQUIRE(scrydantic::encode_verbatim_into(event, buffer));
+  buffer += ']';
+  CHECK(buffer == "[" + scrydantic::encode(event)->text + "," +
+                      scrydantic::encode_verbatim(event)->text + "]");
+  buffer.clear();
+  REQUIRE(scrydantic::encode_into(event, buffer));
+  CHECK(buffer == scrydantic::encode(event)->text);
+  CHECK(buffer.capacity() == capacity);
+
+  struct SparseCase {
+    SparseEvent value;
+    std::string_view plain;
+    std::string_view tagged;
+  };
+  for (const auto& [sparse, plain, tagged] : {
+           SparseCase{{}, "{}", R"({"type":"event"})"},
+           SparseCase{{1, {}}, R"({"a":1})", R"({"a":1,"type":"event"})"},
+           SparseCase{{{}, 2}, R"({"z":2})", R"({"type":"event","z":2})"},
+           SparseCase{{1, 2}, R"({"a":1,"z":2})", R"({"a":1,"type":"event","z":2})"},
+       }) {
+    buffer.clear();
+    REQUIRE(scrydantic::encode_into(sparse, buffer));
+    CHECK(buffer == plain);
+    buffer.clear();
+    REQUIRE(scrydantic::encode_into(std::variant<SparseEvent>{sparse}, buffer));
+    CHECK(buffer == tagged);
+  }
+
+  const auto check_rollback = [](const auto& value, const std::string_view message) {
+    for (const bool verbatim : {false, true}) {
+      std::string out{"prefix"};
+      const auto status = verbatim ? scrydantic::encode_verbatim_into(value, out)
+                                   : scrydantic::encode_into(value, out);
+      REQUIRE_FALSE(status);
+      CHECK(out == "prefix");
+      CHECK(status.error().message == message);
+      CHECK(status.error().model_message.empty());
+    }
+  };
+  check_rollback(
+      std::map<std::string, std::vector<double>>{
+          {"scores", {1, 2, std::numeric_limits<double>::quiet_NaN()}}},
+      "$.scores[2] must be finite");
+  check_rollback(
+      std::vector<std::string>{std::string(128, 'a'), "\xff"},
+      "the value holds a string that is not valid UTF-8, so it cannot be JSON");
+  check_rollback(Event{.label = "e", .payload = {.text = "[42"}},
+                 "$.payload is not valid JSON");
+  const auto depth = scrydantic::max_json_depth;
+  check_rollback(
+      Event{.label = "e",
+            .payload = {.text = std::string(depth, '[') + std::string(depth, ']')}},
+      "the value nests arrays and objects more than 256 deep, so it cannot be JSON");
+  DeepNode tree{};
+  std::string path{"$"};
+  for (std::size_t i = 0; i < depth; ++i) {
+    tree = DeepNode{.next = std::indirect{std::move(tree)}};
+    path += ".next";
+  }
+  check_rollback(tree, path + " is an array or object nested more than 256 deep, so "
+                              "the value cannot be JSON");
+}
+
+TEST_CASE("encode_into handles aliased strings, views and raw JSON buffers") {
+  using encode_into_cases::Event;
+  std::string self{"short"};
+  REQUIRE(scrydantic::encode_into(self, self));
+  CHECK(self == R"(short"short")");
+  Event aliased{.label = std::string(100, 'x'), .payload = {.text = "[ 1 ]"}};
+  const auto expected_alias =
+      aliased.payload.text + scrydantic::encode_verbatim(aliased)->text;
+  REQUIRE(scrydantic::encode_verbatim_into(aliased, aliased.payload.text));
+  CHECK(aliased.payload.text == expected_alias);
+  struct Borrowed {
+    std::string first;
+    std::vector<std::optional<std::string_view>> last;
+  };
+  std::string buf(64, 'a');
+  const Borrowed borrowed{.first = std::string(128, 'x'),
+                          .last = {std::string_view{buf}.substr(3, 42)}};
+  const auto appended = buf + scrydantic::encode(borrowed)->text;
+  REQUIRE(scrydantic::encode_into(borrowed, buf));
+  CHECK(buf == appended);
+  struct[[= scrydantic::transparent]] Label {
+    std::string_view text;
+  };
+  std::string name{"Ada"};
+  REQUIRE(scrydantic::encode_into(std::map<std::string, Label>{{"label", Label{name}}},
+                                  name));
+  CHECK(name == R"(Ada{"label":"Ada"})");
+  // A flat map's key storage survives the move, so a caller can still hold
+  // the destination as a reference to one of its keys.
+  for (const auto verbatim : {false, true}) {
+    std::vector<std::string> keys{"x"};
+    auto& key = keys.front();
+    std::flat_map<std::string, int> keyed(std::sorted_unique, std::move(keys),
+                                          std::vector<int>{1});
+    REQUIRE(std::addressof(keyed.keys().front()) == std::addressof(key));
+    const auto separate = verbatim ? scrydantic::encode_verbatim(keyed)->text
+                                   : scrydantic::encode(keyed)->text;
+    const auto prefixed = key + separate;
+    const auto status = verbatim ? scrydantic::encode_verbatim_into(keyed, key)
+                                 : scrydantic::encode_into(keyed, key);
+    REQUIRE(status);
+    CHECK(key == prefixed);
+    CHECK(key == R"(x{"x":1})");
+  }
+  scrydantic::Json bad_alias{.text = "[1"};
+  const auto bad_status = scrydantic::encode_into(bad_alias, bad_alias.text);
+  REQUIRE_FALSE(bad_status);
+  CHECK(bad_alias.text == "[1");
+  CHECK(bad_status.error().message == "$ is not valid JSON");
 }

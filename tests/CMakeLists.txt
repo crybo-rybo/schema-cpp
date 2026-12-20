@@ -139,10 +139,13 @@ set_tests_properties(
 find_package(Threads REQUIRED)
 add_executable(
   scrydantic_tests
+  codec/adapter_tests.cpp
   codec/codec_boundary_tests.cpp
   codec/codec_tests.cpp
   codec/coercion_tests.cpp
+  codec/compact_schema_tests.cpp
   codec/constraint_tests.cpp
+  codec/container_tests.cpp
   codec/default_on_error_tests.cpp
   codec/enumerator_name_tests.cpp
   codec/enumerator_title_tests.cpp
@@ -151,8 +154,11 @@ add_executable(
   codec/json_schema_tests.cpp
   codec/kind_variant_tests.cpp
   codec/map_tests.cpp
+  codec/member_mapping_tests.cpp
   codec/member_validator_tests.cpp
+  codec/normalization_tests.cpp
   codec/number_spelling_tests.cpp
+  codec/patch_tests.cpp
   codec/rename_all_tests.cpp
   codec/schema_annotation_tests.cpp
   codec/schema_default_tests.cpp

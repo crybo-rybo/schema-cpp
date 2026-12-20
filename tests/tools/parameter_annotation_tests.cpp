@@ -6,9 +6,11 @@
 #include "mentions.hpp"
 
 #include <algorithm>
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <meta>
 #include <optional>
@@ -162,7 +164,34 @@ int crossed_range([[= scrydantic::range{.min = 10, .max = 1}]] int level);
   return query + page.title;
 }
 
+[[= scrydantic::tool{"Skip"}]] inline int
+    skipped_param([[= scrydantic::skip]] int x = 1) {
+  return x;
+}
+[[= scrydantic::tool{"Extra"}]] inline std::size_t
+    extra_param([[= scrydantic::extra]] std::map<std::string, int> rest) {
+  return rest.size();
+}
+
 } // namespace invalid_parameters
+
+// A function's own rename_all never renames its arguments, so the diagnostic
+// and the synthesized arguments agree on each key.
+namespace renamed_function {
+[[= scrydantic::rename_all{scrydantic::camel_case}]] inline int
+    sum(int first_arg, [[= scrydantic::alias{"first_arg"}]] int other) {
+  return first_arg + other;
+}
+[[= scrydantic::rename_all{scrydantic::camel_case}]] inline int pair(int a_b, int aB) {
+  return a_b + aB;
+}
+} // namespace renamed_function
+
+static_assert(mentions(scrydantic::arguments_diagnostic<^^renamed_function::sum>(),
+                       "which both map to the JSON key \"first_arg\""));
+static_assert(scrydantic::arguments_diagnostic<^^renamed_function::pair>().empty());
+static_assert(scrydantic::keys_v<scrydantic::arguments_t<^^renamed_function::pair>> ==
+              std::array<std::string_view, 2>{"aB", "a_b"});
 
 namespace {
 
@@ -231,6 +260,19 @@ static_assert(
     mentions(scrydantic::tools_diagnostic<^^invalid_parameters::flattened_param>(),
              "carries scrydantic::flatten, which applies to data members; a parameter "
              "is one argument under one key"));
+
+// A data-member annotation on a parameter names the public spelling and the
+// reason it cannot apply, never an internal tag type.
+static_assert(
+    mentions(scrydantic::tools_diagnostic<^^invalid_parameters::skipped_param>(),
+             "carries scrydantic::skip, which applies to data members; every "
+             "parameter is an argument"));
+static_assert(
+    mentions(scrydantic::tools_diagnostic<^^invalid_parameters::extra_param>(),
+             "carries scrydantic::extra, which applies to data members; collect "
+             "extension properties in a member of an argument struct"));
+static_assert(!mentions(
+    scrydantic::tools_diagnostic<^^invalid_parameters::skipped_param>(), "_t"));
 
 TEST_CASE("a parameter's description and range are in the schema and checked") {
   const auto tools = scrydantic::bind<^^catalog::search>();
