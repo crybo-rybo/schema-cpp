@@ -23,6 +23,15 @@ consteval std::string own_annotation_name(const std::meta::info annotation) {
                                                  : type));
 }
 
+// The spelling a user writes: `scrydantic::skip` for a `skip_t` annotation.
+consteval std::string public_annotation_name(const std::meta::info annotation) {
+  auto name = own_annotation_name(annotation);
+  if (name.ends_with("_t")) {
+    name.resize(name.size() - 2);
+  }
+  return name;
+}
+
 enum annotation_target : unsigned {
   on_member = 1,
   on_parameter = 2,

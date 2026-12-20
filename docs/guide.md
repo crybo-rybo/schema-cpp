@@ -696,9 +696,11 @@ default member initializer on the flattened member makes every field under it
 optional.
 
 The member must be an aggregate itself, not a `std::optional` or a
-`std::indirect` of one. It cannot carry `name`, `description`, `check`, or
-`default_on_error`, because it has no key or value of its own, and two fields of
-one object cannot share a key.
+`std::indirect` of one. It cannot carry any other Scrydantic annotation, such
+as `name`, `description`, `title`, `format`, `deprecated`, a keyword, `check`,
+or `default_on_error`, because it has no key, value or schema node of its own.
+Annotate the flattened class or its fields instead. Two fields of one object
+cannot share a key.
 
 **Transparent wrappers.** `transparent` turns a single-member struct into a
 reusable, type-safe domain type without wrapping its JSON in an object:
