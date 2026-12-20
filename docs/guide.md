@@ -530,9 +530,10 @@ The compiler reads the value from a default-constructed object of the class.
 Where it cannot, the schema has no `default` for the member and is otherwise the
 same:
 
-- An initializer of the class is not a constant expression, such as a call to a
-  function that is not `constexpr`. Then no member of that class has a
-  `default`.
+- If the compiler cannot build the class at compile time, **all** its members
+  lose their schema defaults. This happens when an initializer calls a
+  non-`constexpr` function or, on libstdc++ 16, even with an empty
+  `std::inplace_vector<std::string, 10>`. Decoding still uses the initializers.
 - `encode` would refuse the value (a NaN, an enum value that is not an
   enumerator, a string that is not UTF-8), or the member is a `Json`.
 - The value is a `float` that is not exactly a decimal of six digits or fewer,
@@ -907,10 +908,12 @@ Constraints bound a member in its schema and in decoding at the same time:
 | `items{.min, .max}` | `std::vector`, `std::inplace_vector` | `minItems`, `maxItems` |
 | `pattern{"..."}` | `std::string` | `pattern` |
 
-`std::inplace_vector<std::string, 10> keywords` gives the schema
-`"maxItems":10` on its own. An `items` annotation can tighten that limit.
-A minimum above capacity is a compile error. Decoding an array over capacity
-reports `wrong_size` at the array before decoding its elements.
+`std::inplace_vector<int, 10> scores` gives the schema `"maxItems":10`.
+An `items` maximum below capacity tightens that limit. A larger maximum has
+no effect. A minimum above capacity is a compile error. Decoding an array
+over capacity reports `wrong_size` at the array before decoding its elements.
+With string elements, see the libstdc++ 16 limitation on defaults in
+[Schemas](#schemas).
 
 On a `std::optional` member, a constraint applies to the value when there is
 one. `pattern` is written to the schema only. Decoding does not check it,
@@ -1582,10 +1585,14 @@ scrydantic::for_each_field(booking, [](const auto& field, const auto& value) {
 });
 ```
 
-To work with the declarations alone, index through `declaration_order_v<T>`
-at run time or with `template for`:
+Without an object, use `declaration_order_v<T>` to look up descriptors at
+run time or inspect member types with `template for`.
 
 ```cpp
+for (const std::size_t index : scrydantic::declaration_order_v<Booking>) {
+  std::println("{}", scrydantic::fields_v<Booking>[index].key);
+}
+
 template for (constexpr std::size_t index :
               scrydantic::declaration_order_v<Booking>) {
   constexpr std::meta::info member = scrydantic::field_members_v<Booking>[index];
