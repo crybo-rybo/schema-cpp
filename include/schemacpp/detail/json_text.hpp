@@ -34,6 +34,8 @@ enum class json_validity : std::uint8_t {
 // Appends `text` as a canonical JSON string; returns false (unchanged) if not UTF-8.
 [[nodiscard]] bool append_utf8_json_string(std::string& output, std::string_view text);
 
+inline constexpr json::Value null_json_value{};
+
 // Borrowed handle to a parsed Value; avoids JsonView's two atomic ref-count ops per
 // node. A pointer to a stack value is valid for the lifetime of that value.
 // A document node needs a live owner. A default-constructed handle is empty.
@@ -50,8 +52,14 @@ public:
     return value_->duplicate_error();
   }
 
-  // Default-constructed view yields null.
-  explicit json_node(const JsonView& view) noexcept;
+  // Default-constructed view or empty ref yields null.
+  explicit json_node(const JsonView& view) noexcept
+      : value_{view.value_ == nullptr ? &null_json_value
+                                      : static_cast<const json::Value*>(view.value_)} {}
+
+  explicit json_node(const JsonRef ref) noexcept
+      : value_{ref.value_ == nullptr ? &null_json_value
+                                     : static_cast<const json::Value*>(ref.value_)} {}
 
   [[nodiscard]] explicit operator bool() const noexcept { return value_ != nullptr; }
 
@@ -79,6 +87,9 @@ public:
   [[nodiscard]] Json to_json() const;
   [[nodiscard]] json_validity append_canonical(std::string& output,
                                                std::size_t depth) const;
+
+  [[nodiscard]] json::Array elements() const noexcept { return value_->elements(); }
+  [[nodiscard]] json::Object members() const noexcept { return value_->members(); }
 
   [[nodiscard]] json_node at(const std::size_t index) const noexcept {
     return json_node{&value_->elements()[index]};

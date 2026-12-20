@@ -206,6 +206,23 @@ std::optional<JsonRef> JsonRef::at(const std::size_t index) const noexcept {
   return element(index);
 }
 
+std::optional<std::string_view>
+JsonRef::key_at(const std::size_t index) const noexcept {
+  const auto entries = node(value_).members();
+  if (index >= entries.size()) {
+    return std::nullopt;
+  }
+  return entries[index].key;
+}
+
+std::optional<JsonRef> JsonRef::value_at(const std::size_t index) const noexcept {
+  const auto entries = node(value_).members();
+  if (index >= entries.size()) {
+    return std::nullopt;
+  }
+  return JsonRef{&entries[index].value};
+}
+
 std::optional<JsonRef> JsonRef::find(const std::string_view name) const noexcept {
   const auto* found = node(value_).find(name);
   if (found == nullptr) {
@@ -262,18 +279,11 @@ std::optional<JsonView> JsonView::at(const std::size_t index) const noexcept {
 
 std::optional<std::string_view>
 JsonView::key_at(const std::size_t index) const noexcept {
-  const auto entries = node(value_).members();
-  if (index >= entries.size()) {
-    return std::nullopt;
-  }
-  return entries[index].key;
+  return ref().key_at(index);
 }
 
 std::optional<JsonView> JsonView::value_at(const std::size_t index) const noexcept {
-  if (index >= node(value_).members().size()) {
-    return std::nullopt;
-  }
-  return own(ref().member(index).second);
+  return own(ref().value_at(index));
 }
 
 std::optional<JsonView> JsonView::find(const std::string_view name) const noexcept {
@@ -294,6 +304,15 @@ Json JsonRef::to_json() const {
   return Json{.text = detail::json::write(node(value_))};
 }
 
+void JsonRef::to_json_into(std::string& output) const {
+  const Value& target = node(value_);
+  if (output.empty() &&
+      (target.kind() == JsonKind::array || target.kind() == JsonKind::object)) {
+    output.reserve(target.source().size());
+  }
+  detail::json::write(target, output);
+}
+
 Json JsonRef::to_pretty_json(const std::size_t indent) const {
   return detail::pretty_json(to_json(), indent);
 }
@@ -307,8 +326,6 @@ std::string escape_json_string(const std::string_view value) {
 }
 
 namespace detail {
-
-json_node::json_node(const JsonView& view) noexcept : value_{&node(view.value_)} {}
 
 Json json_node::to_json() const { return Json{.text = json::write(*value_)}; }
 

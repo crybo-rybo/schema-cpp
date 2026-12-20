@@ -661,3 +661,20 @@ TEST_CASE("a borrowed node outlives the view it came from while another view liv
   CHECK((node && node.kind() == schemacpp::JsonKind::array && node.size() == 1 &&
          node.at(0).string() == "kept"));
 }
+
+TEST_CASE("json_node wraps JsonRef and exposes contiguous element/member spans") {
+  const auto document = JsonView::parse(R"({"a":[10,20],"b":{"k":"v"}})");
+  REQUIRE(document);
+  const core::json_node root{*document};
+  REQUIRE(root.members().size() == 2);
+  CHECK(root.members()[0].key == "a");
+  CHECK(root.members()[1].key == "b");
+
+  const auto members = document->members();
+  const auto [first_key, first_ref] = *members.begin();
+  CHECK(first_key == "a");
+  const core::json_node from_ref{first_ref};
+  REQUIRE(from_ref.elements().size() == 2);
+  CHECK(from_ref.elements()[0].unsigned_integer() == 10U);
+  CHECK(from_ref.elements()[1].unsigned_integer() == 20U);
+}
