@@ -71,12 +71,17 @@ bound[0].invoke(R"({"a":2,"b":3})")->text;  // "5"
   `default_on_error` with fallback logging). Declarative constraints (`range`,
   `multiple_of`, `length`, `items`, `properties`), decode-time
   `normalize`, and custom validators (`check<&fn>`, `[[= validator]]`,
-  standalone `validate()`). Canonical JSON encoding (`encode`, `encode_pretty`,
-  `encode_into`, `encode_checked`) and `encode_verbatim`. Multi-error JSONPath
-  and RFC 6901 JSON Pointer diagnostics with optional `DecodeOptions` coercion
-  (`coerce_scalars`, `coerce_structures`, `reject_duplicate_keys`,
-  `validate_defaults`) for query strings, forms, env vars, CLI args, or
-  stringified LLM payloads.
+  standalone `validate()`). Multi-error JSONPath and RFC 6901 JSON Pointer
+  diagnostics. Use [`DecodeOptions`](docs/guide.md#decoding-and-errors) to
+  coerce stringified values (`coerce_scalars`, `coerce_structures`), reject
+  duplicate keys (`reject_duplicate_keys`), or check defaults (`validate_defaults`).
+  For complete snapshots, `require_all_members` requires explicit keys even
+  for defaulted members. Use `canonicalize_json` to store embedded `Json` in
+  canonical form.
+  Pass [`EncodeOptions`](docs/guide.md#encoding) to `encode`, `encode_into`, or
+  `encode_checked` to write canonical floating-point numbers while preserving
+  embedded `Json` byte for byte. Use `encode_pretty` for indented output or
+  `encode_verbatim` for shortest round-trip numbers and verbatim payloads.
 - **Compile-Time JSON Schema:** `schema_v<T>` and `input_schema_v<Args>` as
   `constexpr std::string_view`, including `$defs` / `$ref` for recursive types,
   optional `SchemaMode::compact` reference sharing, `anyOf` / `oneOf`,
@@ -104,6 +109,9 @@ bound[0].invoke(R"({"a":2,"b":3})")->text;  // "5"
   and a standalone C++23 JSON core (`schemacpp::json`, `<schemacpp/json.hpp>`)
   with a strict parser, `JsonView`, RFC 6901 JSON Pointers, `constexpr`
   `compact_json`, `is_valid_json`, and canonical or pretty formatting.
+  The `constexpr` predicate `is_valid_utf8` checks raw text without allocating.
+  Inspect `Error::json_error` for a `JsonErrorKind` such as `invalid_utf8` or
+  `duplicate_key`.
 
 **[Read the guide](docs/guide.md)** for full documentation. See
 [`examples/configuration.cpp`](examples/configuration.cpp) for a model and
@@ -117,10 +125,6 @@ for a complete multi-tool host.
 
 ## Add it to your project
 
-v0.9.0 is the first release under the schemacpp name. If you're upgrading,
-use `<schemacpp/schemacpp.hpp>` and the `schemacpp` namespace. Build options
-and version macros now use the `SCHEMACPP_` prefix.
-
 With FetchContent:
 
 ```cmake
@@ -128,19 +132,28 @@ include(FetchContent)
 FetchContent_Declare(
   schemacpp
   GIT_REPOSITORY https://github.com/crybo-rybo/schemacpp.git
-  GIT_TAG v0.9.0
+  GIT_TAG v0.10.0
 )
 FetchContent_MakeAvailable(schemacpp)
 target_link_libraries(my_app PRIVATE schemacpp::schemacpp)
 ```
 
 Or install it (`cmake --install build/dev --prefix <prefix>`) and use
-`find_package(schemacpp 0.9 CONFIG REQUIRED)`.
+`find_package(schemacpp 0.10 CONFIG REQUIRED)`.
 
 The `schemacpp::schemacpp` target turns on C++26 and `-freflection` for you.
 For a C++23 target that only needs JSON, link `schemacpp::json` instead. It
 still needs GCC 16.2 or newer, like the rest of the package.
 schemacpp is pre-1.0, so minor releases may change the API.
+
+**Upgrading from v0.9.x.** The new codec options preserve the existing defaults.
+Rebuild consumers with the matching JSON library. If you use structured
+bindings for `Error` or `DecodeOptions`, include the new trailing fields.
+When taking the address of [an overloaded encoder](docs/guide.md#encoding),
+specify the function pointer type.
+
+For versions before the v0.9.0 rename, see the
+[migration table](https://github.com/crybo-rybo/schemacpp/releases/tag/v0.9.0).
 
 ## Build and test
 
