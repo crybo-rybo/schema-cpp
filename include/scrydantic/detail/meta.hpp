@@ -77,9 +77,20 @@ definition_names_problem(const std::vector<schema_node>& definitions) {
   return {};
 }
 
-consteval std::string annotation_text_problem(const annotation_set& annotations) {
+// Decoding checks the texts that spell input keys, since a name or alias that
+// is not UTF-8 can never match. Encoding fails only when it writes such a key.
+// The schema family checks every text it writes.
+consteval std::string annotation_text_problem(const annotation_set& annotations,
+                                              const bool keys_only = false) {
   for (const auto annotation : annotations.values) {
-    if (is_custom_keyword(annotation)) {
+    if (keys_only) {
+      for (const auto text : {(^^name), (^^alias)}) {
+        if (annotation_matches(annotation, text) &&
+            !is_utf8(annotation_text(annotation))) {
+          return own_annotation_name(annotation) + " contains invalid UTF-8";
+        }
+      }
+    } else if (is_custom_keyword(annotation)) {
       if (!is_utf8(keyword_key(annotation)) ||
           (annotation_matches(annotation, ^^keyword_string) &&
            !is_utf8(keyword_text(annotation, ^^keyword_value_v)))) {
@@ -379,8 +390,14 @@ private:
   }
 
   consteval std::string schema_text_problem(const annotation_set& annotations) const {
-    return family_ == value_family::supported ? annotation_text_problem(annotations)
-                                              : std::string{};
+    switch (family_) {
+    case value_family::supported:
+      return annotation_text_problem(annotations);
+    case value_family::decodable:
+      return annotation_text_problem(annotations, true);
+    default:
+      return {};
+    }
   }
 
   consteval std::string
