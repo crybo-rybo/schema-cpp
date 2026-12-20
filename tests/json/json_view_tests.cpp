@@ -1,18 +1,193 @@
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <ranges>
 #include <scrydantic/error.hpp>
 #include <scrydantic/json.hpp>
 #include <string>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 
 namespace {
 
 using scrydantic::JsonKind;
 using scrydantic::JsonView;
 
+template <typename Range>
+concept TemporaryIterator = requires(Range range) { std::move(range).begin(); };
+
+[[nodiscard]] JsonView parsed_view(const std::string_view text) {
+  const auto parsed = JsonView::parse(text);
+  REQUIRE(parsed);
+  return *parsed;
+}
+
 } // namespace
+
+TEST_CASE("JSON predicates distinguish kinds, empty containers and scalar values") {
+  CHECK(JsonView{}.is_null());
+  CHECK(JsonView{}.empty());
+  CHECK(parsed_view("false").is_bool());
+  CHECK(parsed_view("-1").is_integer());
+  CHECK(parsed_view("18446744073709551615").is_integer());
+  CHECK_FALSE(parsed_view("1.0").is_integer());
+  CHECK_FALSE(parsed_view("false").is_number());
+  CHECK(parsed_view(R"("a")").is_string());
+  CHECK(parsed_view("[]").is_array());
+  CHECK(parsed_view("{}").is_object());
+  for (const auto* text : {"0", "-0", "-7", "1e1", "1.5"}) {
+    const auto value = parsed_view(text);
+    CHECK(value.is_number());
+    CHECK_FALSE(value.empty());
+  }
+  for (const auto* text : {"null", R"("")", "[]", "{}"}) {
+    CHECK(parsed_view(text).empty());
+  }
+  for (const auto* text : {"false", R"(" ")", "[null]", R"({"":null})"}) {
+    CHECK_FALSE(parsed_view(text).empty());
+  }
+}
+
+TEST_CASE("JSON equality compares trees and preserves integer precision") {
+  const auto compare = [](const std::string_view lhs, const std::string_view rhs,
+                          const bool equal) {
+    CAPTURE(lhs, rhs);
+    const auto left = parsed_view(lhs);
+    const auto right = parsed_view(rhs);
+    CHECK((left == right) == equal);
+    CHECK((right == left) == equal);
+  };
+  CHECK(JsonView{} == parsed_view("null"));
+  compare(R"({"z":0,"a":3,"a":[true,null,"A",1.5]})",
+          R"({"a":[true,null,"\u0041",1.50],"z":-0})", true);
+  compare("[1,2]", "[2,1]", false);
+  compare("[]", "{}", false);
+  compare(R"({"x":0})", R"({"y":0})", false);
+  compare(R"({"x":[1]})", R"({"x":[2]})", false);
+  compare("false", "0", false);
+  compare(R"("1")", "1.0", false);
+  compare("-0", "0", true);
+  compare("-0", "0.0", true);
+  compare("-10", "-1e1", true);
+  compare("5", "5.5", false);
+  compare("-1", "18446744073709551615", false);
+  compare("9007199254740993", "9007199254740992.0", false);
+  compare("-9223372036854775808", "-9223372036854775808.0", true);
+  compare("-9223372036854775808", "-9223372036854777856.0", false);
+  compare("9223372036854775808", "9223372036854775808.0", true);
+  compare("18446744073709551615", "18446744073709551616.0", false);
+}
+
+TEST_CASE("ranges keep a document alive and lend one pointer per value") {
+  static_assert(std::is_trivially_copyable_v<scrydantic::JsonRef>);
+  static_assert(sizeof(scrydantic::JsonRef) == sizeof(void*));
+  const auto items = parsed_view(R"([{"b":[2],"a":[0],"a":[1]},{}])").elements();
+  static_assert(std::ranges::forward_range<decltype(items)>);
+  static_assert(!TemporaryIterator<decltype(items)>);
+  REQUIRE(items.size() == 2);
+  std::string keys;
+  std::int64_t total = 0;
+  for (const auto item : items) {
+    CHECK(item.is_object());
+    CHECK(item.elements().empty());
+    for (const auto [key, values] : item.members()) {
+      keys += key;
+      REQUIRE(values.is_array());
+      CHECK(values == item.find(key));
+      CHECK(values.members().empty());
+      CHECK(values.at(0) == values.at_pointer("/0"));
+      for (const auto value : values.elements()) {
+        REQUIRE(value.is_integer());
+        total += *value.integer();
+      }
+    }
+  }
+  CHECK(keys == "ab");
+  CHECK(total == 3);
+  auto position = items.begin();
+  CHECK((*position++).depth() == 2);
+  CHECK((*position).empty());
+  const auto members = parsed_view(R"({"key":"a sufficiently long string"})").members();
+  REQUIRE(members.size() == 1);
+  static_assert(std::ranges::forward_range<decltype(members)>);
+  static_assert(!TemporaryIterator<decltype(members)>);
+  CHECK((*members.begin()).second.source() == R"("a sufficiently long string")");
+  CHECK((*members.begin()).second.string() == "a sufficiently long string");
+  const auto owner = parsed_view("[2]");
+  const auto element = [&] {
+    const auto range = owner.elements();
+    return *range.begin();
+  }();
+  CHECK(element.integer() == 2);
+  CHECK(element.to_pretty_json().text == "2");
+  CHECK(JsonView{}.elements().empty());
+  CHECK(JsonView{}.members().empty());
+}
+
+TEST_CASE(
+    "JSON Pointer follows decoded keys, escaped tokens and strict array indexes") {
+  const auto root = parsed_view(
+      R"({"":{"":0},"a/b":{"~":[null,"found"]},"~1":2,"%2F":3,"01":4,"ø":5})");
+  CHECK(root.at_pointer("") == root);
+  CHECK(JsonView{}.at_pointer("") == JsonView{});
+  CHECK(root.at_pointer("/") == root.find(""));
+  CHECK(root.at_pointer("//")->integer() == 0);
+  CHECK(root.at_pointer("/~01")->integer() == 2);
+  CHECK_FALSE(parsed_view(R"({"~2":0})").at_pointer("/~2"));
+  CHECK(parsed_view(R"({"a\u0000b":6})")
+            .at_pointer(std::string_view{"/a\0b", 4})
+            ->integer() == 6);
+  CHECK(root.at_pointer("/%2F")->integer() == 3);
+  CHECK(root.at_pointer("/01")->integer() == 4);
+  CHECK(root.at_pointer("/ø")->integer() == 5);
+  CHECK(root.at_pointer("/a~1b/~0/0")->is_null());
+  const std::array<scrydantic::PathSegment, 3> path{"a/b", "~", 1UZ};
+  const auto child = root.at_pointer(scrydantic::json_pointer(path));
+  REQUIRE(child);
+  CHECK(child->string() == "found");
+  const auto stored =
+      parsed_view(R"({"items":["a retained name"]})").at_pointer("/items/0");
+  REQUIRE(stored);
+  CHECK(stored->string() == "a retained name");
+  for (const auto* path_text :
+       {"a", "#/a", "/~", "/~2", "/a/b", "/missing", "/01/anything", "/a~1b/~0/0/0"}) {
+    CAPTURE(path_text);
+    CHECK_FALSE(root.at_pointer(path_text));
+  }
+  const auto items = parsed_view("[1,2]");
+  for (const auto* path_text : {"/", "/00", "/01", "/-1", "/-", "/+1", "/ 1", "/1 ",
+                                "/1.0", "/2", "/18446744073709551616"}) {
+    CAPTURE(path_text);
+    CHECK_FALSE(items.at_pointer(path_text));
+  }
+}
+
+TEST_CASE("pretty JSON adds only whitespace to the canonical spelling") {
+  const auto value = parsed_view(R"({"b":{}, "a":[1.50,"a\"b\\[} ,:ø",[],{"z":-0}]})");
+  const auto pretty = value.to_pretty_json();
+  CHECK(pretty.text == R"({
+  "a": [
+    1.5,
+    "a\"b\\[} ,:ø",
+    [],
+    {
+      "z": -0
+    }
+  ],
+  "b": {}
+})");
+  CHECK(scrydantic::compact_json(pretty.text) == value.to_json().text);
+  CHECK(parsed_view(pretty.text) == value);
+  CHECK(parsed_view("[1]").to_pretty_json(0).text == "[\n1\n]");
+  CHECK(parsed_view("[1]").to_pretty_json(4).text == "[\n    1\n]");
+  for (const auto* text : {"[]", "{}", "null", "1e4", R"("[]")"}) {
+    const auto scalar = parsed_view(text);
+    CHECK(scalar.to_pretty_json().text == scalar.to_json().text);
+  }
+}
 
 TEST_CASE("the public JSON view exposes canonical scalar kinds") {
   auto document = JsonView::parse(scrydantic::Json{

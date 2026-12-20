@@ -119,6 +119,9 @@ private:
   alignas(std::max_align_t) std::array<char, 1024> local_;
 };
 
+// Add whitespace to canonical JSON produced by either writer.
+[[nodiscard]] Json pretty_json(Json compact, std::size_t indent);
+
 // Canonical double format: positional for decimal exponents -4..15, else `1E-7`;
 // non-finite writes null.
 void append_canonical_json_number(std::string& output, double value);

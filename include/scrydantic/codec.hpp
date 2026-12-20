@@ -81,6 +81,15 @@ template <typename Type> [[nodiscard]] Result<Json> encode(const Type& value) {
   }
 }
 
+/// Encodes canonical JSON with line breaks and indent spaces per level.
+template <typename Type>
+[[nodiscard]] Result<Json> encode_pretty(const Type& value,
+                                         const std::size_t indent = 2) {
+  return scrydantic::encode(value).transform([indent](Json&& compact) {
+    return detail::pretty_json(std::move(compact), indent);
+  });
+}
+
 /// Encodes a reflected value as JSON, keeping spliced `Json` payloads byte for byte.
 template <typename Type> [[nodiscard]] Result<Json> encode_verbatim(const Type& value) {
   constexpr std::string_view problem = detail::encodable_diagnostic<Type>();

@@ -9,6 +9,7 @@
 //     whole-valued double such as 1.0 may come back as the equal integer 1,
 //     since canonical text spells it that way;
 //   - canonicalization is idempotent: the canonical text writes back as itself;
+//   - pretty output compacts back to that exact canonical text;
 //   - every object's keys are strictly increasing and find() reaches each one;
 //   - quoting the raw input yields a JSON string that, when it parses at all,
 //     holds exactly the input, and always parses when the input is ASCII;
@@ -222,6 +223,11 @@ void check_duplicates(const json::Value& original, const json::Value& compacted,
 // inside as many open containers as that leaves room for, and no more.
 void check_depth(const json::Value& document, const std::string_view input) {
   const auto canonical = json::write(document);
+  // Zero indentation bounds the output size linearly even for deep inputs.
+  const auto pretty = scrydantic::detail::pretty_json({.text = canonical}, 0);
+  if (scrydantic::compact_json(pretty.text) != canonical) {
+    fail("pretty output changed a JSON token", input);
+  }
   const auto nesting = json::nesting(document);
   if (nesting > json::max_depth) {
     fail("a document nests deeper than the parser accepts", input);

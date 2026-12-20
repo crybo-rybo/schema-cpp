@@ -1917,26 +1917,50 @@ result, see [For library authors](#for-library-authors).
 ## Working with raw JSON
 
 - `Json` holds JSON text in its `text` member. Making one does not parse it.
-- `JsonView::parse(text)` parses text into a read-only view, with `kind()`,
-  `find(key)`, `at(index)`, `key_at(index)`, `value_at(index)`, `string()`,
-  `integer()`, `signed_integer()`, `unsigned_integer()`, `number()`,
-  `boolean()`, `source()`, and `to_json()`. `integer()` reads any whole number
-  that fits a `std::int64_t`, negative or non-negative (`signed_integer()` reads
-  only negative whole numbers and `unsigned_integer()` reads non-negative ones).
-  Object keys and values are visited in sorted key order by `key_at(index)` and
-  `value_at(index)`. `source()` returns the value's original slice of the
-  parsed input (without surrounding whitespace), while `to_json()` writes its
-  canonical form. The document holds its own copy of the parsed text, so the
-  input need not outlive the view. `depth()` is how deep the value nests; the
-  parser and the encoder accept at most `max_json_depth`:
+- `JsonView::parse(text)` returns a read-only view. The document holds its own
+  copy of the parsed text. `source()` returns the original slice of the input
+  without surrounding whitespace. `to_json()` writes canonical JSON.
+  `depth()` counts nested arrays and objects, up to `max_json_depth`.
+- `kind()` tells you which representation the parser chose. You can also ask
+  `is_null()`, `is_bool()`, `is_integer()`, `is_number()`, `is_string()`,
+  `is_array()`, or `is_object()`. `empty()` is true for null, an empty string,
+  an empty array or an empty object. Both `0` and `false` are nonempty.
+- `boolean()`, `string()` and `number()` read values of the corresponding kind.
+  `is_number()` and `number()` include integers. `is_integer()` includes both
+  negative whole numbers (`signed_integer()`) and non-negative whole numbers
+  (`unsigned_integer()`). `integer()` reads either kind if it fits in
+  `std::int64_t`. The spellings `-0`, `1.0` and `1e2` parse as doubles.
+- `==` compares values recursively. Array order matters. Objects compare by
+  their decoded keys and final values. Numerically equal values like `-0` and
+  `0`, or `1` and `1.0`, compare equal without rounding large integers to doubles.
+- `elements()` visits array elements in order. `members()` visits object
+  members in sorted key order. Both give an empty range on the wrong kind.
 
   ```cpp
-  auto view = scrydantic::JsonView::parse(R"({"b":-2,"a":5})");
-  for (std::size_t i = 0; i < view->size(); ++i) {
-    auto key = *view->key_at(i);                // "a", then "b"
-    auto value = *view->value_at(i)->integer(); // 5, then -2
+  auto view = scrydantic::JsonView::parse(R"({"b":[-2],"a":[5]})");
+  for (auto [key, values] : view->members()) { // "a", then "b"
+    for (auto value : values.elements()) {
+      auto number = value.integer();          // 5, then -2
+    }
   }
   ```
+
+  A range obtained from a `JsonView` keeps the document alive even when the
+  original view goes away. Each `JsonRef`, key, string and nested range obtained
+  from a `JsonRef` borrows the document. Keep an owning view or the outer range
+  alive while using them.
+- To keep a child independently, call `at(index)`, `find(key)`, `value_at(index)`
+  or `at_pointer(pointer)` on a `JsonView`. Each returns an optional `JsonView`.
+  `key_at(index)` reads the key at the same sorted index as `value_at(index)`.
+  `at_pointer` accepts the RFC 6901 strings produced by `json_pointer`.
+  The empty string selects the root, `/` selects an empty key, and `/a~1b/~0/0`
+  selects the first element under keys `a/b` and `~`. Malformed pointers,
+  missing values and array indexes like `01` or `-` return `std::nullopt`.
+- `view->to_pretty_json()` and `encode_pretty(value)` add line breaks and two
+  spaces per level to canonical output. Pass an indentation width such as
+  `view->to_pretty_json(4)` or `encode_pretty(value, 4)` to change the spacing.
+  Zero keeps the line breaks. Keys, numbers and string escapes have the same
+  spelling as in `to_json()` and `encode()`.
 - `compact_json(text)` returns `text` without the whitespace between its
   tokens, keeping key order, duplicate members, string escapes, and number
   spellings as written, or `std::nullopt` when `text` is not exactly one JSON

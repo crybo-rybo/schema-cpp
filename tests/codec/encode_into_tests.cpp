@@ -47,6 +47,25 @@ void check_rollback(const auto& value, const std::string_view message) {
 
 } // namespace
 
+TEST_CASE("encode_pretty indents canonical model and raw JSON output") {
+  const Event event{.label = "Ada", .payload = {.text = R"({"z":[],"a":1.50})"}};
+  const auto pretty = scrydantic::encode_pretty(event);
+  REQUIRE(pretty);
+  CHECK(pretty->text == R"({
+  "label": "Ada",
+  "payload": {
+    "a": 1.5,
+    "z": []
+  }
+})");
+  CHECK(scrydantic::compact_json(pretty->text) == scrydantic::encode(event)->text);
+  CHECK(scrydantic::encode_pretty(std::vector{1, 2}, 4)->text == "[\n    1,\n    2\n]");
+  const auto invalid =
+      scrydantic::encode_pretty(Event{.label = "", .payload = {.text = "{"}});
+  REQUIRE_FALSE(invalid);
+  CHECK(invalid.error().message == "$.payload is not valid JSON");
+}
+
 TEST_CASE("encode_into appends a value with the chosen spelling and reuses capacity") {
   const Event event{.label = "A", .payload = {.text = R"( { "z": 1, "a": 2 } )"}};
   std::string buffer{"["};

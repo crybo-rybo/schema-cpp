@@ -9,6 +9,7 @@
 #include <scrydantic/json.hpp>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace scrydantic {
 
@@ -56,6 +57,72 @@ void append_canonical_json_number(std::string& output, const double value) {
     return;
   }
   json::append_double(output, value);
+}
+
+namespace {
+
+// The input comes from one of the canonical writers. Skip quoted spans
+// without interpreting escapes or changing the spelling of any token.
+[[nodiscard]] std::size_t closing_quote(const std::string_view text,
+                                        std::size_t index) noexcept {
+  for (++index; index < text.size() && text[index] != '"'; ++index) {
+    if (text[index] == '\\') {
+      ++index;
+    }
+  }
+  return index;
+}
+
+} // namespace
+
+Json pretty_json(Json compact, const std::size_t indent) {
+  const std::string_view text = compact.text;
+  if (text.size() <= 2 || (text.front() != '[' && text.front() != '{')) {
+    return compact;
+  }
+  std::string output;
+  output.reserve(text.size());
+  std::string line{"\n"};
+  std::size_t first = 0;
+  const auto copy_to = [&](const std::size_t end) {
+    output.append(text.substr(first, end - first));
+    first = end;
+  };
+  for (std::size_t index = 0; index < text.size(); ++index) {
+    switch (text[index]) {
+    case '"':
+      index = closing_quote(text, index);
+      break;
+    case '[':
+    case '{':
+      if (text[index + 1] == ']' || text[index + 1] == '}') {
+        ++index;
+        break;
+      }
+      copy_to(index + 1);
+      line.append(indent, ' ');
+      output.append(line);
+      break;
+    case ']':
+    case '}':
+      copy_to(index);
+      line.resize(line.size() - indent);
+      output.append(line);
+      break;
+    case ',':
+      copy_to(index + 1);
+      output.append(line);
+      break;
+    case ':':
+      copy_to(index + 1);
+      output.push_back(' ');
+      break;
+    default:
+      break;
+    }
+  }
+  copy_to(text.size());
+  return Json{.text = std::move(output)};
 }
 
 } // namespace scrydantic::detail
