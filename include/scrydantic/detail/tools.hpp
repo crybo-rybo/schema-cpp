@@ -9,6 +9,7 @@
 #include <meta>
 #include <optional>
 #include <scrydantic/annotations.hpp>
+#include <scrydantic/detail/annotation_rules.hpp>
 #include <scrydantic/detail/constraints.hpp>
 #include <scrydantic/detail/failure.hpp>
 #include <scrydantic/detail/json_text.hpp>
@@ -374,11 +375,11 @@ consteval std::string entity_name(const std::meta::info entity) {
   return own;
 }
 
-consteval std::string key_annotation_problem(const std::meta::info function) {
-  if (has_annotation(function, ^^flatten_t)) {
+consteval std::string key_annotation_problem(const annotation_set& annotations) {
+  if (annotations.has<^^flatten_t>()) {
     return "carries scrydantic::flatten, which applies to data members";
   }
-  if (has_annotation(function, ^^rename_all)) {
+  if (annotations.has<^^rename_all>()) {
     return "carries scrydantic::rename_all, which applies to classes and enums; a "
            "tool's arguments keep the names of its parameters";
   }
@@ -386,8 +387,8 @@ consteval std::string key_annotation_problem(const std::meta::info function) {
 }
 
 consteval std::string
-tool_misplaced_annotation_problem(const std::meta::info function) {
-  for (const auto annotation : std::meta::annotations_of(function)) {
+tool_misplaced_annotation_problem(const annotation_set& annotations) {
+  if (const auto annotation = annotations.misplaced; annotation != std::meta::info{}) {
     if (is_constraint(annotation)) {
       return "carries " + owned_text(constraint_name(annotation)) +
              ", which applies to data members";
@@ -410,35 +411,37 @@ tool_misplaced_annotation_problem(const std::meta::info function) {
       return "carries " + owned_text(name) +
              ", which applies to data members and classes";
     }
+    return "carries " + own_annotation_name(annotation) +
+           ", which does not apply to functions";
   }
   return {};
 }
 
 consteval std::string tool_annotation_problem(const std::meta::info function) {
-  if (annotation_count(function, ^^tool) > 1) {
+  const annotation_set annotations{function, on_tool};
+  if (annotations.duplicate<^^tool>()) {
     return "has more than one scrydantic::tool annotation";
   }
-  if (annotation_count(function, ^^name) > 1) {
+  if (annotations.duplicate<^^name>()) {
     return "has more than one scrydantic::name annotation";
   }
-  if (has_annotation(function, ^^description) || has_class_annotation(function) ||
-      has_annotation(function, ^^skip_null_t) ||
-      has_annotation(function, ^^emit_null_t)) {
+  if (annotations.has<^^description>() || annotations.has_class_annotation() ||
+      annotations.has<^^skip_null_t>() || annotations.has<^^emit_null_t>()) {
     return "carries a codec annotation (description, tag, tag_key, default_tag, "
            "skip_null, emit_null, or ignore_unknown), which applies to data members "
            "or classes; a tool's description is its scrydantic::tool text";
   }
-  if (auto reason = key_annotation_problem(function); !reason.empty()) {
+  if (auto reason = key_annotation_problem(annotations); !reason.empty()) {
     return reason;
   }
-  if (auto reason = tool_misplaced_annotation_problem(function); !reason.empty()) {
+  if (auto reason = tool_misplaced_annotation_problem(annotations); !reason.empty()) {
     return reason;
   }
-  if (!has_annotation(function, ^^name) && !std::meta::has_identifier(function)) {
+  if (!annotations.has<^^name>() && !std::meta::has_identifier(function)) {
     return "has no identifier to name the tool after; give it a "
            "scrydantic::name annotation";
   }
-  return annotation_text_problem(function);
+  return annotation_text_problem(annotations);
 }
 
 consteval std::string explicit_object_problem(const std::meta::info function,
@@ -698,17 +701,18 @@ consteval std::string arguments_problem(const std::meta::info function,
       return "has the unnamed " + label +
              "; an argument synthesized from a parameter is named after it";
     }
-    if (has_annotation(values[index], ^^flatten_t)) {
+    const annotation_set annotations{values[index], on_parameter};
+    if (annotations.has<^^flatten_t>()) {
       return "has " + label +
              ": carries scrydantic::flatten, which applies to data members; a "
              "parameter is one argument under one key";
     }
-    if (has_annotation(values[index], ^^emit_null_t)) {
+    if (annotations.has<^^emit_null_t>()) {
       return "has " + label +
              ": carries scrydantic::emit_null, which undoes a class's skip_null for "
              "one member; a parameter list has no skip_null to undo";
     }
-    if (has_annotation(values[index], ^^default_on_error_t) &&
+    if (annotations.has<^^default_on_error_t>() &&
         std::meta::has_default_argument(values[index])) {
       return "has " + label +
              ": carries scrydantic::default_on_error and has a default argument; "
@@ -716,12 +720,12 @@ consteval std::string arguments_problem(const std::meta::info function,
              "so use an argument struct or a scrydantic::skip_null std::optional "
              "parameter";
     }
-    const auto reason = parameter_value_problem(values[index]);
+    const auto reason = parameter_value_problem(annotations);
     if (!reason.empty()) {
       return "has " + label + ": " + reason + unsupplied_note(values[index], context);
     }
     if (std::meta::has_default_argument(values[index]) &&
-        has_annotation(values[index], ^^skip_null_t)) {
+        annotations.has<^^skip_null_t>()) {
       return "has " + label +
              ": carries scrydantic::skip_null and has a default argument; each says "
              "what an argument left out is, so keep the default argument alone";

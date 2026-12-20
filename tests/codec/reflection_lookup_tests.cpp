@@ -45,7 +45,25 @@ struct[[= scrydantic::tag{"oa"}]] O {};
 struct[[= scrydantic::tag{"pa"}]] P {};
 using Item = std::variant<Z, F, A, G, int, D, C, E, I, B, H, J, K, L, M, N, O, P>;
 
+// Scrydantic-owned annotations need an explicit target, including new ones.
+// The naming rule alone is not a rename_all annotation.
+struct[[= scrydantic::camel_case]] Misplaced {};
+struct MisplacedMember {
+  [[= scrydantic::camel_case]] int value;
+};
+[[ = scrydantic::tool{"Test"}, = scrydantic::camel_case ]] inline void misplaced() {}
+
 } // namespace lookup
+
+TEST_CASE("Scrydantic annotations require an explicit target") {
+  using namespace lookup;
+  CHECK(scrydantic::supported_value_diagnostic<Misplaced>().contains(
+      "scrydantic::naming_rule"));
+  CHECK(scrydantic::decodable_diagnostic<MisplacedMember>().contains(
+      "scrydantic::naming_rule"));
+  CHECK(
+      scrydantic::tools_diagnostic<^^misplaced>().contains("scrydantic::naming_rule"));
+}
 
 TEST_CASE(
     "enum lookup respects custom names and reports all names in declaration order") {

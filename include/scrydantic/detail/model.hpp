@@ -390,12 +390,6 @@ consteval bool ignores_unknown(const std::meta::info type) {
   return has_annotation(plain_type(type), ^^ignore_unknown_t);
 }
 
-consteval bool has_class_annotation(const std::meta::info entity) {
-  return has_annotation(entity, ^^tag) || has_annotation(entity, ^^tag_key) ||
-         has_annotation(entity, ^^default_tag_t) ||
-         has_annotation(entity, ^^ignore_unknown_t);
-}
-
 // Internal marker on synthesized optional members for defaulted function parameters.
 struct defaulted_argument_t {};
 

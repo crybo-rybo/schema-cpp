@@ -5,6 +5,7 @@
 #include <meta>
 #include <optional>
 #include <scrydantic/annotations.hpp>
+#include <scrydantic/detail/annotation_rules.hpp>
 #include <scrydantic/detail/constraints.hpp>
 #include <scrydantic/detail/json_string.hpp>
 #include <scrydantic/detail/model.hpp>
@@ -127,12 +128,12 @@ consteval std::string custom_keyword_problem(const std::meta::info annotation,
   return {};
 }
 
-consteval std::string extra_keywords_problem(const std::meta::info entity) {
-  if (annotation_count(entity, ^^title) > 1) {
+consteval std::string extra_keywords_problem(const annotation_set& annotations) {
+  if (annotations.duplicate<^^title>()) {
     return "has more than one scrydantic::title annotation";
   }
   std::vector<std::string_view> keys{};
-  for (const auto annotation : std::meta::annotations_of(entity)) {
+  for (const auto annotation : annotations.values) {
     if (!is_keyed_extra_annotation(annotation)) {
       continue;
     }

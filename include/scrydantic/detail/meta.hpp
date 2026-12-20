@@ -9,6 +9,7 @@
 #include <map>
 #include <meta>
 #include <scrydantic/annotations.hpp>
+#include <scrydantic/detail/annotation_rules.hpp>
 #include <scrydantic/detail/constraints.hpp>
 #include <scrydantic/detail/json_utf.hpp>
 #include <scrydantic/detail/keywords.hpp>
@@ -76,20 +77,8 @@ definition_names_problem(const std::vector<schema_node>& definitions) {
   return {};
 }
 
-// Matches scrydantic namespace membership so new annotations are checked automatically.
-consteval std::string own_annotation_name(const std::meta::info annotation) {
-  const auto type = plain_type(std::meta::type_of(annotation));
-  if (!std::meta::has_parent(type) || std::meta::parent_of(type) != (^^::scrydantic)) {
-    return {};
-  }
-  return "scrydantic::" +
-         owned_text(std::meta::identifier_of(std::meta::has_template_arguments(type)
-                                                 ? std::meta::template_of(type)
-                                                 : type));
-}
-
-consteval std::string annotation_text_problem(const std::meta::info entity) {
-  for (const auto annotation : std::meta::annotations_of(entity)) {
+consteval std::string annotation_text_problem(const annotation_set& annotations) {
+  for (const auto annotation : annotations.values) {
     if (is_custom_keyword(annotation)) {
       if (!is_utf8(keyword_key(annotation)) ||
           (annotation_matches(annotation, ^^keyword_string) &&
@@ -158,16 +147,20 @@ public:
                                               : std::string{};
   }
 
-  consteval std::string check_parameter(const std::meta::info parameter) {
-    if (auto text = check_member_annotations(parameter, {}); !text.empty()) {
+  consteval std::string check_parameter(const annotation_set& annotations) {
+    const auto parameter = annotations.entity;
+    if (auto text = check_member_annotations(annotations, {}); !text.empty()) {
       return text;
     }
     if (auto text = check_root(std::meta::type_of(parameter)); !text.empty()) {
       return text;
     }
-    auto reason = constraint_problem(parameter);
+    if (annotations.values.empty()) {
+      return {};
+    }
+    auto reason = constraint_problem(annotations);
     if (reason.empty()) {
-      reason = validators_problem(parameter, constrained_type(parameter));
+      reason = validators_problem(annotations, constrained_type(parameter));
     }
     return reason;
   }
@@ -313,17 +306,18 @@ private:
     if (!std::meta::is_scoped_enum_type(type)) {
       return problem(path, type, "is an unscoped enum; reflected enums are enum class");
     }
-    if (auto text = check_enum_annotations(type, path); !text.empty()) {
+    const annotation_set annotations{type, on_enum};
+    if (auto text = check_enum_annotations(annotations, path); !text.empty()) {
       return text;
     }
-    if (annotation_count(type, ^^rename_all) > 1) {
+    if (annotations.duplicate<^^rename_all>()) {
       return problem(path, type, "has more than one scrydantic::rename_all annotation");
     }
-    if (annotation_count(type, ^^description) > 1) {
+    if (annotations.duplicate<^^description>()) {
       return problem(path, type,
                      "has more than one scrydantic::description annotation");
     }
-    if (auto text = schema_annotations_problem(type); !text.empty()) {
+    if (auto text = schema_annotations_problem(annotations); !text.empty()) {
       return problem(path, type, text);
     }
     const auto enumerators = std::meta::enumerators_of(type);
@@ -331,10 +325,11 @@ private:
       return problem(path, type, "has no enumerators");
     }
     for (const auto enumerator : enumerators) {
-      if (auto text = schema_text_problem(enumerator); !text.empty()) {
+      const annotation_set entry{enumerator, on_enumerator};
+      if (auto text = schema_text_problem(entry); !text.empty()) {
         return problem(path, enumerator, text);
       }
-      if (auto text = check_enumerator_annotations(enumerator, path); !text.empty()) {
+      if (auto text = check_enumerator_annotations(entry, path); !text.empty()) {
         return text;
       }
     }
@@ -354,56 +349,45 @@ private:
                                      owned_text(json_name_of(left)) + "\""));
   }
 
-  consteval std::string schema_text_problem(const std::meta::info entity) const {
-    return family_ == value_family::supported ? annotation_text_problem(entity)
+  consteval std::string schema_text_problem(const annotation_set& annotations) const {
+    return family_ == value_family::supported ? annotation_text_problem(annotations)
                                               : std::string{};
   }
 
-  consteval std::string schema_annotations_problem(const std::meta::info entity) const {
-    auto text = schema_text_problem(entity);
-    return text.empty() ? extra_keywords_problem(entity) : text;
+  consteval std::string
+  schema_annotations_problem(const annotation_set& annotations) const {
+    auto text = schema_text_problem(annotations);
+    return text.empty() ? extra_keywords_problem(annotations) : text;
   }
 
-  static consteval std::string check_enum_annotations(const std::meta::info type,
+  static consteval std::string check_enum_annotations(const annotation_set& annotations,
                                                       const std::string& path) {
-    for (const auto annotation : std::meta::annotations_of(type)) {
-      const auto own = own_annotation_name(annotation);
-      if (!own.empty() && !annotation_matches(annotation, ^^rename_all) &&
-          !annotation_matches(annotation, ^^description) &&
-          !annotation_matches(annotation, ^^title) &&
-          !annotation_matches(annotation, ^^format) &&
-          !annotation_matches(annotation, ^^deprecated_t) &&
-          !annotation_matches(annotation, ^^keyword) &&
-          !annotation_matches(annotation, ^^keyword_string)) {
-        return problem(path, type,
-                       "carries " + own +
-                           ", which does not apply to enums; an enum takes only "
-                           "scrydantic::rename_all, description, title, format, "
-                           "deprecated, keyword, and keyword_string");
-      }
+    if (annotations.misplaced != std::meta::info{}) {
+      return problem(path, annotations.entity,
+                     "carries " + own_annotation_name(annotations.misplaced) +
+                         ", which does not apply to enums; an enum takes only "
+                         "scrydantic::rename_all, description, title, format, "
+                         "deprecated, keyword, and keyword_string");
     }
     return {};
   }
 
   static consteval std::string
-  check_enumerator_annotations(const std::meta::info enumerator,
+  check_enumerator_annotations(const annotation_set& annotations,
                                const std::string& path) {
-    if (annotation_count(enumerator, ^^name) > 1) {
+    const auto enumerator = annotations.entity;
+    if (annotations.duplicate<^^name>()) {
       return problem(path, enumerator, "has more than one scrydantic::name annotation");
     }
-    if (annotation_count(enumerator, ^^title) > 1) {
+    if (annotations.duplicate<^^title>()) {
       return problem(path, enumerator,
                      "has more than one scrydantic::title annotation");
     }
-    for (const auto annotation : std::meta::annotations_of(enumerator)) {
-      const auto own = own_annotation_name(annotation);
-      if (!own.empty() && !annotation_matches(annotation, ^^name) &&
-          !annotation_matches(annotation, ^^title)) {
-        return problem(path, enumerator,
-                       "carries " + own +
-                           ", which does not apply to enumerators; an enumerator "
-                           "takes only scrydantic::name and scrydantic::title");
-      }
+    if (annotations.misplaced != std::meta::info{}) {
+      return problem(path, enumerator,
+                     "carries " + own_annotation_name(annotations.misplaced) +
+                         ", which does not apply to enumerators; an enumerator "
+                         "takes only scrydantic::name and scrydantic::title");
     }
     return {};
   }
@@ -469,34 +453,34 @@ private:
 
   consteval std::string check_transparent_annotations(const std::meta::info type,
                                                       const std::string& path) {
-    if (annotation_count(type, ^^transparent_t) > 1) {
+    const annotation_set annotations{type, on_wrapper};
+    if (annotations.duplicate<^^transparent_t>()) {
       return problem(path, type,
                      "has more than one scrydantic::transparent annotation");
     }
-    if (has_class_annotation(type) || has_annotation(type, ^^rename_all) ||
-        has_annotation(type, ^^skip_null_t) ||
-        has_annotation(type, ^^default_on_error_t)) {
+    if (annotations.has_class_annotation() || annotations.has<^^rename_all>() ||
+        annotations.has<^^skip_null_t>() || annotations.has<^^default_on_error_t>()) {
       return problem(path, type,
                      "carries scrydantic::transparent together with an object "
                      "annotation (tag, tag_key, default_tag, ignore_unknown, "
                      "rename_all, skip_null, or default_on_error)");
     }
-    return check_common_annotations(type, path);
+    return check_common_annotations(annotations, path);
   }
 
-  static consteval std::string check_transparent_member(const std::meta::info type,
-                                                        const std::meta::info member,
-                                                        const std::string& path) {
+  static consteval std::string
+  check_transparent_member(const std::meta::info type,
+                           const annotation_set& annotations, const std::string& path) {
+    const auto member = annotations.entity;
     const auto here =
         std::meta::has_identifier(member) ? member_path(path, type, member) : path;
-    if (has_annotation(member, ^^name) || has_annotation(member, ^^flatten_t) ||
-        has_annotation(member, ^^skip_null_t) ||
-        has_annotation(member, ^^emit_null_t)) {
+    if (annotations.has<^^name>() || annotations.has<^^flatten_t>() ||
+        annotations.has<^^skip_null_t>() || annotations.has<^^emit_null_t>()) {
       return at_path(here,
                      "is the sole member of a scrydantic::transparent wrapper and "
                      "cannot carry scrydantic::name, flatten, skip_null, or emit_null");
     }
-    if (has_annotation(member, ^^default_on_error_t)) {
+    if (annotations.has<^^default_on_error_t>()) {
       return at_path(here,
                      "is the sole member of a scrydantic::transparent wrapper and "
                      "cannot carry scrydantic::default_on_error; put "
@@ -534,13 +518,13 @@ private:
                      "carries scrydantic::transparent, so it must declare exactly one "
                      "data member");
     }
-    const auto member = members.front();
-    if (auto text = check_transparent_member(type, member, path); !text.empty()) {
+    const annotation_set annotations{members.front(), on_member};
+    if (auto text = check_transparent_member(type, annotations, path); !text.empty()) {
       return text;
     }
     active_transparent_.push_back(type);
     reached_.push_back({.type = type, .path = path});
-    auto text = check_member(type, member, path);
+    auto text = check_member(type, annotations, path);
     active_transparent_.pop_back();
     if (!text.empty()) {
       return text;
@@ -563,7 +547,7 @@ private:
     const auto saved_transparent = std::exchange(active_transparent_, {});
     reached_.push_back({.type = type, .path = path});
     for (const auto member : data_members_of(type)) {
-      if (auto text = check_member(type, member, path); !text.empty()) {
+      if (auto text = check_member(type, {member, on_member}, path); !text.empty()) {
         active_transparent_ = saved_transparent;
         return text;
       }
@@ -576,21 +560,23 @@ private:
     return check_keys(type, path);
   }
 
-  static consteval std::string check_class_tag_annotations(const std::meta::info type,
-                                                           const std::string& path) {
-    if (annotation_count(type, ^^tag) > 1) {
+  static consteval std::string
+  check_class_tag_annotations(const annotation_set& annotations,
+                              const std::string& path) {
+    const auto type = annotations.entity;
+    if (annotations.duplicate<^^tag>()) {
       return problem(path, type, "has more than one scrydantic::tag annotation");
     }
-    if (annotation_count(type, ^^tag_key) > 1) {
+    if (annotations.duplicate<^^tag_key>()) {
       return problem(path, type, "has more than one scrydantic::tag_key annotation");
     }
-    if (!has_annotation(type, ^^tag)) {
-      if (has_annotation(type, ^^tag_key)) {
+    if (!annotations.has<^^tag>()) {
+      if (annotations.has<^^tag_key>()) {
         return problem(path, type,
                        "carries scrydantic::tag_key without a scrydantic::tag, "
                        "whose key it names");
       }
-      if (has_annotation(type, ^^default_tag_t)) {
+      if (annotations.has<^^default_tag_t>()) {
         return problem(path, type,
                        "carries scrydantic::default_tag without a scrydantic::tag, "
                        "which it makes the tag of an object that has none");
@@ -600,63 +586,70 @@ private:
   }
 
   static consteval std::string
-  check_class_misplaced_annotations(const std::meta::info type,
+  check_class_misplaced_annotations(const annotation_set& annotations,
                                     const std::string& path) {
-    if (has_annotation(type, ^^name) || has_annotation(type, ^^emit_null_t)) {
+    if (annotations.misplaced == std::meta::info{}) {
+      return {};
+    }
+    const auto type = annotations.entity;
+    if (annotations.has<^^name>() || annotations.has<^^emit_null_t>()) {
       return problem(path, type,
                      "carries scrydantic::name or emit_null, which apply to "
                      "data members");
     }
-    if (has_annotation(type, ^^flatten_t)) {
+    if (annotations.has<^^flatten_t>()) {
       return problem(path, type,
                      "carries scrydantic::flatten, which applies to data members");
     }
-    if (has_annotation(type, ^^tool)) {
+    if (annotations.has<^^tool>()) {
       return problem(path, type,
                      "carries scrydantic::tool, which applies to functions");
     }
-    if (has_annotation(type, ^^validator_t)) {
+    if (annotations.has<^^validator_t>()) {
       return problem(path, type,
                      "carries scrydantic::validator, which applies to member functions "
                      "of a class; use scrydantic::check<&fn> on the class itself");
     }
-    for (const auto annotation : std::meta::annotations_of(type)) {
-      if (is_constraint(annotation)) {
-        return problem(path, type,
-                       "carries " + owned_text(constraint_name(annotation)) +
-                           ", which applies to data members");
-      }
+    if (is_constraint(annotations.misplaced)) {
+      return problem(path, type,
+                     "carries " + owned_text(constraint_name(annotations.misplaced)) +
+                         ", which applies to data members");
     }
-    return {};
+    return problem(path, type,
+                   "carries " + own_annotation_name(annotations.misplaced) +
+                       ", which does not apply to classes");
   }
 
   consteval std::string check_class_annotations(const std::meta::info type,
                                                 const std::string& path) {
-    if (auto text = check_class_tag_annotations(type, path); !text.empty()) {
+    const annotation_set annotations{type, on_object};
+    if (auto text = check_class_tag_annotations(annotations, path); !text.empty()) {
       return text;
     }
-    if (annotation_count(type, ^^rename_all) > 1) {
+    if (annotations.duplicate<^^rename_all>()) {
       return problem(path, type, "has more than one scrydantic::rename_all annotation");
     }
-    if (annotation_count(type, ^^default_on_error_t) > 1) {
+    if (annotations.duplicate<^^default_on_error_t>()) {
       return problem(path, type,
                      "has more than one scrydantic::default_on_error annotation");
     }
-    return check_common_annotations(type, path);
+    return check_common_annotations(annotations, path);
   }
 
-  consteval std::string check_common_annotations(const std::meta::info type,
+  consteval std::string check_common_annotations(const annotation_set& annotations,
                                                  const std::string& path) const {
-    if (annotation_count(type, ^^description) > 1) {
+    const auto type = annotations.entity;
+    if (annotations.duplicate<^^description>()) {
       return problem(path, type,
                      "has more than one scrydantic::description annotation");
     }
-    if (auto text = check_class_misplaced_annotations(type, path); !text.empty()) {
+    if (auto text = check_class_misplaced_annotations(annotations, path);
+        !text.empty()) {
       return text;
     }
-    auto reason = schema_annotations_problem(type);
+    auto reason = schema_annotations_problem(annotations);
     if (reason.empty()) {
-      reason = validators_problem(type, type);
+      reason = validators_problem(annotations, type);
     }
     if (reason.empty()) {
       reason = member_validators_problem(type);
@@ -665,8 +658,9 @@ private:
   }
 
   consteval std::string check_member(const std::meta::info owner,
-                                     const std::meta::info member,
+                                     const annotation_set& annotations,
                                      const std::string& path) {
+    const auto member = annotations.entity;
     if (!std::meta::has_identifier(member)) {
       return problem(path, owner, "has an unnamed member");
     }
@@ -687,40 +681,47 @@ private:
     if (decodes() && std::meta::is_const_type(type)) {
       return at_path(here, "is a const member, which decoding cannot assign");
     }
-    if (auto text = check_member_annotations(member, here); !text.empty()) {
+    if (auto text = check_member_annotations(annotations, here); !text.empty()) {
       return text;
     }
-    return check_member_value(member, here);
+    return check_member_value(annotations, here);
   }
 
-  consteval std::string check_member_value(const std::meta::info member,
+  consteval std::string check_member_value(const annotation_set& annotations,
                                            const std::string& here) {
+    const auto member = annotations.entity;
     if (auto text = check(value_type_of(member), here); !text.empty()) {
       return text;
     }
-    auto reason = constraint_problem(member);
+    if (annotations.values.empty()) {
+      return {};
+    }
+    auto reason = constraint_problem(annotations);
     if (reason.empty()) {
-      reason = validators_problem(member, constrained_type(member));
+      reason = validators_problem(annotations, constrained_type(member));
     }
     return reason.empty() ? reason : at_path(here, reason);
   }
 
-  static consteval std::string check_flattened(const std::meta::info member,
+  static consteval std::string check_flattened(const annotation_set& annotations,
                                                const std::string& here) {
-    const auto type = std::meta::type_of(member);
+    if (!annotations.has<^^flatten_t>()) {
+      return {};
+    }
+    const auto type = std::meta::type_of(annotations.entity);
     if (kind_of(type) != value_kind::aggregate) {
       return at_path(here, "carries scrydantic::flatten, which applies to members "
                            "of aggregate type, not to " +
                                display(type));
     }
-    if (has_annotation(member, ^^name) || has_annotation(member, ^^description) ||
-        has_annotation(member, ^^check_t)) {
+    if (annotations.has<^^name>() || annotations.has<^^description>() ||
+        annotations.has<^^check_t>()) {
       return at_path(here, "carries scrydantic::flatten together with "
                            "scrydantic::name, description, or check; a flattened "
                            "member has no JSON key or value of its own for them to "
                            "describe");
     }
-    if (has_annotation(member, ^^default_on_error_t)) {
+    if (annotations.has<^^default_on_error_t>()) {
       return at_path(here, "carries scrydantic::flatten together with "
                            "scrydantic::default_on_error; a flattened member has no "
                            "JSON key or value of its own; annotate the fields of " +
@@ -730,31 +731,35 @@ private:
   }
 
   static consteval std::string
-  check_member_misplaced_annotations(const std::meta::info member,
+  check_member_misplaced_annotations(const annotation_set& annotations,
                                      const std::string& here) {
-    if (has_class_annotation(member)) {
+    if (annotations.misplaced == std::meta::info{}) {
+      return {};
+    }
+    if (annotations.has_class_annotation()) {
       return at_path(here, "carries scrydantic::tag, tag_key, default_tag, or "
                            "ignore_unknown, which apply to class types");
     }
-    if (has_annotation(member, ^^rename_all)) {
+    if (annotations.has<^^rename_all>()) {
       return at_path(here, "carries scrydantic::rename_all, which applies to "
                            "classes and enums; scrydantic::name gives one "
                            "member its key");
     }
-    if (has_annotation(member, ^^tool)) {
+    if (annotations.has<^^tool>()) {
       return at_path(here, "carries scrydantic::tool, which applies to "
                            "functions");
     }
-    if (has_annotation(member, ^^validator_t)) {
+    if (annotations.has<^^validator_t>()) {
       return at_path(here,
                      "carries scrydantic::validator, which applies to member functions "
                      "of a class; use scrydantic::check<&fn> on a data member");
     }
-    if (has_annotation(member, ^^transparent_t)) {
+    if (annotations.has<^^transparent_t>()) {
       return at_path(here, "carries scrydantic::transparent, which applies to class "
                            "types");
     }
-    return {};
+    return at_path(here, "carries " + own_annotation_name(annotations.misplaced) +
+                             ", which does not apply to data members");
   }
 
   static consteval std::string
@@ -768,25 +773,27 @@ private:
            "it; make it a std::optional with scrydantic::skip_null";
   }
 
-  consteval std::string check_member_annotations(const std::meta::info member,
+  consteval std::string check_member_annotations(const annotation_set& annotations,
                                                  const std::string& here) {
-    if (has_annotation(member, ^^flatten_t)) {
-      if (auto text = check_flattened(member, here); !text.empty()) {
-        return text;
-      }
+    if (annotations.values.empty()) {
+      return {};
     }
-    if (annotation_count(member, ^^description) > 1) {
+    const auto member = annotations.entity;
+    if (auto text = check_flattened(annotations, here); !text.empty()) {
+      return text;
+    }
+    if (annotations.duplicate<^^description>()) {
       return at_path(here, "a reflected member may have at most one "
                            "scrydantic::description annotation");
     }
-    if (annotation_count(member, ^^name) > 1) {
+    if (annotations.duplicate<^^name>()) {
       return at_path(here, "has more than one scrydantic::name annotation");
     }
-    if (annotation_count(member, ^^default_on_error_t) > 1) {
+    if (annotations.duplicate<^^default_on_error_t>()) {
       return at_path(here, "has more than one scrydantic::default_on_error annotation");
     }
-    const bool skip = has_annotation(member, ^^skip_null_t);
-    const bool emit = has_annotation(member, ^^emit_null_t);
+    const bool skip = annotations.has<^^skip_null_t>();
+    const bool emit = annotations.has<^^emit_null_t>();
     if ((skip || emit) && kind_of(value_type_of(member)) != value_kind::optional) {
       return at_path(here, "is not a std::optional, so skip_null and emit_null do not "
                            "apply to it");
@@ -794,13 +801,14 @@ private:
     if (skip && emit) {
       return at_path(here, "carries both skip_null and emit_null");
     }
-    if (has_annotation(member, ^^default_on_error_t) && !is_optional_on_input(member)) {
+    if (annotations.has<^^default_on_error_t>() && !is_optional_on_input(member)) {
       return at_path(here, required_default_on_error_problem(member));
     }
-    if (auto text = check_member_misplaced_annotations(member, here); !text.empty()) {
+    if (auto text = check_member_misplaced_annotations(annotations, here);
+        !text.empty()) {
       return text;
     }
-    const auto reason = schema_annotations_problem(member);
+    const auto reason = schema_annotations_problem(annotations);
     return reason.empty() ? reason : at_path(here, reason);
   }
 
@@ -1025,8 +1033,8 @@ consteval std::string supported_problem(const std::meta::info type) {
   return owned_text({text.data, text.size});
 }
 
-consteval std::string parameter_value_problem(const std::meta::info parameter) {
-  return value_checker{value_family::supported}.check_parameter(parameter);
+consteval std::string parameter_value_problem(const annotation_set& annotations) {
+  return value_checker{value_family::supported}.check_parameter(annotations);
 }
 
 consteval std::string tool_arguments_problem(const std::meta::info type) {

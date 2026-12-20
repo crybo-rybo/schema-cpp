@@ -12,6 +12,7 @@
 #include <meta>
 #include <optional>
 #include <scrydantic/annotations.hpp>
+#include <scrydantic/detail/annotation_rules.hpp>
 #include <scrydantic/detail/json_number.hpp>
 #include <scrydantic/detail/json_string.hpp>
 #include <scrydantic/detail/model.hpp>
@@ -426,15 +427,16 @@ consteval std::string annotation_problem(const std::meta::info annotation,
   return size_problem(constraint_name(annotation), min, max);
 }
 
-consteval std::string constraint_problem(const std::meta::info member) {
+consteval std::string constraint_problem(const annotation_set& annotations) {
   for (const auto& constraint : constraint_annotations) {
-    if (annotation_count(member, constraint.what) > 1) {
+    if (annotations.duplicate(constraint.what)) {
       return "has more than one " + owned_text(constraint.name) + " annotation";
     }
   }
-  for (const auto annotation : std::meta::annotations_of(member)) {
+  for (const auto annotation : annotations.values) {
     if (is_constraint(annotation)) {
-      if (auto text = annotation_problem(annotation, member); !text.empty()) {
+      if (auto text = annotation_problem(annotation, annotations.entity);
+          !text.empty()) {
         return text;
       }
     }
@@ -615,15 +617,20 @@ template <typename Number> consteval Number bound_value(const bound value) {
   }
 }
 
-consteval std::vector<std::meta::info> validators_of(const std::meta::info entity) {
+consteval std::vector<std::meta::info>
+validators_of(const std::vector<std::meta::info>& annotations) {
   std::vector<std::meta::info> validators{};
-  for (const auto annotation : std::meta::annotations_of(entity)) {
+  for (const auto annotation : annotations) {
     if (annotation_matches(annotation, ^^check_t)) {
       validators.push_back(
           std::meta::template_arguments_of(std::meta::type_of(annotation))[0]);
     }
   }
   return validators;
+}
+
+consteval std::vector<std::meta::info> validators_of(const std::meta::info entity) {
+  return validators_of(std::meta::annotations_of(entity));
 }
 
 template <std::meta::info Entity>
@@ -676,9 +683,9 @@ consteval std::string validator_problem(const std::meta::info validator,
   return {};
 }
 
-consteval std::string validators_problem(const std::meta::info entity,
+consteval std::string validators_problem(const annotation_set& annotations,
                                          const std::meta::info type) {
-  const auto validators = validators_of(entity);
+  const auto validators = validators_of(annotations.values);
   for (const auto validator : validators) {
     if (auto text = validator_problem(validator, type); !text.empty()) {
       return text;
@@ -760,8 +767,13 @@ consteval std::string member_validator_signature_problem(const std::meta::info f
 
 consteval std::string member_validator_problem(const std::meta::info fn,
                                                const std::meta::info type) {
-  if (annotation_count(fn, ^^validator_t) > 1) {
+  const annotation_set annotations{fn, on_validator};
+  if (annotations.duplicate<^^validator_t>()) {
     return "has more than one scrydantic::validator annotation";
+  }
+  if (annotations.misplaced != std::meta::info{}) {
+    return "carries " + own_annotation_name(annotations.misplaced) +
+           ", which does not apply to validator functions";
   }
   if (!std::meta::is_public(fn)) {
     return "is not public";
