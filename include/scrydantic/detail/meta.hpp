@@ -157,8 +157,7 @@ public:
       return text;
     }
     const auto type = plain_type(std::meta::type_of(parameter));
-    if (kind_of(type) == value_kind::adapted &&
-        !std::meta::has_default_argument(parameter) &&
+    if (!std::meta::has_default_argument(parameter) &&
         !std::meta::is_default_constructible_type(type)) {
       return display(type) + " is not default-constructible for a synthesized tool "
                              "argument; use an initialized member of an argument "
@@ -243,8 +242,8 @@ private:
 
   // Skips unnamed members on in-progress flattened classes until check_member runs.
   static consteval std::vector<declared_field>
-  keyed_fields(const std::meta::info type) {
-    auto fields = declared_fields_of(type);
+  keyed_fields(const std::meta::info type, const bool include_extra = false) {
+    auto fields = declared_fields_of(type, include_extra);
     std::erase_if(fields, [](const declared_field& field) {
       return !std::meta::has_identifier(field.member);
     });
@@ -451,6 +450,52 @@ private:
     return {};
   }
 
+  consteval std::string check_tuple(const std::meta::info type, const std::string& path,
+                                    const bool filled) {
+    std::size_t index = 0;
+    for (const auto item : std::meta::template_arguments_of(type)) {
+      const auto slot =
+          (path.empty() ? display(type) : path) + "[" + decimal(index++) + "]";
+      if (std::meta::is_volatile_type(std::meta::remove_reference(item)) ||
+          (decodes() && is_qualified(item))) {
+        return problem(slot, item, "is a cv-qualified or reference tuple element");
+      }
+      auto reason = filled ? check_filled(item, slot) : check(item, slot);
+      if (!reason.empty()) {
+        return reason;
+      }
+    }
+    return {};
+  }
+
+  consteval std::string check_sequence(const std::meta::info type,
+                                       const std::string& path) {
+    const auto element = element_of(type);
+    if (sequence_kind_of(type) == sequence_kind::borrowed) {
+      if (decodes()) {
+        return problem(path, type,
+                       "is an encode-only borrowed span; decoding and schemas take "
+                       "std::vector or std::array");
+      }
+      return std::meta::is_volatile_type(element)
+                 ? problem(path, element, "is a volatile span element")
+                 : check(element, element_path(path, type));
+    }
+    if (decodes() && !is_storable(type)) {
+      return problem(path, type, unstorable_reason);
+    }
+    if (is_qualified(element)) {
+      return problem(path, type, "has a cv-qualified or reference element");
+    }
+    if (is_specialization_of(type, ^^std::vector) && plain_type(element) == (^^bool)) {
+      return problem(path, type,
+                     "has no addressable elements. Use std::inplace_vector<bool, N> "
+                     "for up to N flags, std::array<bool, N> for exactly N, or "
+                     "std::vector<std::uint16_t> for a dynamic list of numbers");
+    }
+    return check(element, element_path(path, type));
+  }
+
   consteval std::string check_composite(const value_kind kind,
                                         const std::meta::info type,
                                         const std::string& path) {
@@ -459,6 +504,12 @@ private:
     }
     if (kind == value_kind::transparent) {
       return check_transparent(type, path);
+    }
+    if (kind == value_kind::sequence) {
+      return check_sequence(type, path);
+    }
+    if (kind == value_kind::tuple) {
+      return check_tuple(type, path, false);
     }
     if (decodes() && !is_storable(type)) {
       return problem(path, type, unstorable_reason);
@@ -479,20 +530,11 @@ private:
     if (kind == value_kind::optional) {
       return check_optional(type, element, path);
     }
-    if (kind == value_kind::indirect) {
-      return kind_of(element) == value_kind::optional
-                 ? problem(path, type,
-                           "nests std::optional inside std::indirect; "
-                           "std::optional<std::indirect<T>> is the nullable form")
-                 : check(element, path);
-    }
-    if (is_specialization_of(type, ^^std::vector) && plain_type(element) == (^^bool)) {
-      return problem(path, type,
-                     "has no addressable elements. Use std::inplace_vector<bool, N> "
-                     "for up to N flags, std::array<bool, N> for exactly N, or "
-                     "std::vector<std::uint16_t> for a dynamic list of numbers");
-    }
-    return check(element, element_path(path, type));
+    return kind_of(element) == value_kind::optional
+               ? problem(path, type,
+                         "nests std::optional inside std::indirect; "
+                         "std::optional<std::indirect<T>> is the nullable form")
+               : check(element, path);
   }
 
   consteval std::string check_optional(const std::meta::info type,
@@ -545,6 +587,11 @@ private:
     const auto member = annotations.entity;
     const auto here =
         std::meta::has_identifier(member) ? member_path(path, type, member) : path;
+    if (annotations.has<^^skip_t>() || annotations.has<^^extra_t>()) {
+      return at_path(
+          here,
+          "a transparent member cannot carry scrydantic::skip or scrydantic::extra");
+    }
     if (annotations.has<^^alias>()) {
       return at_path(here,
                      "a transparent member has no input key for scrydantic::alias");
@@ -587,7 +634,7 @@ private:
     if (auto text = check_transparent_annotations(type, path); !text.empty()) {
       return text;
     }
-    const auto members = data_members_of(type);
+    const auto members = all_members_of(type);
     if (members.size() != 1U) {
       return problem(path, type,
                      "carries scrydantic::transparent, so it must declare exactly one "
@@ -621,7 +668,7 @@ private:
     }
     const auto saved_transparent = std::exchange(active_transparent_, {});
     reached_.push_back({.type = type, .path = path});
-    for (const auto member : data_members_of(type)) {
+    for (const auto member : all_members_of(type)) {
       if (auto text = check_member(type, {member, on_member}, path); !text.empty()) {
         active_transparent_ = saved_transparent;
         return text;
@@ -732,6 +779,31 @@ private:
     return reason.empty() ? reason : problem(path, type, reason);
   }
 
+  static consteval std::string check_storage(const annotation_set& annotations,
+                                             const std::string& here) {
+    const bool internal = annotations.has<^^skip_t>();
+    const auto marker = internal ? (^^skip_t) : (^^extra_t);
+    const std::string label = internal ? "scrydantic::skip" : "scrydantic::extra";
+    if (annotations.duplicate(marker)) {
+      return at_path(here, "has more than one " + label + " annotation");
+    }
+    for (const auto annotation : annotations.values) {
+      if (const auto other = own_annotation_name(annotation);
+          !other.empty() && !annotation_matches(annotation, marker)) {
+        return at_path(here, "cannot combine " + label + " with " + other);
+      }
+    }
+    if (internal && !std::meta::has_default_member_initializer(annotations.entity)) {
+      return at_path(here, "scrydantic::skip requires a default member initializer");
+    }
+    if (!internal &&
+        !is_map_template(plain_type(std::meta::type_of(annotations.entity)))) {
+      return at_path(here, "scrydantic::extra requires a std::map, std::flat_map "
+                           "or std::unordered_map with std::string keys");
+    }
+    return {};
+  }
+
   consteval std::string check_member(const std::meta::info owner,
                                      const annotation_set& annotations,
                                      const std::string& path) {
@@ -740,6 +812,12 @@ private:
       return problem(path, owner, "has an unnamed member");
     }
     const auto here = member_path(path, owner, member);
+    if (annotations.has<^^skip_t>() || annotations.has<^^extra_t>()) {
+      if (auto reason = check_storage(annotations, here);
+          !reason.empty() || annotations.has<^^skip_t>()) {
+        return reason;
+      }
+    }
     const auto type = std::meta::dealias(std::meta::type_of(member));
     if (!std::meta::is_public(member)) {
       return at_path(here, "is not a public member");
@@ -791,6 +869,10 @@ private:
     }
     if (annotations.has<^^alias>()) {
       return at_path(here, "a flattened member has no input key for scrydantic::alias");
+    }
+    if (annotations.has<^^normalize_t>()) {
+      return at_path(
+          here, "place scrydantic::normalize on the flattened class or its fields");
     }
     if (annotations.has<^^name>() || annotations.has<^^description>() ||
         annotations.has<^^check_t>()) {
@@ -870,13 +952,13 @@ private:
     if (annotations.duplicate<^^default_on_error_t>()) {
       return at_path(here, "has more than one scrydantic::default_on_error annotation");
     }
-    const bool skip = annotations.has<^^skip_null_t>();
+    const bool omit = annotations.has<^^skip_null_t>();
     const bool emit = annotations.has<^^emit_null_t>();
-    if ((skip || emit) && kind_of(value_type_of(member)) != value_kind::optional) {
+    if ((omit || emit) && kind_of(value_type_of(member)) != value_kind::optional) {
       return at_path(here, "is not a std::optional, so skip_null and emit_null do not "
                            "apply to it");
     }
-    if (skip && emit) {
+    if (omit && emit) {
       return at_path(here, "carries both skip_null and emit_null");
     }
     if (annotations.has<^^default_on_error_t>() && !is_optional_on_input(member)) {
@@ -892,7 +974,18 @@ private:
 
   static consteval std::string check_keys(const std::meta::info type,
                                           const std::string& path) {
-    const auto fields = keyed_fields(type);
+    auto fields = keyed_fields(type, true);
+    const auto extra_count = std::erase_if(
+        fields, [](const declared_field& field) { return is_extra(field.member); });
+    if (extra_count > 1) {
+      return problem(path, type,
+                     "has more than one scrydantic::extra member after flattening");
+    }
+    if (extra_count != 0 && ignores_unknown(type)) {
+      return problem(
+          path, type,
+          "cannot combine scrydantic::extra with scrydantic::ignore_unknown");
+    }
     const auto keys = accepted_keys(fields, &declared_field::member);
     if (const auto conflict =
             first_duplicate(keys, [](const input_key& entry) { return entry.key; })) {
@@ -1073,6 +1166,8 @@ private:
       return check_construction(type, path);
     case value_kind::indirect:
       return check_filled(element_of(type), path);
+    case value_kind::tuple:
+      return check_tuple(type, path, true);
     case value_kind::sequence:
       if (sequence_kind_of(type) == sequence_kind::exact && sequence_extent(type)) {
         return check_filled(element_of(type), element_path(path, type));

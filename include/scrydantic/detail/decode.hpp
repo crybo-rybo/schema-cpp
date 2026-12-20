@@ -23,6 +23,7 @@
 #include <scrydantic/json.hpp>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -185,9 +186,46 @@ template <typename Enum>
                        std::string{enumerator_names(^^Enum)});
 }
 
+template <std::meta::info Entity, typename Value>
+[[nodiscard]] bool normalize_value(Value& value, const decode_cursor& here) {
+  constexpr auto fn = normalizer_v<Entity>;
+  if constexpr (std::is_void_v<decltype([:fn:](value))>) {
+    [:fn:](value);
+  } else if (const Status status = [:fn:](value); !status) {
+    here.reject(status.error());
+    return false;
+  }
+  return true;
+}
+
+template <std::meta::info Member>
+inline constexpr bool checks_input_v =
+    normalizer_v<Member> != std::meta::info{} ||
+    !checked_constraints_v<Member>.empty() || !validators_v<Member>.empty();
+
 template <std::meta::info Member, typename Value>
-[[nodiscard]] bool accepts_decoded_member(const Value& value, json_node view,
+[[nodiscard]] bool accepts_decoded_member(Value& value, json_node view,
                                           const decode_cursor& here) {
+  if constexpr (normalizer_v<Member> != std::meta::info{}) {
+    if constexpr (kind_of(^^Value) == value_kind::optional) {
+      return !value || accepts_decoded_member<Member>(*value, view, here);
+    } else if constexpr (kind_of(^^Value) == value_kind::indirect) {
+      return accepts_decoded_member<Member>(*value, view, here);
+    } else if constexpr (std::floating_point<Value>) {
+      const Value before = value;
+      if (!normalize_value<Member>(value, here)) {
+        return false;
+      }
+      if (value != before) {
+        return accepts_member<Member>(value, no_json{}, here);
+      }
+      // An unchanged float must still satisfy constraints before rounding.
+    } else {
+      return normalize_value<Member>(value, here) &&
+             validate_value(value, here, here.depth()) &&
+             accepts_member<Member>(value, no_json{}, here);
+    }
+  }
   if constexpr (kind_of(constrained_type(Member)) == value_kind::floating &&
                 !checked_constraints_v<Member>.empty()) {
     // A successful read_float from a string has just populated this slot.
@@ -251,7 +289,7 @@ template <typename Type>
       ++next;
     }
     if (next == end || next->key != key) {
-      undeclared(key);
+      undeclared(key, i);
     } else {
       if (!found[next->slot].match(view.value_at(i), next->key, here)) {
         unique = false;
@@ -262,16 +300,42 @@ template <typename Type>
   return unique;
 }
 
+template <typename Map>
+[[nodiscard]] bool read_extra(Map& values, const std::string_view key,
+                              const json_node node, const decode_cursor& parent) {
+  const auto here = parent.entry(key);
+  auto value = read_value<typename Map::mapped_type>(node, here);
+  if (!value) {
+    return false;
+  }
+  if (!values.try_emplace(std::string{key}, std::move(*value)).second) {
+    here.report(IssueKind::conflicting_member,
+                "cannot be distinguished from another key by the extension map");
+    return false;
+  }
+  return true;
+}
+
 // Linear merge of sorted object keys and the accepted input spellings.
 template <typename Type, bool Tagged>
 [[nodiscard]] bool pair_members(const json_node view, const decode_cursor& here,
-                                field_values<Type>& found) {
+                                field_values<Type>& found, Type& object,
+                                bool& extra_valid) {
   bool known = true;
-  const auto undeclared = [&here, &known](const std::string_view key) {
+  if constexpr (has_extra_v<Type>) {
+    extra_store(object).clear();
+  }
+  const auto undeclared = [&](const std::string_view key, const std::size_t index) {
     if constexpr (!ignores_unknown(^^Type)) {
       if ((!Tagged || key != tag_key_of(^^Type)) && !here.stopped()) {
-        report_unknown_key(key, here);
-        known = false;
+        if constexpr (has_extra_v<Type>) {
+          if (!read_extra(extra_store(object), key, view.value_at(index), here)) {
+            extra_valid = false;
+          }
+        } else {
+          report_unknown_key(key, here);
+          known = false;
+        }
       }
     }
   };
@@ -293,15 +357,41 @@ template <typename Type, bool Tagged>
           ++position;
           break;
         }
-        undeclared(key);
+        undeclared(key, position);
       }
       ++slot;
     }
     for (; position < size; ++position) {
-      undeclared(view.key_at(position));
+      undeclared(view.key_at(position), position);
     }
   }
   return known;
+}
+
+// Bound work on untrusted maps before allocating storage or reading any values.
+// The regular member check still enforces both bounds on the decoded map.
+template <std::meta::info Member, typename Value>
+[[nodiscard]] decode_result<Value> read_field_value(json_node view,
+                                                    const decode_cursor& here) {
+  constexpr auto limits = [] consteval {
+    for (const auto constraint : checked_constraints_v<Member>) {
+      if (annotation_matches(constraint, ^^properties)) {
+        return checked_size_of(constraint);
+      }
+    }
+    return checked_size{.max = std::numeric_limits<std::size_t>::max()};
+  }();
+  if constexpr (limits.max != std::numeric_limits<std::size_t>::max()) {
+    if (view.kind() != JsonKind::null) {
+      if (!read_structure(view, here, JsonKind::object, "must be an object")) {
+        return decode_failed<Value>();
+      }
+      if (view.size() > limits.max) {
+        return here.fail(IssueKind::violated_constraint, limits.max_reason);
+      }
+    }
+  }
+  return read_value<Value>(view, here);
 }
 
 template <std::meta::info Member, typename Value, typename Target>
@@ -309,8 +399,7 @@ template <std::meta::info Member, typename Value, typename Target>
                                      const decode_cursor& here) {
   // Write owning text directly only when no later check can reject it.
   // A recoverable field must retain its initializer on every failure path.
-  constexpr bool checked =
-      !checked_constraints_v<Member>.empty() || !validators_v<Member>.empty();
+  constexpr bool checked = checks_input_v<Member>;
   if constexpr (std::same_as<Target, Value> && !checked) {
     if constexpr (std::same_as<Value, std::string>) {
       if (const auto text = found.string()) {
@@ -322,7 +411,7 @@ template <std::meta::info Member, typename Value, typename Target>
       return true;
     }
   }
-  auto decoded = read_value<Value>(found, here);
+  auto decoded = read_field_value<Member, Value>(found, here);
   if (!decoded) {
     return false;
   }
@@ -417,18 +506,32 @@ template <typename Root, std::meta::info Member>
   return true;
 }
 
+// A class normalizer can change any field. Check the resulting members, including
+// defaults, before class validators. This extra pass is opt-in and never normalizes.
+template <typename Type>
+[[nodiscard]] bool finish_class(Type& value, const decode_cursor& here) {
+  if constexpr (normalizer_v<^^Type> != std::meta::info{}) {
+    return normalize_value<^^Type>(value, here) &&
+           validate_value(value, here, here.depth());
+  } else {
+    return passes_checks<^^Type>(value, here);
+  }
+}
+
 // Intentionally duplicates read_object()'s loop: sharing it degrades GCC 16 codegen for
 // non-flattening classes.
 template <typename Root, typename Flattened>
 [[nodiscard]] bool read_flattened(Flattened& object, const field_values<Root>& found,
-                                  const decode_cursor& here) {
-  bool valid = true;
+                                  const decode_cursor& here, const bool extra_valid) {
+  // Sibling validators may still run. Only the owner of a failed extension
+  // and its ancestors contain a partial map.
+  bool valid = !has_extra_v<Flattened> || extra_valid;
   template for (constexpr std::meta::info member : declared_members_v<Flattened>) {
     if (here.stopped()) {
       return false;
     }
     if constexpr (is_flattened(member)) {
-      if (!read_flattened<Root>(object.[:member:], found, here)) {
+      if (!read_flattened<Root>(object.[:member:], found, here, extra_valid)) {
         valid = false;
       }
     } else if (!read_member<Root, member>(object, found[field_position_v<Root, member>],
@@ -436,7 +539,7 @@ template <typename Root, typename Flattened>
       valid = false;
     }
   }
-  return valid && passes_checks<^^Flattened>(object, here);
+  return valid && finish_class(object, here);
 }
 
 template <typename Type, bool Tagged>
@@ -446,7 +549,9 @@ template <typename Type, bool Tagged>
     return false;
   }
   field_values<Type> found{};
-  bool valid = pair_members<Type, Tagged>(view, here, found);
+  bool extra_valid = true;
+  bool valid =
+      pair_members<Type, Tagged>(view, here, found, object, extra_valid) && extra_valid;
   template for (constexpr std::meta::info member : declared_members_v<Type>) {
     if (here.stopped()) {
       return false;
@@ -458,7 +563,7 @@ template <typename Type, bool Tagged>
       }
     }
     if constexpr (is_flattened(member)) {
-      if (!read_flattened<Type>(object.[:member:], found, here)) {
+      if (!read_flattened<Type>(object.[:member:], found, here, extra_valid)) {
         valid = false;
       }
     } else if (!read_member<Type, member>(object, found[field_position_v<Type, member>],
@@ -466,7 +571,7 @@ template <typename Type, bool Tagged>
       valid = false;
     }
   }
-  return valid && passes_checks<^^Type>(object, here);
+  return valid && finish_class(object, here);
 }
 
 template <typename Type>
@@ -474,19 +579,18 @@ template <typename Type>
                                                    const decode_cursor& here) {
   constexpr std::meta::info member = transparent_member_of(^^Type);
   using Inner = std::remove_cv_t<typename[:value_type_of(member):]>;
-  auto decoded = read_value<Inner>(view, here);
+  auto decoded = read_field_value<member, Inner>(view, here);
   if (!decoded) {
     return decode_failed<Type>();
   }
-  if constexpr (!checked_constraints_v<member>.empty() ||
-                !validators_v<member>.empty()) {
+  if constexpr (checks_input_v<member>) {
     if (!accepts_decoded_member<member>(*decoded, view, here)) {
       return decode_failed<Type>();
     }
   }
   Type value = Type();
   value.[:member:] = std::move(*decoded);
-  if (!passes_checks<^^Type>(value, here)) {
+  if (!finish_class(value, here)) {
     return decode_failed<Type>();
   }
   return value;
@@ -708,6 +812,11 @@ template <typename Sequence>
       values[index] = std::move(*decoded);
     } else if constexpr (kind == sequence_kind::bounded) {
       values.unchecked_push_back(std::move(*decoded));
+    } else if constexpr (kind == sequence_kind::set) {
+      if (!values.insert(std::move(*decoded)).second) {
+        here.report(IssueKind::violated_constraint, "duplicates an earlier item");
+        return false;
+      }
     } else {
       values.push_back(std::move(*decoded));
     }
@@ -738,7 +847,7 @@ template <typename Sequence>
           static_string("must have at most " + counted(Sequence::capacity(), "item"));
       return here.fail(IssueKind::wrong_size, limit);
     }
-  } else {
+  } else if constexpr (requires { values.reserve(size); }) {
     values.reserve(size);
   }
   bool valid = true;
@@ -751,6 +860,28 @@ template <typename Sequence>
     return std::unexpected(decode_failure::reported);
   }
   return values;
+}
+
+template <typename Tuple, std::size_t... Index>
+[[nodiscard]] decode_result<Tuple> read_tuple(json_node view, const decode_cursor& here,
+                                              std::index_sequence<Index...>) {
+  constexpr std::string_view reason = "must be an array of the declared fixed size";
+  if (!read_structure(view, here, JsonKind::array, reason)) {
+    return decode_failed<Tuple>();
+  }
+  if (view.size() != sizeof...(Index)) {
+    return here.fail(IssueKind::wrong_size, reason);
+  }
+  // List-initialization reads left to right. Construct the tuple only after
+  // all slots succeed, so none of its elements needs a default constructor.
+  [[maybe_unused]] std::tuple slots{
+      (here.stopped() ? decode_failed<std::tuple_element_t<Index, Tuple>>()
+                      : read_value<std::tuple_element_t<Index, Tuple>>(
+                            view.at(Index), here.element(Index)))...};
+  if (!(std::get<Index>(slots).has_value() && ...)) {
+    return decode_failed<Tuple>();
+  }
+  return decode_result<Tuple>{std::in_place, std::move(*std::get<Index>(slots))...};
 }
 
 template <typename Map>
@@ -818,18 +949,45 @@ template <typename Type>
 }
 
 template <typename Type>
+[[nodiscard]] decode_result<Type> read_literal(const json_node view,
+                                               const decode_cursor& here) {
+  using Scalar = literal_scalar<Type>;
+  if constexpr (std::same_as<Scalar, std::string_view>) {
+    if (view.string() == Type::value) {
+      return Type{};
+    }
+  } else {
+    const auto decoded = read_value<Scalar>(view, here);
+    if (!decoded) {
+      return decode_failed<Type>();
+    }
+    if (*decoded == Type::value) {
+      return Type{};
+    }
+  }
+  static constexpr auto reason =
+      static_string("must equal " + owned_text(literal_json_v<Type>));
+  return here.fail(IssueKind::violated_constraint, reason);
+}
+
+template <typename Type>
 decode_result<Type> read_value(const json_node view, const decode_cursor& here) {
   constexpr auto kind = kind_of(^^Type);
   if constexpr (kind == value_kind::integer) {
     return read_integer<Type>(view, here);
   } else if constexpr (kind == value_kind::floating) {
     return read_float<Type>(view, here);
+  } else if constexpr (kind == value_kind::literal) {
+    return read_literal<Type>(view, here);
   } else if constexpr (kind == value_kind::enumeration) {
     return read_enum<Type>(view, here);
   } else if constexpr (kind == value_kind::optional || kind == value_kind::indirect) {
     return read_wrapped<Type>(view, here);
   } else if constexpr (kind == value_kind::sequence) {
     return read_sequence<Type>(view, here);
+  } else if constexpr (kind == value_kind::tuple) {
+    return read_tuple<Type>(view, here,
+                            std::make_index_sequence<std::tuple_size_v<Type>>{});
   } else if constexpr (kind == value_kind::map) {
     return read_map<Type>(view, here);
   } else if constexpr (kind == value_kind::variant) {

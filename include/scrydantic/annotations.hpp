@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <scrydantic/detail/json_utf.hpp>
 #include <string_view>
 
 /// P3394 annotation vocabulary for Scrydantic's reflected codec and tools.
@@ -84,7 +85,36 @@ struct bound {
       : form{bound_form::floating}, floating{value} {}
 };
 
+// Deduce the scalar type while owning string bytes in the template argument.
+template <typename Type> struct literal_value {
+  static_assert(bound_integer<Type> || std::same_as<Type, bool>,
+                "scrydantic::literal requires a string, integer or bool");
+  Type data;
+  consteval literal_value(Type value) : data{value} {}
+};
+
+template <std::size_t Size> struct literal_value<fixed_text<Size>> : fixed_text<Size> {
+  using fixed_text<Size>::fixed_text;
+};
+
+template <std::size_t Size>
+literal_value(const char (&)[Size]) -> literal_value<fixed_text<Size>>;
+
 } // namespace detail
+
+/// A stateless value whose JSON representation must equal the template argument.
+template <detail::literal_value Constant> struct literal {
+  static constexpr auto value = [] {
+    if constexpr (requires { Constant.view(); }) {
+      static_assert(detail::is_utf8(Constant.view()),
+                    "scrydantic::literal requires UTF-8 text");
+      return Constant.view();
+    } else {
+      return Constant.data;
+    }
+  }();
+  constexpr bool operator==(const literal&) const = default;
+};
 
 template <std::size_t Size> struct description;
 
@@ -225,6 +255,11 @@ template <std::size_t Size> struct tool : detail::fixed_text<Size> {
 
 template <std::size_t Size> tool(const char (&value)[Size]) -> tool<Size>;
 
+struct skip_t {};
+
+/// Omits a member with an initializer from the JSON contract and generated patches.
+inline constexpr skip_t skip{};
+
 struct skip_null_t {};
 
 /// Omits disengaged std::optional members on encode and makes them optional on decode.
@@ -234,6 +269,11 @@ struct emit_null_t {};
 
 /// Restores `null` output for one std::optional member of a skip_null class.
 inline constexpr emit_null_t emit_null{};
+
+struct extra_t {};
+
+/// Stores otherwise unknown object properties in a string-keyed map.
+inline constexpr extra_t extra{};
 
 struct ignore_unknown_t {};
 
@@ -275,9 +315,15 @@ struct length {
   std::size_t max{std::numeric_limits<std::size_t>::max()};
 };
 
-/// Element count bounds for std::vector and std::inplace_vector
+/// Element count bounds for vectors, inplace vectors and sets
 /// (`minItems`/`maxItems`). Unchecked on encode.
 struct items {
+  std::size_t min{};
+  std::size_t max{std::numeric_limits<std::size_t>::max()};
+};
+
+/// Entry count bounds for string-keyed maps (`minProperties`/`maxProperties`).
+struct properties {
   std::size_t min{};
   std::size_t max{std::numeric_limits<std::size_t>::max()};
 };
@@ -291,6 +337,12 @@ template <std::size_t Size> struct pattern : detail::fixed_text<Size> {
 };
 
 template <std::size_t Size> pattern(const char (&value)[Size]) -> pattern<Size>;
+
+template <auto Normalizer> struct normalize_t {};
+
+/// Mutates a supplied value during decoding, before its checks. The function
+/// takes T& and returns void or Status. Omitted fields retain their defaults.
+template <auto Normalizer> inline constexpr normalize_t<Normalizer> normalize{};
 
 template <auto Validator> struct check_t {};
 

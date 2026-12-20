@@ -146,18 +146,22 @@ add_executable(
   codec/coercion_tests.cpp
   codec/compact_schema_tests.cpp
   codec/constraint_tests.cpp
+  codec/container_tests.cpp
   codec/default_diagnostic_tests.cpp
   codec/default_on_error_tests.cpp
   codec/encode_into_tests.cpp
   codec/enumerator_name_tests.cpp
   codec/enumerator_title_tests.cpp
+  codec/extra_tests.cpp
   codec/field_metadata_tests.cpp
   codec/flatten_tests.cpp
   codec/json_schema_tests.cpp
   codec/kind_variant_tests.cpp
+  codec/literal_tests.cpp
   codec/map_tests.cpp
   codec/member_validator_tests.cpp
   codec/model_contract_tests.cpp
+  codec/normalization_tests.cpp
   codec/number_spelling_tests.cpp
   codec/patch_tests.cpp
   codec/reflection_lookup_tests.cpp
@@ -165,6 +169,7 @@ add_executable(
   codec/schema_annotation_tests.cpp
   codec/schema_default_tests.cpp
   codec/schema_keyword_tests.cpp
+  codec/skip_tests.cpp
   codec/tag_key_tests.cpp
   codec/transparent_tests.cpp
   codec/validate_tests.cpp

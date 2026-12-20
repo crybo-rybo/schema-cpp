@@ -15,7 +15,6 @@
 #include <optional>
 #include <scrydantic/annotations.hpp>
 #include <scrydantic/codec.hpp>
-#include <scrydantic/detail/defaults.hpp>
 #include <scrydantic/detail/json_number.hpp>
 #include <scrydantic/json.hpp>
 #include <string>
@@ -24,19 +23,6 @@
 #include <vector>
 
 namespace {
-
-// The map writer can run at compile time even on libraries where std::map itself
-// cannot be constructed in a constant expression yet.
-#ifdef __cpp_lib_constexpr_flat_map
-static_assert([] consteval {
-  std::flat_map<std::string, std::vector<int>, std::greater<>> values{};
-  values["z"] = {2, 3};
-  values["a"] = {1};
-  std::string output{};
-  return scrydantic::detail::append_default_map(output, values, 0) &&
-         output == R"({"a":[1],"z":[2,3]})";
-}());
-#endif
 
 // ---- Reading a schema ---------------------------------------------------------
 
@@ -110,6 +96,14 @@ static_assert(member_text(R"({"a":{"b":[1,"}"]},"c":"x,y","d":-1.5})", "c") ==
               R"("x,y")");
 static_assert(member_text(R"({"a":{"b":[1,"}"]},"c":"x,y","d":-1.5})", "d") == "-1.5");
 static_assert(member_text(R"({"a":{"b":[1,"}"]},"c":"x,y","d":-1.5})", "e").empty());
+
+#ifdef __cpp_lib_constexpr_flat_map
+struct MapDefault {
+  std::flat_map<std::string, std::vector<int>, std::greater<>> scores{{"z", {2, 3}},
+                                                                      {"a", {1}}};
+};
+static_assert(default_of<MapDefault>("scores") == R"({"a":[1],"z":[2,3]})");
+#endif
 
 // ---- The issue's example ------------------------------------------------------
 

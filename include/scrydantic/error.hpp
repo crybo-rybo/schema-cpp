@@ -28,7 +28,7 @@ enum class IssueKind : std::uint8_t {
   /// Tagged variant's tag key value matches no declared tag.
   unknown_tag,
   wrong_size,
-  /// Value violates range, multiple_of, length, or items.
+  /// Value violates a literal or a numeric, length or size constraint.
   violated_constraint,
   /// Value rejected by a scrydantic::check or scrydantic::validator.
   failed_check,

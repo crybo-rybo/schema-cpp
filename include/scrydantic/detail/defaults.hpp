@@ -28,19 +28,6 @@ template <typename Type>
 consteval bool append_default(std::string& output, const Type& value,
                               std::size_t depth);
 
-template <typename Integer>
-consteval void append_default_integer(std::string& output, const Integer value) {
-  if constexpr (std::signed_integral<Integer>) {
-    if (value < 0) {
-      output.push_back('-');
-      // Unsigned negation avoids signed overflow on INT64_MIN.
-      output += decimal(std::uint64_t{0} - static_cast<std::uint64_t>(value));
-      return;
-    }
-  }
-  output += decimal(static_cast<std::uint64_t>(value));
-}
-
 consteval std::size_t significant_digits(const double magnitude) {
   const auto digits = shortest_decimal(magnitude).digits;
   return digits.find_last_not_of('0') + 1U;
@@ -89,13 +76,14 @@ consteval bool append_default_sequence(std::string& output, const Sequence& valu
     return false;
   }
   output.push_back('[');
-  for (std::size_t index = 0; index < value.size(); ++index) {
+  const auto append = [&](const auto& item, const std::size_t index) {
     if (index != 0) {
       output.push_back(',');
     }
-    if (!append_default(output, value[index], depth + 1)) {
-      return false;
-    }
+    return append_default(output, item, depth + 1);
+  };
+  if (!visit_positions(value, append)) {
+    return false;
   }
   output.push_back(']');
   return true;
@@ -124,54 +112,23 @@ consteval bool append_default_object(std::string& output, const Type& value,
   if (depth == max_json_depth) {
     return false;
   }
-  output.push_back('{');
-  bool first = true;
-  const auto separate = [&output, &first] {
-    if (!first) {
-      output.push_back(',');
-    }
-    first = false;
-  };
-  constexpr std::string_view key_of_tag = tag_key_of(^^Type);
-  bool tag_pending = Tagged;
-  const auto write_tag = [&] {
-    if (tag_pending) {
-      separate();
-      append_json_string(output, key_of_tag);
-      output.push_back(':');
-      append_json_string(output, tag_of(^^Type).value_or(""));
-      tag_pending = false;
-    }
-  };
-  if (Tagged && !(is_utf8(tag_of(^^Type).value_or("")) && is_utf8(key_of_tag))) {
-    return false;
-  }
-  template for (constexpr field_layout field : field_layouts_v<Type>) {
-    constexpr std::meta::info member = field.member;
-    constexpr std::string_view key = field.key_view();
-    if (!is_utf8(key)) {
-      return false;
-    }
-    if (key > key_of_tag) {
-      write_tag();
-    }
-    const auto& owner = declaring_object<field.path, field.depth>(value);
-    bool present = true;
-    if constexpr (field.omit_null) {
-      present = owner.[:member:].has_value();
-    }
-    if (present) {
-      separate();
-      append_json_string(output, key);
-      output.push_back(':');
-      if (!append_default(output, owner.[:member:], depth + 1)) {
-        return false;
-      }
-    }
-  }
-  write_tag();
-  output.push_back('}');
-  return true;
+  return append_object_entries<Type, Tagged>(
+      output, value,
+      [&output, depth](std::string_view key, const auto& member) {
+        if (!is_utf8(key)) {
+          return false;
+        }
+        append_json_string(output, key);
+        output.push_back(':');
+        if constexpr (std::same_as<std::remove_cvref_t<decltype(member)>,
+                                   std::string_view>) {
+          append_json_string(output, member);
+          return is_utf8(member);
+        } else {
+          return append_default(output, member, depth + 1);
+        }
+      },
+      [](auto) { return false; });
 }
 
 template <typename Variant>
@@ -201,13 +158,16 @@ consteval bool append_default_leaf(std::string& output, const Type& value) {
     append_json_literal(output, value ? "true" : "false");
     return true;
   } else if constexpr (kind == value_kind::integer) {
-    append_default_integer(output, value);
+    append_decimal_integer(output, value);
     return true;
   } else if constexpr (kind == value_kind::floating) {
     return append_default_number(output, value);
   } else if constexpr (kind == value_kind::string) {
     append_json_string(output, value);
     return is_utf8(value);
+  } else if constexpr (kind == value_kind::literal) {
+    output.append(literal_json_v<Type>);
+    return true;
   } else if constexpr (kind == value_kind::enumeration) {
     return append_default_enumerator(output, value);
   } else {
@@ -228,7 +188,13 @@ consteval bool append_default(std::string& output, const Type& value,
     return append_default(output, *value, depth);
   } else if constexpr (kind == value_kind::indirect) {
     return !value.valueless_after_move() && append_default(output, *value, depth);
-  } else if constexpr (kind == value_kind::sequence) {
+  } else if constexpr (kind == value_kind::sequence || kind == value_kind::tuple) {
+    if constexpr (sequence_kind_of(^^Type) == sequence_kind::set) {
+      // Unordered and custom sets may require sorting by their runtime JSON.
+      if (!value.empty()) {
+        return false;
+      }
+    }
     return append_default_sequence(output, value, depth);
   } else if constexpr (kind == value_kind::map) {
     return append_default_map(output, value, depth);

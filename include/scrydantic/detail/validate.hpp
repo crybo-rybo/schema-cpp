@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <concepts>
 #include <cstddef>
 #include <expected>
 #include <meta>
@@ -11,6 +12,7 @@
 #include <scrydantic/error.hpp>
 #include <scrydantic/json.hpp>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -41,16 +43,26 @@ template <typename Root, std::meta::info Member, typename Owner>
   }
 }
 
+template <typename Map>
+[[nodiscard]] bool validate_map(const Map& values, const decode_cursor& here,
+                                std::size_t depth);
+
 template <typename Root, typename Owner>
 [[nodiscard]] bool validate_object(const Owner& object, const decode_cursor& here,
-                                   const std::size_t depth) {
-  bool valid = true;
+                                   const std::size_t depth, bool extra_valid = true) {
+  if constexpr (std::same_as<Root, Owner> && has_extra_v<Root>) {
+    using Map = std::remove_cvref_t<decltype(extra_store(object))>;
+    if constexpr (has_checks_v<Map>) {
+      extra_valid = validate_map(extra_store(object), here, depth);
+    }
+  }
+  bool valid = !has_extra_v<Owner> || extra_valid;
   template for (constexpr std::meta::info member : declared_members_v<Owner>) {
     if (here.stopped()) {
       return false;
     }
     if constexpr (is_flattened(member)) {
-      if (!validate_object<Root>(object.[:member:], here, depth)) {
+      if (!validate_object<Root>(object.[:member:], here, depth, extra_valid)) {
         valid = false;
       }
     } else if (!validate_member<Root, member>(object, here, depth)) {
@@ -64,47 +76,26 @@ template <typename Sequence>
 [[nodiscard]] bool validate_sequence(const Sequence& values, const decode_cursor& here,
                                      const std::size_t depth) {
   bool valid = true;
-  for (std::size_t index = 0; index < values.size() && !here.stopped(); ++index) {
-    if (!validate_value(values[index], here.element(index), depth)) {
+  visit_positions(values, [&](const auto& item, const std::size_t index) {
+    if (!validate_value(item, here.element(index), depth)) {
       valid = false;
     }
-  }
+    return !here.stopped();
+  });
   return valid;
 }
 
-// Checks entries in canonical key order (outlived by map). Duplicates write_map()'s
-// sort rather than sharing a helper to avoid altering encoder codegen.
+// Checks entries in canonical key order (outlived by map).
 template <typename Map>
 [[nodiscard]] bool validate_map(const Map& values, const decode_cursor& here,
                                 const std::size_t depth) {
-  using Entry = typename Map::value_type;
   bool valid = true;
-  const auto validate_entry = [&here, &valid, depth](const Entry& entry) {
-    if (!validate_value(entry.second, here.entry(entry.first), depth)) {
+  for (const auto& [key, mapped] : ordered_entries(values)) {
+    if (here.stopped()) {
+      break;
+    }
+    if (!validate_value(mapped, here.entry(key), depth)) {
       valid = false;
-    }
-  };
-  if constexpr (iterates_in_key_order(^^Map)) {
-    for (const Entry& entry : values) {
-      if (here.stopped()) {
-        break;
-      }
-      validate_entry(entry);
-    }
-  } else {
-    std::vector<const Entry*> entries{};
-    entries.reserve(values.size());
-    for (const Entry& entry : values) {
-      entries.push_back(&entry);
-    }
-    std::ranges::sort(entries, {}, [](const Entry* const entry) {
-      return std::string_view{entry->first};
-    });
-    for (const Entry* const entry : entries) {
-      if (here.stopped()) {
-        break;
-      }
-      validate_entry(*entry);
     }
   }
   return valid;
@@ -151,7 +142,7 @@ bool validate_value([[maybe_unused]] const Type& value,
   } else if (depth == max_json_depth) {
     // Remaining checked types are JSON arrays or objects.
     return true;
-  } else if constexpr (kind == value_kind::sequence) {
+  } else if constexpr (kind == value_kind::sequence || kind == value_kind::tuple) {
     return validate_sequence(value, here, depth + 1);
   } else if constexpr (kind == value_kind::map) {
     return validate_map(value, here, depth + 1);
