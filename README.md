@@ -78,7 +78,8 @@ auto encoded = schemacpp::encode(shape);
 // encoded->text:
 //   {"radius":1.5,"type":"circle"}
 
-auto decoded = schemacpp::decode<Shape>(R"({"type": "hex"})");
+const char* invalid_shape = R"({"type": "hex"})";
+auto decoded = schemacpp::decode<Shape>(invalid_shape);
 // decoded.error().message:
 //   $.type must be one of: circle, square
 ```
@@ -116,10 +117,11 @@ const auto* search = registry->find("search_docs");
 //    "required":["query"],"type":"object"}
 
 // Dispatch by name: decodes & validates arguments, calls the function, encodes the result.
-auto ok = registry->invoke("search_docs", R"({"query": "reflection"})");
+const char* valid_args = R"({"query": "reflection"})";
+auto ok = registry->invoke("search_docs", valid_args);
 
-auto err = registry->invoke(
-    "search_docs", R"({"query": "reflection", "limit": 99})");
+const char* invalid_args = R"({"query": "reflection", "limit": 99})";
+auto err = registry->invoke("search_docs", invalid_args);
 // err.error().model_message:
 //   $.limit must be at most 50
 ```

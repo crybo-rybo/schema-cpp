@@ -61,11 +61,15 @@ without surrounding whitespace. Key order, internal whitespace, duplicate keys,
 string escapes, and full number spellings all survive decoding:
 
 ```cpp
-struct Message { schemacpp::Json payload; };
+struct Message {
+  schemacpp::Json payload;
+};
 
-auto message = schemacpp::decode<Message>(
-    R"({"payload": {"id":123456789012345678901234,"b":1,"a":2.50} })");
-message->payload.text; // {"id":123456789012345678901234,"b":1,"a":2.50}
+const char* input =
+    R"({"payload": {"id":123456789012345678901234,"b":1,"a":2.50} })";
+auto message = schemacpp::decode<Message>(input);
+// message->payload.text:
+//   {"id":123456789012345678901234,"b":1,"a":2.50}
 ```
 
 To forward that payload byte for byte, use
@@ -125,15 +129,20 @@ empty tuple). Wrong lengths report at the array; element issues report by index.
 **Maps.** Use a map when the input supplies the keys.
 
 ```cpp
-struct Scores { std::map<std::string, int> by_player; };
+struct Scores {
+  std::map<std::string, int> by_player;
+};
 
-schemacpp::encode(Scores{{{"zed", 1}, {"amy", 2}}})->text;
-// {"by_player":{"amy":2,"zed":1}}
+Scores scores{.by_player = {{"zed", 1}, {"amy", 2}}};
+auto encoded = schemacpp::encode(scores);
+// encoded->text:
+//   {"by_player":{"amy":2,"zed":1}}
 
-schemacpp::decode<Scores>(R"({"by_player":{"amy":"two","a b":1.5}})")
-    .error().message;
-// $.by_player["a b"] must be an integer
-// $.by_player.amy must be an integer
+const char* invalid = R"({"by_player":{"amy":"two","a b":1.5}})";
+auto decoded = schemacpp::decode<Scores>(invalid);
+// decoded.error().message:
+//   $.by_player["a b"] must be an integer
+//   $.by_player.amy must be an integer
 ```
 
 The key type must be `std::string`. The mapped type can be any type from the
@@ -292,8 +301,10 @@ struct [[= schemacpp::skip_null]] Profile {
   std::optional<std::string> phone; // null when empty
 };
 
-schemacpp::encode(Profile{.name = "Ada"})->text;
-// {"display_name":"Ada","phone":null}
+Profile profile{.name = "Ada"};
+auto encoded = schemacpp::encode(profile);
+// encoded->text:
+//   {"display_name":"Ada","phone":null}
 ```
 
 **Internal state.** Use `skip` for a cache, resource handle or other local
@@ -328,12 +339,19 @@ struct Record {
   std::map<std::string, schemacpp::Json> extensions;
 };
 
-auto record = schemacpp::decode<Record>(R"({"z":[ 1 ],"id":5,"a":true})").value();
+const char* input = R"({"z":[ 1 ],"id":5,"a":true})";
+auto decoded = schemacpp::decode<Record>(input);
+
+Record record = *decoded;
 record.id = 6;
-schemacpp::encode(record)->text;
-// {"a":true,"id":6,"z":[1]}
-schemacpp::encode_verbatim(record)->text;
-// {"a":true,"id":6,"z":[ 1 ]}
+
+auto canonical = schemacpp::encode(record);
+// canonical->text:
+//   {"a":true,"id":6,"z":[1]}
+
+auto verbatim = schemacpp::encode_verbatim(record);
+// verbatim->text:
+//   {"a":true,"id":6,"z":[ 1 ]}
 ```
 
 Use `std::map<std::string, T>`, `std::flat_map<std::string, T>` or
@@ -367,14 +385,21 @@ struct [[= schemacpp::rename_all{schemacpp::camel_case}]] Tool {
 };
 
 Tool tool{
-    .name = "search", .input_schema = {"{}"}, .read_only_hint = true, .meta = {"{}"}};
-schemacpp::encode(tool)->text;
-// {"_meta":{},"inputSchema":{},"name":"search","readOnlyHint":true}
-schemacpp::decode<Tool>(
-    R"({"_meta":{},"input_schema":{},"name":"search","readOnlyHint":true})")
-    .error().model_message;
-// $ contains unknown member "input_schema"
-// $.inputSchema is a required member
+    .name = "search",
+    .input_schema = {"{}"},
+    .read_only_hint = true,
+    .meta = {"{}"},
+};
+auto encoded = schemacpp::encode(tool);
+// encoded->text:
+//   {"_meta":{},"inputSchema":{},"name":"search","readOnlyHint":true}
+
+const char* wrong_case =
+    R"({"_meta":{},"input_schema":{},"name":"search","readOnlyHint":true})";
+auto decoded = schemacpp::decode<Tool>(wrong_case);
+// decoded.error().model_message:
+//   $ contains unknown member "input_schema"
+//   $.inputSchema is a required member
 ```
 
 The derived key is the member's canonical key in the schema, encoded JSON and
@@ -428,7 +453,9 @@ struct User {
 };
 
 auto user = schemacpp::decode<User>(R"({"userName":"Ada"})");
-schemacpp::encode(*user)->text; // {"username":"Ada"}
+auto encoded = schemacpp::encode(*user);
+// encoded->text:
+//   {"username":"Ada"}
 ```
 
 A patch or tool argument accepts the same spellings. A tool parameter that
@@ -458,14 +485,22 @@ enum class Visibility {
   private_ [[= schemacpp::name{"private"}]],
   internal,
 };
-struct Post { Visibility visibility; };
 
-schemacpp::schema_v<Visibility>;
+struct Post {
+  Visibility visibility;
+};
+
+constexpr auto schema = schemacpp::schema_v<Visibility>;
 // {"enum":["public","private","internal"],"type":"string"}
-schemacpp::encode(Post{Visibility::public_})->text;
-// {"visibility":"public"}
-schemacpp::decode<Post>(R"({"visibility":"public_"})").error().model_message;
-// $.visibility is not a declared enumerator; must be one of: public, private, internal
+
+Post post{.visibility = Visibility::public_};
+auto encoded = schemacpp::encode(post);
+// encoded->text:
+//   {"visibility":"public"}
+
+auto decoded = schemacpp::decode<Post>(R"({"visibility":"public_"})");
+// decoded.error().model_message:
+//   $.visibility is not a declared enumerator; must be one of: public, private, internal
 ```
 
 An enum with one enumerator is a constant:
@@ -538,15 +573,22 @@ each kind, and a value is the alternative of its own kind:
 | object | an aggregate or a map |
 
 ```cpp
-struct Item { std::string name; };
-
-struct Request {
-  std::variant<std::int64_t, std::string> id;    // 7 or "abc"
-  std::variant<Item, std::vector<Item>> items;   // one item or a list of them
+struct Item {
+  std::string name;
 };
 
-schemacpp::encode(Request{.id = "abc", .items = Item{.name = "pen"}})->text;
-// {"id":"abc","items":{"name":"pen"}}
+struct Request {
+  std::variant<std::int64_t, std::string> id;   // 7 or "abc"
+  std::variant<Item, std::vector<Item>> items;  // one item or a list of them
+};
+
+Request request{
+    .id = "abc",
+    .items = Item{.name = "pen"},
+};
+auto encoded = schemacpp::encode(request);
+// encoded->text:
+//   {"id":"abc","items":{"name":"pen"}}
 
 schemacpp::schema_v<Request>
 // {"additionalProperties":false,
@@ -585,12 +627,16 @@ struct [[= schemacpp::tag{"square"}]] Square {
 };
 
 using Shape = std::variant<Circle, Square>;
-// Shape{Circle{1.5}} encodes as {"radius":1.5,"type":"circle"}
+
+Shape shape = Circle{.radius = 1.5};
+auto encoded = schemacpp::encode(shape);
+// encoded->text:
+//   {"radius":1.5,"type":"circle"}
 
 using Label = std::variant<std::monostate, std::string, Circle, Square>;
-// Label{}          encodes as null
-// Label{"unit"}    encodes as "unit"
-// Label{Square{2}} encodes as {"side":2,"type":"square"}
+// Label{}                   encodes as null
+// Label{"unit"}             encodes as "unit"
+// Label{Square{.side = 2}}  encodes as {"side":2,"type":"square"}
 ```
 
 A variant's only aggregate needs no tag. Without one it is the plain object it
@@ -624,9 +670,14 @@ struct [[= schemacpp::tag{"url"},
 };
 
 using InputRequest = std::variant<FormRequest, UrlRequest>;
-// InputRequest{FormRequest{"Name?"}} encodes as {"message":"Name?","mode":"form"}
-// {"message":"hi"}                   decodes as a FormRequest
-// {"message":"hi","mode":"fax"}      fails: $.mode must be one of: form, url
+
+InputRequest request = FormRequest{.message = "Name?"};
+auto encoded = schemacpp::encode(request);
+// encoded->text:
+//   {"message":"Name?","mode":"form"}
+
+// {"message":"hi"}               decodes as a FormRequest
+// {"message":"hi","mode":"fax"}  fails: $.mode must be one of: form, url
 
 schemacpp::schema_v<InputRequest>
 // {"anyOf":[
@@ -674,9 +725,13 @@ struct ToolList {
   Page page;
 };
 
-ToolList list{.tools = {{.name = "search"}}, .page = {.next_cursor = "abc"}};
-schemacpp::encode(list)->text;
-// {"next_cursor":"abc","tools":[{"name":"search"}]}
+ToolList list{
+    .tools = {Tool{.name = "search"}},
+    .page = Page{.next_cursor = "abc"},
+};
+auto encoded = schemacpp::encode(list);
+// encoded->text:
+//   {"next_cursor":"abc","tools":[{"name":"search"}]}
 ```
 
 `next_cursor` is a field of `ToolList` everywhere: in the schema's `properties`
@@ -712,8 +767,10 @@ struct Server {
   Port port{.value = 8080};
 };
 
-schemacpp::encode(Server{.host = "localhost"})->text;
-// {"host":"localhost","port":8080}
+Server server{.host = "localhost"};
+auto encoded = schemacpp::encode(server);
+// encoded->text:
+//   {"host":"localhost","port":8080}
 ```
 
 Constraints and validators on the sole member, plus class-level `check<&fn>` or
@@ -997,7 +1054,9 @@ tool parameter or result, or the root. A constraint on a `Json` member is a
 compile error.
 
 ```cpp
-struct Payload { schemacpp::Json data; };
+struct Payload {
+  schemacpp::Json data;
+};
 
 schemacpp::schema_v<Payload>
 // {"additionalProperties":false,"properties":{"data":{}},
@@ -1017,9 +1076,11 @@ argument object, but it can be a member of one.
 each, so equal values always encode to equal bytes.
 
 ```cpp
-auto json = schemacpp::encode(Reading{.degrees = 21.5});
+Reading reading{.degrees = 21.5};
+auto json = schemacpp::encode(reading);
 if (json) {
-  json->text; // {"degrees":21.5,"label":null,"unit":"celsius"}
+  // json->text:
+  //   {"degrees":21.5,"label":null,"unit":"celsius"}
 }
 ```
 
@@ -1040,19 +1101,26 @@ struct Payload {
   schemacpp::Json raw;
 };
 
-Payload p{.eps = 1e-7, .raw = {.text = R"({ "z" : 1.50 , "a" : 1 })"}};
+Payload payload{
+    .eps = 1e-7,
+    .raw = {.text = R"({ "z" : 1.50 , "a" : 1 })"},
+};
 
 // Canonicalize the entire document (the default):
-schemacpp::encode(p)->text;
-// {"eps":1E-7,"raw":{"a":1,"z":1.5}}
+auto canonical = schemacpp::encode(payload);
+// canonical->text:
+//   {"eps":1E-7,"raw":{"a":1,"z":1.5}}
 
 // Canonical typed fields while keeping embedded Json bytes verbatim:
-schemacpp::encode(p, {.json = schemacpp::JsonSpelling::verbatim})->text;
-// {"eps":1E-7,"raw":{ "z" : 1.50 , "a" : 1 }}
+schemacpp::EncodeOptions verbatim_json{.json = schemacpp::JsonSpelling::verbatim};
+auto mixed = schemacpp::encode(payload, verbatim_json);
+// mixed->text:
+//   {"eps":1E-7,"raw":{ "z" : 1.50 , "a" : 1 }}
 
 // Shortest std::to_chars floats and verbatim embedded Json (same as encode_verbatim):
-schemacpp::encode_verbatim(p)->text;
-// {"eps":1e-07,"raw":{ "z" : 1.50 , "a" : 1 }}
+auto verbatim = schemacpp::encode_verbatim(payload);
+// verbatim->text:
+//   {"eps":1e-07,"raw":{ "z" : 1.50 , "a" : 1 }}
 ```
 
 `EncodeOptions` carries `NumberSpelling numbers` (`canonical` or `shortest`,
@@ -1119,12 +1187,18 @@ failed initializer or rejected duplicate key still appears in a full report,
 replacing the latest other issue.
 
 ```cpp
-auto drawing = schemacpp::decode<Drawing>(
-    R"({"shapes":[{"type":"circle","radius":"big"},{"type":"hex"}],"extra":1})");
-drawing.error().message;
-// $ contains unknown member "extra"
-// $.shapes[0].radius must be a number
-// $.shapes[1].type must be one of: circle, square
+const char* input = R"({
+  "shapes": [
+    {"type": "circle", "radius": "big"},
+    {"type": "hex"}
+  ],
+  "extra": 1
+})";
+auto drawing = schemacpp::decode<Drawing>(input);
+// drawing.error().message:
+//   $ contains unknown member "extra"
+//   $.shapes[0].radius must be a number
+//   $.shapes[1].type must be one of: circle, square
 ```
 
 Here the first issue's path is the parent object. Its `unknown_key` owns
@@ -1264,16 +1338,19 @@ annotate the member — or its class — with `default_on_error`:
 
 ```cpp
 struct Preferences {
-  std::string user;                                         // required, stays strict
+  std::string user; // required, stays strict
+
   [[= schemacpp::default_on_error,
     = schemacpp::range{.min = 1, .max = 100}]]
   int page_size = 25;
-  [[= schemacpp::skip_null, = schemacpp::default_on_error]]
+
+  [[= schemacpp::skip_null,
+    = schemacpp::default_on_error]]
   std::optional<std::string> theme;
 };
 
-auto prefs = schemacpp::decode<Preferences>(
-    R"({"page_size":500,"theme":123,"user":"ada"})");
+const char* input = R"({"page_size":500,"theme":123,"user":"ada"})";
+auto prefs = schemacpp::decode<Preferences>(input);
 // prefs->user == "ada", prefs->page_size == 25, prefs->theme == std::nullopt
 ```
 
@@ -1327,8 +1404,8 @@ even when the C++ model provides default member initializers, `skip_null`, or
 function default arguments:
 
 ```cpp
-const auto result = schemacpp::decode<Preferences>(
-    R"({"user":"ada"})", schemacpp::DecodeOptions{.require_all_members = true});
+schemacpp::DecodeOptions options{.require_all_members = true};
+const auto result = schemacpp::decode<Preferences>(R"({"user":"ada"})", options);
 // fails: $.page_size is a required member / $.theme is a required member
 ```
 
@@ -1520,11 +1597,11 @@ struct User {
 using UpdateUser = schemacpp::patch_t<User>;
 
 User user{"Ada", 31, "A"};
-auto status = schemacpp::decode<UpdateUser>(R"({"age":32,"nickname":null})")
-    .and_then([&](const auto& change) {
-      return schemacpp::apply_patch(user, change);
-    });
-// On success, user is {"Ada", 32, std::nullopt}.
+auto change = schemacpp::decode<UpdateUser>(R"({"age":32,"nickname":null})");
+if (change) {
+  auto status = schemacpp::apply_patch(user, *change);
+  // On success, user is {"Ada", 32, std::nullopt}.
+}
 ```
 
 Start a hand-built patch with `UpdateUser change{}`. Every field begins
@@ -1639,15 +1716,17 @@ as a `JsonView` that is already parsed (see **Parsed arguments**), and returns
 a `Result<Json>`:
 
 ```cpp
-tools[0].input_schema.text;
+const auto& forecast = tools[0];
+forecast.input_schema.text;
 // {"additionalProperties":false,
 //  "properties":{"city":{"type":"string"},
 //                "days":{"type":"integer"}},
 //  "required":["city","days"],"type":"object"}
-tools[0].output_schema->text; // the same text as schemacpp::schema_v<Reading>
+forecast.output_schema->text; // the same text as schemacpp::schema_v<Reading>
 
-auto result = tools[0].invoke(R"({"city":"Oslo"})");
-result.error().model_message; // $.days is a required member
+auto result = forecast.invoke(R"({"city":"Oslo"})");
+// result.error().model_message:
+//   $.days is a required member
 ```
 
 `bind`, `bind(toolbox)`, `make_tool`, and `bind_handler` accept an optional
@@ -1656,9 +1735,9 @@ result.error().model_message; // $.days is a required member
 published schemas unchanged:
 
 ```cpp
-auto lenient = schemacpp::bind<^^weather>(
-    schemacpp::DecodeOptions{.coerce_scalars = true});
-lenient[0].invoke(R"({"city":"Oslo","days":"2"})"); // decodes days as 2
+schemacpp::DecodeOptions options{.coerce_scalars = true};
+auto lenient = schemacpp::bind<^^weather>(options);
+auto reply = lenient[0].invoke(R"({"city":"Oslo","days":"2"})"); // decodes days as 2
 ```
 
 **Compact tool schemas.** Pass `SchemaMode::compact` after the reflected
@@ -1706,18 +1785,20 @@ std::vector<Book> search(
 
 } // namespace catalog
 
-auto found = schemacpp::bind<^^catalog>();
-found[0].input_schema.text;
+auto bound = schemacpp::bind<^^catalog>();
+const auto& search = bound[0];
+search.input_schema.text;
 // {"additionalProperties":false,
 //  "properties":{"limit":{"maximum":50,"minimum":1,"type":"integer"},
 //                "query":{"description":"Title or author","type":"string"}},
 //  "required":["query"],"type":"object"}
 
-found[0].invoke(R"({"query":"dune"})");
+auto ok = search.invoke(R"({"query":"dune"})");
 // calls search("dune"), so limit is 10
-found[0].invoke(R"({"query":"dune","limit":99})")
-    .error().model_message;
-// $.limit must be at most 50
+
+auto err = search.invoke(R"({"query":"dune","limit":99})");
+// err.error().model_message:
+//   $.limit must be at most 50
 ```
 
 A default argument changes only whether the member is required. The member
@@ -1768,11 +1849,15 @@ std::string store(schemacpp::Json document) { return document.text; }
 }
 
 auto stored = schemacpp::bind<^^documents>();
-stored[0].input_schema.text;
+const auto& store = stored[0];
+store.input_schema.text;
 // {"additionalProperties":false,"properties":{"document":{}},
 //  "required":["document"],"type":"object"}
-stored[0].invoke(R"({"document":{"b":[1, 2.50],"a":null}})")->text;
-// "{\"b\":[1, 2.50],\"a\":null}"
+
+const char* args = R"({"document":{"b":[1, 2.50],"a":null}})";
+auto reply = store.invoke(args);
+// reply->text:
+//   "{\"b\":[1, 2.50],\"a\":null}"
 ```
 
 **Return values.** A tool can return any supported type, a `Result` of one,
@@ -1847,7 +1932,10 @@ can catch around the call and send a fixed failure message. Keep the text
 of an exception in the log too.
 
 ```cpp
-struct Reply { std::string text; bool is_error{}; };
+struct Reply {
+  std::string text;
+  bool is_error{};
+};
 
 Reply call(const schemacpp::BoundTool<>& tool, schemacpp::Json arguments) {
   schemacpp::Result<schemacpp::Json> result;
@@ -1902,7 +1990,8 @@ private:
   int count_{};
 };
 
-auto counter_tools = schemacpp::bind(std::make_shared<Counter>());
+auto counter = std::make_shared<Counter>();
+auto counter_tools = schemacpp::bind(counter);
 ```
 
 **Call context.** To pass the host's own data to each call, such as the current
@@ -1911,7 +2000,9 @@ user, give the binding a context type. A tool takes it as a leading
 takes the context first:
 
 ```cpp
-struct Session { std::string user; };
+struct Session {
+  std::string user;
+};
 
 namespace session_tools {
 [[= schemacpp::tool{"Say who is calling"}]]
@@ -1919,7 +2010,8 @@ std::string whoami(const Session& session) { return session.user; }
 }
 
 auto tools = schemacpp::bind<^^session_tools, Session>();
-tools[0].invoke(Session{"ada"}, "{}"); // "ada"
+Session session{.user = "ada"};
+auto reply = tools[0].invoke(session, "{}"); // "ada"
 ```
 
 A tool that needs one thing from the host does not have to take the whole
@@ -1967,7 +2059,9 @@ A supplier can refuse the call. If `supply` returns a `Result`, a failed one
 ends the call with its `Error`, unchanged, and the tool does not run:
 
 ```cpp
-struct Admin { std::string name; };
+struct Admin {
+  std::string name;
+};
 
 template <> struct schemacpp::supplier<Admin, Desk> {
   static schemacpp::Result<Admin> supply(const Desk& desk) {
@@ -1984,8 +2078,10 @@ void delete_report(std::string name, Admin admin);
 }
 
 auto rebound = schemacpp::bind<^^desk_tools, Desk>(); // delete_report too
-rebound[1].invoke(Desk{.user = "bob"}, R"({"name":"q3"})")
-    .error().model_message; // only an administrator may do this
+Desk bob{.user = "bob"};
+auto reply = rebound[1].invoke(bob, R"({"name":"q3"})");
+// reply.error().model_message:
+//   only an administrator may do this
 ```
 
 Suppliers run in the order of their parameters, after the arguments have
@@ -2018,13 +2114,19 @@ A name the set does not hold gets a refusal that lists the names it does, which
 `unknown_tool_error(name, known)` builds for a host that keeps its own table:
 
 ```cpp
-auto set = schemacpp::ToolSet<>::make(schemacpp::bind<^^weather>());
-set->invoke("forecast", R"({"city":"Oslo","days":2})");
-set->invoke("fly", "{}").error().model_message;
-// unknown tool "fly"; known tools: forecast
+auto bound = schemacpp::bind<^^weather>();
+auto set = schemacpp::ToolSet<>::make(std::move(bound));
 
-set->find("forecast")->description; // Get the forecast for a city
-set->tools();                       // every tool, in the order given, to list
+auto ok = set->invoke("forecast", R"({"city":"Oslo","days":2})");
+
+auto missing = set->invoke("fly", "{}");
+// missing.error().model_message:
+//   unknown tool "fly"; known tools: forecast
+
+const auto* forecast = set->find("forecast");
+// forecast->description == "Get the forecast for a city"
+
+const auto& all = set->tools(); // every tool, in the order given, to list
 ```
 
 A set does not change once it is made. To add or remove tools, take them back
@@ -2062,7 +2164,9 @@ not an object fails as its text does:
 
 ```cpp
 auto list = schemacpp::JsonView::parse(R"(["Oslo",2])");
-set->invoke("forecast", *list).error().model_message; // $ must be an object
+auto bad = set->invoke("forecast", *list);
+// bad.error().model_message:
+//   $ must be an object
 ```
 
 Calling a tool does not change the set either. A handler can be called through
@@ -2077,13 +2181,16 @@ whose `operator()` is not `const`, is a compile error. Keep state that calls
 change outside the callable, in a toolbox or behind a pointer it captures:
 
 ```cpp
-struct Ticket { std::string title; };
+struct Ticket {
+  std::string title;
+};
 
 auto next_id = std::make_shared<std::atomic<std::int64_t>>(1);
 const auto open_ticket = schemacpp::bind_handler<Ticket>(
     [next_id](Ticket) { return next_id->fetch_add(1); });
-open_ticket(R"({"title":"Fix the lamp"})")->text; // 1
-open_ticket(R"({"title":"Oil the door"})")->text; // 2
+
+auto first = open_ticket(R"({"title":"Fix the lamp"})");  // first->text == "1"
+auto second = open_ticket(R"({"title":"Oil the door"})"); // second->text == "2"
 ```
 
 `make_tool` returns a `BoundTool` with both schemas inferred. As with a
@@ -2107,7 +2214,7 @@ tool.invoke = [](const schemacpp::JsonView& arguments)
     -> schemacpp::Result<schemacpp::Json> {
   return schemacpp::Json{.text = std::to_string(arguments.size())};
 };
-tool.invoke(R"({"title":"Fix the lamp"})")->text; // 1
+auto reply = tool.invoke(R"({"title":"Fix the lamp"})"); // reply->text == "1"
 ```
 
 **Without handlers.** `describe<^^ns>()`, or `describe<Toolbox>()` for a
