@@ -5,6 +5,7 @@ Everything is in one header, `<scrydantic/scrydantic.hpp>`, and in the
 in prose, but not in code.
 
 - [Models](#models)
+- [Adapting a domain type](#adapting-a-domain-type)
 - [Annotations](#annotations)
 - [Schemas](#schemas)
 - [Encoding](#encoding)
@@ -35,6 +36,7 @@ constructors of its own. Its members can be any of these types:
 | `std::array<T, N>` | an array of exactly `N` elements |
 | `std::map<std::string, T>`, `std::unordered_map<std::string, T>` | an object with any keys, each value a `T` |
 | `std::indirect<T>` | whatever `T` is |
+| a [class with an adapter](#adapting-a-domain-type) | the adapter's wire type |
 | another aggregate | an object |
 | `std::variant<A, B, ...>` | the alternative that the value's JSON kind selects; aggregates with a `tag` are objects that also carry the tag, under `"type"` or the key a `tag_key` names |
 | `std::monostate`, as a variant alternative | `null` |
@@ -110,6 +112,77 @@ struct Comment {
 
 A type whose default value would be infinite, such as one that holds a plain
 `std::indirect` of itself, does not compile.
+
+## Adapting a domain type
+
+Specialize `scrydantic::adapter<T>` for a non-aggregate class with its own
+construction rules. The [catalog example](../examples/catalog_id.cpp)
+uses a product ID whose constructor is private. Its JSON representation is
+a string with a length constraint. A transparent wrapper gives the type
+its schema and checks.
+
+```cpp
+struct [[= scrydantic::transparent]] ProductCode {
+  [[= scrydantic::length{.min = 5, .max = 16}]] std::string text;
+};
+
+template <> struct scrydantic::adapter<ProductId> {
+  using wire_type = ProductCode;
+
+  static scrydantic::Result<ProductId> from_wire(ProductCode code) {
+    auto id = ProductId::parse(std::move(code.text));
+    if (!id) {
+      return scrydantic::fail("must start with sku-");
+    }
+    return std::move(*id);
+  }
+
+  static scrydantic::Result<ProductCode> to_wire(const ProductId& id) {
+    if (id.text().empty()) {
+      return scrydantic::fail("must identify a product", "empty product ID");
+    }
+    return ProductCode{id.text()};
+  }
+};
+
+static_assert(scrydantic::schema_v<ProductId> == scrydantic::schema_v<ProductCode>);
+```
+
+Define the specialization in a shared header after the types are complete,
+before querying any concept, schema or operation that uses the type. All
+translation units must see the same definition. The wire type must be a
+complete, unqualified `SupportedValue`. The two functions must return the
+exact `Result` types above. An adapter cannot replace a built-in type,
+aggregate, enumeration or transparent wrapper. Cyclic adapter definitions
+are rejected.
+
+- Decoding first decodes the wire type with the current options, path and
+  constraints. Then `from_wire` receives the value. Return an owning object
+  that remains usable after the wire value is destroyed. A refused conversion
+  gives a `failed_check` issue at the current path.
+- Encoding calls `to_wire` and writes its value with the selected spelling.
+  For example, a `Json` representation preserves its source in
+  `encode_verbatim`. A failed conversion stops writing with a host error.
+- `validate` converts to the wire type and checks its constraints and
+  validators. Use `encode_checked` for that check before writing. As with
+  bound tool results, checking and writing can each call `to_wire`, so keep
+  that conversion deterministic and free of side effects. Errors in tool
+  results stay private to the host.
+
+Put representation constraints on the wire type. A member `check` on the
+domain value can enforce an application rule after conversion. Scrydantic
+does not call converters to generate schema defaults. An initializer still
+applies on omission, and `validate_defaults` can check it at runtime.
+
+A decoded domain type must support move construction and assignment. It
+can lack a default constructor at the root and in containers such as
+`std::vector` and `std::optional`. The containing aggregate still needs
+a usable default constructor. Give a member an initializer, or use an
+optional when null is meaningful. For a tool parameter that lacks a default
+constructor, use such an argument struct or give the parameter a default
+argument. Use the same adapted type for results, mapped values and patch
+replacements. An omitted patch field leaves the old ID alone, and a null
+replacement clears an optional ID.
 
 ## Annotations
 
