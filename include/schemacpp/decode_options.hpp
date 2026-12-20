@@ -23,6 +23,9 @@ struct DecodeOptions {
   bool reject_duplicate_keys{};
   /// Write decoded `Json` values in canonical form instead of preserving source text.
   bool canonicalize_json{};
+  /// Require every declared wire member of every decoded object to be explicitly
+  /// present in JSON, even when C++ defaults or skip_null exist.
+  bool require_all_members{};
 };
 
 } // namespace schemacpp

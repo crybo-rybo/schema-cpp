@@ -1208,6 +1208,42 @@ recovered member initializers before class validators run. Failing defaults set
 `model_message` empty. C++ function default arguments cannot be inspected by
 reflection, so use a model member initializer when defaults must be checked.
 
+**Requiring every member.** Set `DecodeOptions{.require_all_members = true}`
+(on `decode`, `bind`, `make_tool`, or `bind_handler`) to require every declared
+wire member of every decoded object to appear explicitly in the JSON input,
+even when the C++ model provides default member initializers, `skip_null`, or
+function default arguments:
+
+```cpp
+const auto result = schemacpp::decode<Preferences>(
+    R"({"user":"ada"})", schemacpp::DecodeOptions{.require_all_members = true});
+// fails: $.page_size is a required member / $.theme is a required member
+```
+
+The policy applies recursively across nested aggregates, containers, arrays,
+maps, tuples, `std::optional`, `std::indirect`, `transparent` wrappers, adapted
+wire types, flattened structs, coerced structures, and tagged or untagged
+`std::variant` alternatives (tagged variants with `default_tag` still select the
+default alternative when untagged and require all of that alternative's declared
+wire members). Missing keys report `IssueKind::missing_member`
+(`is a required member`) at their full path in the same single pass, without
+changing `schema_v`, `input_schema_v`, or `fields_v`:
+
+- Accepted `alias` keys count as presence; conflicting aliases still report
+  `conflicting_member`.
+- Non-wire members (`skip` and `extra`) are not required, while flattened
+  structs' wire members are required.
+- `std::optional` members — both regular and `skip_null` — require the key to
+  be present; explicit `null` satisfies presence and decodes to `std::nullopt`.
+- A missing key fails with `missing_member` even when an enclosing member has
+  `default_on_error`. No recovery callback runs for that failure. Other errors
+  in a supplied value still trigger fallback, invoke `on_recovery` once, and
+  run default validation when `validate_defaults = true`.
+- Under `validate_defaults = true`, omitted keys fail immediately with
+  `missing_member` before default validation.
+- On bound tools with C++ default arguments, each omitted parameter reports one
+  `missing_member` (`is a required member`) rather than a dependency error.
+
 `Result<T>` is `std::expected<T, Error>`, and `Status` is `Result<void>`. Check
 a result before you use its value or its error. At `-O2`, GCC can give a false
 `-Wfree-nonheap-object` warning when you move the error out of a result that
@@ -1493,9 +1529,9 @@ auto result = tools[0].invoke(R"({"city":"Oslo"})");
 result.error().model_message; // $.days is a required member
 ```
 
-`bind`, `bind(toolbox)`, and `bind_handler` accept an optional `DecodeOptions`
-when a caller sends stringified scalars or nested JSON strings (see **Decoding
-text-only sources**); the published schemas stay unchanged:
+`bind`, `bind(toolbox)`, `make_tool`, and `bind_handler` accept an optional
+`DecodeOptions` (such as coercion, `validate_defaults`, `reject_duplicate_keys`,
+or `require_all_members`); the published schemas stay unchanged:
 
 ```cpp
 auto lenient = schemacpp::bind<^^weather>(
