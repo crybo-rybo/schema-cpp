@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <inplace_vector>
 #include <limits>
 #include <memory>
 #include <meta>
@@ -165,6 +166,7 @@ struct Defaults {
   std::vector<std::int32_t> none{};
   std::vector<std::string> words{"a", "b\"c"};
   std::vector<Unit> units{Unit::celsius, Unit::fahrenheit};
+  std::inplace_vector<int, 3> numbers{1, 2};
   std::array<bool, 2> pair{true, false};
   std::array<double, 0> nothing{};
   Point origin{};
@@ -203,6 +205,7 @@ static_assert(default_of<Defaults>("unit") == R"("fahrenheit")");
 static_assert(default_of<Defaults>("none") == "[]");
 static_assert(default_of<Defaults>("words") == R"(["a","b\"c"])");
 static_assert(default_of<Defaults>("units") == R"(["celsius","fahrenheit"])");
+static_assert(default_of<Defaults>("numbers") == "[1,2]");
 static_assert(default_of<Defaults>("pair") == "[true,false]");
 static_assert(default_of<Defaults>("nothing") == "[]");
 static_assert(default_of<Defaults>("origin") == R"({"x":1,"y":-2})");
@@ -376,6 +379,17 @@ static_assert(scrydantic::schema_v<Session> ==
               R"("retries":{"type":"integer"}},)"
               R"("required":[],"type":"object"})");
 
+// Even an empty string sequence prevents constant evaluation on libstdc++ 16.
+struct Search {
+  std::inplace_vector<std::string, 10> keywords{};
+  int limit{3};
+};
+
+#if defined(_GLIBCXX_RELEASE) && _GLIBCXX_RELEASE == 16
+static_assert(default_of<Search>("keywords").empty());
+static_assert(default_of<Search>("limit").empty());
+#endif
+
 // The class is built as decoding builds it, by value-initialization, so a member
 // that `{}` cannot initialize, as std::indirect's explicit default constructor
 // does not let it, keeps no other member from having a default.
@@ -491,4 +505,9 @@ TEST_CASE("an absent member decodes to the default its schema states") {
   const auto session = scrydantic::decode<Session>("{}");
   REQUIRE(session);
   CHECK(session->id == "generated at run time");
+
+  const auto search = scrydantic::decode<Search>("{}");
+  REQUIRE(search);
+  CHECK(search->keywords.empty());
+  CHECK(search->limit == 3);
 }

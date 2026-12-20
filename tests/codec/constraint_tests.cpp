@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <inplace_vector>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -89,14 +90,15 @@ struct Texts {
 
 struct Lists {
   [[= items{.min = 1, .max = 2}]] std::vector<std::int32_t> pair;
-  [[= items{.max = 1}]] std::vector<std::string> single;
+  [[= items{.max = 1}]] std::inplace_vector<std::string, 2> single;
 };
 
 struct[[= scrydantic::skip_null]] Optionals {
   [[ = scrydantic::description{"Percent"},
      = range{.min = 0, .max = 100} ]] std::optional<std::int32_t>
       percent;
-  [[= items{.min = 1}]] std::optional<std::vector<std::uint16_t>> flags;
+  [[= items{.min = 1, .max = 3}]] std::optional<std::inplace_vector<std::uint16_t, 2>>
+      flags;
   [[= length{.min = 2}]] std::optional<std::string> code;
 };
 
@@ -252,7 +254,7 @@ static_assert(scrydantic::schema_v<Optionals> ==
               R"({"additionalProperties":false,"properties":{)"
               R"("code":{"anyOf":[{"minLength":2,"type":"string"},{"type":"null"}]},)"
               R"("flags":{"anyOf":[{"items":{"minimum":0,"type":"integer"},)"
-              R"("minItems":1,"type":"array"},)"
+              R"("maxItems":2,"minItems":1,"type":"array"},)"
               R"({"type":"null"}]},)"
               R"("percent":{"anyOf":[{"maximum":100,"minimum":0,"type":"integer"},)"
               R"({"type":"null"}],"description":"Percent"}},)"
@@ -468,6 +470,28 @@ TEST_CASE("item counts bound vectors") {
         std::vector<std::string>{"wrong_type $.pair[1] must be an integer"});
 }
 
+TEST_CASE("inplace_vector checks capacity before decoding any elements") {
+  using Empty = std::inplace_vector<int, 0>;
+  static_assert(scrydantic::schema_v<Empty> ==
+                R"({"items":{"type":"integer"},"maxItems":0,"type":"array"})");
+  CHECK(decode_text<Empty>("[]"));
+  CHECK(rejection<Empty>("[1]") ==
+        std::vector<std::string>{"wrong_size $ must have at most 0 items"});
+  CHECK(rejection<Optionals>(R"({"flags":[false,1,2]})") ==
+        std::vector<std::string>{"wrong_size $.flags must have at most 2 items"});
+  CHECK(rejection<Optionals>(R"({"flags":[0,-1]})") ==
+        std::vector<std::string>{"out_of_range $.flags[1] must be at least 0"});
+
+  using Flags = std::variant<int, std::inplace_vector<bool, 2>>;
+  auto full = scrydantic::decode<Flags>(
+      R"("[\"true\",false]")", {.coerce_scalars = true, .coerce_structures = true});
+  REQUIRE(full);
+  CHECK(scrydantic::encode(*full)->text == "[true,false]");
+  const auto invalid = scrydantic::validate(std::inplace_vector<Row, 2>{{1}, {-1}});
+  REQUIRE_FALSE(invalid);
+  CHECK(invalid.error().message == "$[1].age must be at least 0");
+}
+
 TEST_CASE("an optional member's constraints bound its engaged value") {
   CHECK(decode_text<Optionals>("{}"));
   CHECK(decode_text<Optionals>(R"({"code":null,"flags":null,"percent":null})"));
@@ -661,6 +685,10 @@ struct FixedItems {
   [[= items{.max = 2}]] std::array<bool, 2> flags{};
 };
 
+struct TooManyItems {
+  [[= items{.min = 3}]] std::inplace_vector<bool, 2> flags;
+};
+
 struct Crossed {
   [[= range{.min = 5, .max = 4}]] std::int32_t value{};
 };
@@ -782,6 +810,8 @@ static_assert(
 static_assert(mentions(scrydantic::supported_value_diagnostic<FixedItems>(),
                        "FixedItems::flags: carries scrydantic::items, which does not "
                        "apply to std::array<bool, 2>, whose size is fixed"));
+static_assert(mentions(scrydantic::supported_value_diagnostic<TooManyItems>(),
+                       "min, 3, exceeds the capacity, 2"));
 static_assert(mentions(scrydantic::supported_value_diagnostic<Crossed>(),
                        "Crossed::value: carries a scrydantic::range whose min, 5, "
                        "exceeds its max, 4"));

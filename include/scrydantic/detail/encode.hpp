@@ -372,7 +372,7 @@ encode_result<void> write_value(std::string& output, const Type& value,
     return write_optional<Spelling>(output, value, depth);
   } else if constexpr (kind == value_kind::indirect) {
     return write_indirect<Spelling>(output, value, depth);
-  } else if constexpr (kind == value_kind::vector || kind == value_kind::array) {
+  } else if constexpr (kind == value_kind::sequence) {
     return write_sequence<Spelling>(output, value, depth);
   } else if constexpr (kind == value_kind::map) {
     return write_map<Spelling>(output, value, depth);

@@ -144,7 +144,7 @@ bool validate_value([[maybe_unused]] const Type& value,
   } else if (depth == max_json_depth) {
     // Remaining checked types are JSON arrays or objects.
     return true;
-  } else if constexpr (kind == value_kind::vector || kind == value_kind::array) {
+  } else if constexpr (kind == value_kind::sequence) {
     return validate_sequence(value, here, depth + 1);
   } else if constexpr (kind == value_kind::map) {
     return validate_map(value, here, depth + 1);

@@ -1,10 +1,12 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <inplace_vector>
 #include <map>
 #include <memory>
 #include <meta>
@@ -34,8 +36,7 @@ enum class value_kind : std::uint8_t {
   enumeration,
   optional,
   indirect,
-  vector,
-  array,
+  sequence,
   map,
   variant,
   transparent,
@@ -81,6 +82,20 @@ consteval bool is_map_template(const std::meta::info type) {
 
 consteval bool has_annotation(std::meta::info entity, std::meta::info what);
 
+enum class sequence_kind : std::uint8_t { none, dynamic, bounded, exact };
+
+consteval sequence_kind sequence_kind_of(const std::meta::info reflected) {
+  const auto type = plain_type(reflected);
+  if (is_specialization_of(type, ^^std::vector)) {
+    return sequence_kind::dynamic;
+  }
+  if (is_specialization_of(type, ^^std::inplace_vector)) {
+    return sequence_kind::bounded;
+  }
+  return is_specialization_of(type, ^^std::array) ? sequence_kind::exact
+                                                  : sequence_kind::none;
+}
+
 consteval value_kind template_kind_of(const std::meta::info type) {
   if (is_specialization_of(type, ^^std::optional)) {
     return value_kind::optional;
@@ -88,11 +103,8 @@ consteval value_kind template_kind_of(const std::meta::info type) {
   if (is_specialization_of(type, ^^std::indirect)) {
     return value_kind::indirect;
   }
-  if (is_specialization_of(type, ^^std::vector)) {
-    return value_kind::vector;
-  }
-  if (is_specialization_of(type, ^^std::array)) {
-    return value_kind::array;
+  if (sequence_kind_of(type) != sequence_kind::none) {
+    return value_kind::sequence;
   }
   // Maps need std::string keys; comparators/allocators do not affect JSON layout.
   if (is_map_template(type)) {
@@ -149,9 +161,9 @@ consteval std::meta::info element_of(const std::meta::info container) {
   return std::meta::template_arguments_of(plain_type(container))[0];
 }
 
-consteval std::size_t array_size_of(const std::meta::info array) {
+consteval std::size_t sequence_extent(const std::meta::info sequence) {
   return std::meta::extract<std::size_t>(
-      std::meta::template_arguments_of(plain_type(array))[1]);
+      std::meta::template_arguments_of(plain_type(sequence))[1]);
 }
 
 consteval std::meta::info mapped_of(const std::meta::info map) {
@@ -449,8 +461,7 @@ consteval alternative_kind alternative_kind_of(const std::meta::info alternative
   case value_kind::string_view:
   case value_kind::enumeration:
     return alternative_kind::string;
-  case value_kind::vector:
-  case value_kind::array:
+  case value_kind::sequence:
     return alternative_kind::array;
   case value_kind::map:
   case value_kind::aggregate:
@@ -751,8 +762,7 @@ consteval void append_held_nodes(std::vector<schema_node>& nodes,
   switch (kind_of(plain)) {
   case value_kind::optional:
   case value_kind::indirect:
-  case value_kind::vector:
-  case value_kind::array:
+  case value_kind::sequence:
     return append_held_nodes(nodes, element_of(plain));
   case value_kind::map:
     return append_held_nodes(nodes, mapped_of(plain));
@@ -911,6 +921,9 @@ consteval std::optional<name_result> container_name(const std::meta::info type) 
   if (is_specialization_of(type, ^^std::array)) {
     return spelled_template("array", arguments, 2);
   }
+  if (is_specialization_of(type, ^^std::inplace_vector)) {
+    return spelled_template("inplace_vector", arguments, 2);
+  }
   if (is_specialization_of(type, ^^std::variant)) {
     return spelled_template("variant", arguments, arguments.size());
   }
@@ -977,9 +990,9 @@ consteval name_result type_name(const std::meta::info reflected) {
       display(type) +
       " is not a type that a definition name spells; an argument type must be "
       "bool, a character or integer type, float, double, std::string, a "
-      "std::optional, std::vector, std::indirect, std::array, std::map, "
-      "std::unordered_map, or std::variant of such types, an aggregate, or an "
-      "enum");
+      "std::optional, std::vector, std::inplace_vector, std::indirect, std::array, "
+      "std::map, std::unordered_map, or std::variant of such types, an aggregate, "
+      "or an enum");
 }
 
 template <auto Value>
