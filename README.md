@@ -73,10 +73,10 @@ bound[0].invoke(R"({"a":2,"b":3})")->text;  // "5"
   `normalize`, and custom validators (`check<&fn>`, `[[= validator]]`,
   standalone `validate()`). Canonical JSON encoding (`encode`, `encode_pretty`,
   `encode_into`, `encode_checked`) and `encode_verbatim`. Multi-error JSONPath
-  and RFC 6901 JSON Pointer diagnostics with optional `DecodeOptions` coercion
+  and RFC 6901 JSON Pointer diagnostics with optional `DecodeOptions`
   (`coerce_scalars`, `coerce_structures`, `reject_duplicate_keys`,
-  `validate_defaults`) for query strings, forms, env vars, CLI args, or
-  stringified LLM payloads.
+  `validate_defaults`, `canonicalize_json`) for query strings, forms, env vars,
+  CLI args, or stringified LLM payloads.
 - **Compile-Time JSON Schema:** `schema_v<T>` and `input_schema_v<Args>` as
   `constexpr std::string_view`, including `$defs` / `$ref` for recursive types,
   optional `SchemaMode::compact` reference sharing, `anyOf` / `oneOf`,

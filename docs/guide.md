@@ -67,7 +67,9 @@ message->payload.text; // {"id":123456789012345678901234,"b":1,"a":2.50}
 
 Pass the decoded value to `encode_verbatim` to keep that payload byte for byte,
 or to `encode` (or `JsonView::to_json`) when you want schemacpp's canonical
-form instead.
+form instead. To canonicalize decoded `Json` values during decoding itself, set
+`DecodeOptions{.canonicalize_json = true}`; see
+[Decoding and errors](#decoding-and-errors).
 
 **Which members are required.** A member without a default member initializer
 must be present in the input. A member with one, even `{}`, is optional, and
@@ -1070,6 +1072,25 @@ reject repeated decoded keys (including escaped equivalents such as `"a"` and
 `"\u0061"`, nested objects, raw `Json` fields, previously parsed `JsonView`s,
 and coerced structures). Syntax errors take precedence; `default_on_error`
 cannot suppress a duplicate rejection. Distinct aliases are separate names.
+
+**Canonicalizing decoded `Json` values.** By default, decoded `Json` values
+keep their exact source slices (`JsonView::source()`). Set
+`DecodeOptions{.canonicalize_json = true}` (on `decode`, `bind`, `make_tool`,
+or `bind_handler`) to write decoded `Json` values directly from the parsed
+document in canonical form instead, matching `JsonView::to_json()` for key
+order, string escaping, numbers, and whitespace without reparsing or changing
+how typed fields decode.
+
+`reject_duplicate_keys = true` still runs before canonical text is written,
+including inside coerced structures; when `reject_duplicate_keys` is `false`,
+last-value-wins applies as in `JsonView::to_json()`. Because canonical output
+writes numbers from their parsed representation, integers wider than 64 bits
+and high-precision decimal spellings convert through IEEE 754 `double` and can
+lose precision or change format (for example, `123456789012345678901234567890`
+becomes `1.2345678901234568E29`, `2.50` becomes `2.5`, and
+`0.10000000000000000001` becomes `0.1`). Keep `canonicalize_json` off when
+pass-through applications must preserve exact numeric spellings or original
+bytes.
 
 **Decoding text-only sources.** Some sources carry every value as text: the
 variables of a URL, the fields of a form, environment variables, command-line
