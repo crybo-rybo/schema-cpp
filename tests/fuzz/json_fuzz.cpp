@@ -1,4 +1,4 @@
-// Property fuzz target for Scrydantic's JSON core (src/json/document.hpp). For every
+// Property fuzz target for schemacpp's JSON core (src/json/document.hpp). For every
 // input it asserts that
 //   - validate() and compact_json() accept exactly what parse() accepts, and
 //     diagnose() rejects what parse() rejects at the same byte for the same
@@ -31,14 +31,14 @@
 #include <expected>
 #include <format>
 #include <print>
-#include <scrydantic/detail/json_text.hpp>
-#include <scrydantic/json.hpp>
+#include <schemacpp/detail/json_text.hpp>
+#include <schemacpp/json.hpp>
 #include <string>
 #include <string_view>
 
 namespace {
 
-namespace json = scrydantic::detail::json;
+namespace json = schemacpp::detail::json;
 
 // Reports a broken property with the input that broke it, printable ASCII as
 // itself and every other byte, '%' included, as %HH, then aborts.
@@ -57,10 +57,10 @@ namespace json = scrydantic::detail::json;
   std::abort();
 }
 
-[[nodiscard]] bool is_numeric(const scrydantic::JsonKind kind) {
-  return kind == scrydantic::JsonKind::signed_integer ||
-         kind == scrydantic::JsonKind::unsigned_integer ||
-         kind == scrydantic::JsonKind::number;
+[[nodiscard]] bool is_numeric(const schemacpp::JsonKind kind) {
+  return kind == schemacpp::JsonKind::signed_integer ||
+         kind == schemacpp::JsonKind::unsigned_integer ||
+         kind == schemacpp::JsonKind::number;
 }
 
 // A double and an integer are the same number only when the double is whole and
@@ -86,8 +86,8 @@ namespace json = scrydantic::detail::json;
   if (!left_number || !right_number) {
     return false;
   }
-  const bool left_double = left.kind() == scrydantic::JsonKind::number;
-  const bool right_double = right.kind() == scrydantic::JsonKind::number;
+  const bool left_double = left.kind() == schemacpp::JsonKind::number;
+  const bool right_double = right.kind() == schemacpp::JsonKind::number;
   if (left_double && right_double) {
     return std::bit_cast<std::uint64_t>(*left_number) ==
            std::bit_cast<std::uint64_t>(*right_number);
@@ -137,8 +137,8 @@ bool same_tree(const json::Value& left, const json::Value& right) {
   if (left.kind() != right.kind()) {
     return false;
   }
-  if (left.kind() == scrydantic::JsonKind::array ||
-      left.kind() == scrydantic::JsonKind::object) {
+  if (left.kind() == schemacpp::JsonKind::array ||
+      left.kind() == schemacpp::JsonKind::object) {
     return same_containers(left, right);
   }
   return left.boolean() == right.boolean() && left.string() == right.string();
@@ -199,7 +199,7 @@ void check_quoting(const std::string_view input) {
   std::string checked{"kept"};
   const bool written = json::append_quoted_utf8(checked, input);
   if (written != parsed.has_value() ||
-      scrydantic::detail::is_utf8(input) != parsed.has_value()) {
+      schemacpp::detail::is_utf8(input) != parsed.has_value()) {
     fail("the checked string writer disagrees with the parser about UTF-8", input);
   }
   if (checked != (written ? "kept" + quoted : std::string{"kept"})) {
@@ -224,8 +224,8 @@ void check_duplicates(const json::Value& original, const json::Value& compacted,
 void check_depth(const json::Value& document, const std::string_view input) {
   const auto canonical = json::write(document);
   // Zero indentation bounds the output size linearly even for deep inputs.
-  const auto pretty = scrydantic::detail::pretty_json({.text = canonical}, 0);
-  if (scrydantic::compact_json(pretty.text) != canonical) {
+  const auto pretty = schemacpp::detail::pretty_json({.text = canonical}, 0);
+  if (schemacpp::compact_json(pretty.text) != canonical) {
     fail("pretty output changed a JSON token", input);
   }
   const auto nesting = json::nesting(document);
@@ -244,7 +244,7 @@ void check_depth(const json::Value& document, const std::string_view input) {
 
 void check_borrowed(const std::string_view input,
                     const std::expected<json::Document, json::Rejection>& parsed) {
-  scrydantic::detail::json_input scratch;
+  schemacpp::detail::json_input scratch;
   const auto borrowed = scratch.parse(input);
   if (borrowed.has_value() != parsed.has_value()) {
     fail("borrowed parse disagrees with owning parse", input);
@@ -268,7 +268,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
 
   const auto parsed = json::parse(input);
   check_borrowed(input, parsed);
-  const auto compacted = scrydantic::compact_json(input);
+  const auto compacted = schemacpp::compact_json(input);
   if (parsed.has_value() != json::validate(input)) {
     fail("validate disagrees with parse", input);
   }
@@ -289,7 +289,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
     fail("compacted text describes a different tree", input);
   }
   check_duplicates(*parsed, *reparsed_compact, input);
-  if (scrydantic::compact_json(*compacted) != compacted) {
+  if (schemacpp::compact_json(*compacted) != compacted) {
     fail("compaction is not idempotent", input);
   }
 

@@ -10,15 +10,15 @@
 #include <expected>
 #include <memory>
 #include <optional>
-#include <scrydantic/detail/json_text.hpp>
-#include <scrydantic/error.hpp>
-#include <scrydantic/json.hpp>
+#include <schemacpp/detail/json_text.hpp>
+#include <schemacpp/error.hpp>
+#include <schemacpp/json.hpp>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
 
-namespace scrydantic {
+namespace schemacpp {
 namespace {
 
 using detail::json::Member;
@@ -303,4 +303,4 @@ Json json_node::to_json() const { return Json{.text = json::write(*value_)}; }
 
 } // namespace detail
 
-} // namespace scrydantic
+} // namespace schemacpp

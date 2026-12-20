@@ -1,7 +1,7 @@
-// EXPECT: scrydantic::patch_t cannot update defaulted function arguments independently
-#include <scrydantic/codec.hpp>
-#include <scrydantic/tools.hpp>
+// EXPECT: schemacpp::patch_t cannot update defaulted function arguments independently
+#include <schemacpp/codec.hpp>
+#include <schemacpp/tools.hpp>
 
 int sum(int first = 1, int second = 2);
 
-using Update = scrydantic::patch_t<scrydantic::arguments_t<^^sum>>;
+using Update = schemacpp::patch_t<schemacpp::arguments_t<^^sum>>;

@@ -20,7 +20,7 @@ Checks: >
   -readability-identifier-length,
   -readability-magic-numbers,
   -readability-redundant-member-init
-# bugprone-exception-escape: allocation failure is outside Scrydantic's
+# bugprone-exception-escape: allocation failure is outside schemacpp's
 #   failure-as-value contract, main() included.
 # misc-const-correctness: it asks for const on locals whose type is const-able
 #   for one instantiation of a template only (the parser's Discard).

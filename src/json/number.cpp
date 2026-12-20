@@ -12,7 +12,7 @@
 #include <string_view>
 #include <system_error>
 
-namespace scrydantic::detail::json {
+namespace schemacpp::detail::json {
 namespace {
 
 // Positional exponent bounds; outside this range use scientific form.
@@ -155,4 +155,4 @@ void append_double(std::string& output, const double value) {
   spelling.append_to(output);
 }
 
-} // namespace scrydantic::detail::json
+} // namespace schemacpp::detail::json

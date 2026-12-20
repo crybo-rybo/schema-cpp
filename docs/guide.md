@@ -1,7 +1,7 @@
-# Scrydantic guide
+# schemacpp guide
 
-Everything is in `<scrydantic/scrydantic.hpp>`, in the `scrydantic` namespace
-(or `<scrydantic/json.hpp>` for the C++23 JSON core alone). Examples below use
+Everything is in `<schemacpp/schemacpp.hpp>`, in the `schemacpp` namespace
+(or `<schemacpp/json.hpp>` for the C++23 JSON core alone). Examples below use
 qualified names in code.
 
 - [Models](#models)
@@ -29,7 +29,7 @@ constructors of its own. Its members can be any of these types:
 | integers, such as `int` or `std::uint64_t` | an integer within the type's range |
 | `float`, `double` | a finite number |
 | `std::string` | a string |
-| `scrydantic::literal<Value>` | a fixed string, integer or boolean |
+| `schemacpp::literal<Value>` | a fixed string, integer or boolean |
 | a scoped `enum class` | the enumerator's name, as a string: its identifier, or the `name` annotation it carries |
 | `std::optional<T>` | `T` or `null` |
 | `std::vector<T>` (not `vector<bool>`) | an array |
@@ -43,7 +43,7 @@ constructors of its own. Its members can be any of these types:
 | another aggregate | an object |
 | `std::variant<A, B, ...>` | the alternative that the value's JSON kind selects; aggregates with a `tag` are objects that also carry the tag, under `"type"` or the key a `tag_key` names |
 | `std::monostate`, as a variant alternative | `null` |
-| `scrydantic::Json` | any JSON value, held as its source text |
+| `schemacpp::Json` | any JSON value, held as its source text |
 
 `std::int8_t` and `std::uint8_t` are character types in C++, so they are
 rejected. Use `std::int16_t`. `char` and the other character types are rejected
@@ -58,15 +58,15 @@ without surrounding whitespace. Key order, internal whitespace, duplicate keys,
 string escapes, and full number spellings all survive decoding:
 
 ```cpp
-struct Message { scrydantic::Json payload; };
+struct Message { schemacpp::Json payload; };
 
-auto message = scrydantic::decode<Message>(
+auto message = schemacpp::decode<Message>(
     R"({"payload": {"id":123456789012345678901234,"b":1,"a":2.50} })");
 message->payload.text; // {"id":123456789012345678901234,"b":1,"a":2.50}
 ```
 
 Pass the decoded value to `encode_verbatim` to keep that payload byte for byte,
-or to `encode` (or `JsonView::to_json`) when you want Scrydantic's canonical
+or to `encode` (or `JsonView::to_json`) when you want schemacpp's canonical
 form instead.
 
 **Which members are required.** A member without a default member initializer
@@ -95,8 +95,8 @@ number other than `2` decodes as the `double`.
 
 ```cpp
 struct Envelope {
-  scrydantic::literal<"2.0"> jsonrpc;
-  scrydantic::literal<2> revision{};
+  schemacpp::literal<"2.0"> jsonrpc;
+  schemacpp::literal<2> revision{};
 };
 ```
 
@@ -118,10 +118,10 @@ empty tuple). Wrong lengths report at the array; element issues report by index.
 ```cpp
 struct Scores { std::map<std::string, int> by_player; };
 
-scrydantic::encode(Scores{{{"zed", 1}, {"amy", 2}}})->text;
+schemacpp::encode(Scores{{{"zed", 1}, {"amy", 2}}})->text;
 // {"by_player":{"amy":2,"zed":1}}
 
-scrydantic::decode<Scores>(R"({"by_player":{"amy":"two","a b":1.5}})")
+schemacpp::decode<Scores>(R"({"by_player":{"amy":"two","a b":1.5}})")
     .error().message;
 // $.by_player["a b"] must be an integer
 // $.by_player.amy must be an integer
@@ -139,7 +139,7 @@ use `properties`. The `items` annotation applies to arrays.
 
 ```cpp
 struct Metadata {
-  [[= scrydantic::properties{.min = 1, .max = 8}]]
+  [[= schemacpp::properties{.min = 1, .max = 8}]]
   std::flat_map<std::string, std::string> labels;
 };
 ```
@@ -165,28 +165,28 @@ A type whose default value would be infinite, such as one that holds a plain
 
 ## Adapting a domain type
 
-Specialize `scrydantic::adapter<T>` for a non-aggregate class with its own
+Specialize `schemacpp::adapter<T>` for a non-aggregate class with its own
 invariants or private constructor. Define the specialization in a shared header
 visible to all translation units before first use, with a complete unqualified
 `wire_type` (`SupportedValue`) and static `from_wire` / `to_wire` functions:
 
 ```cpp
-struct [[= scrydantic::transparent]] ProductCode {
-  [[= scrydantic::length{.min = 5, .max = 16}]] std::string text;
+struct [[= schemacpp::transparent]] ProductCode {
+  [[= schemacpp::length{.min = 5, .max = 16}]] std::string text;
 };
 
-template <> struct scrydantic::adapter<ProductId> {
+template <> struct schemacpp::adapter<ProductId> {
   using wire_type = ProductCode;
 
-  static scrydantic::Result<ProductId> from_wire(ProductCode code) {
+  static schemacpp::Result<ProductId> from_wire(ProductCode code) {
     auto id = ProductId::parse(std::move(code.text));
     if (!id) {
-      return scrydantic::fail("must start with sku-");
+      return schemacpp::fail("must start with sku-");
     }
     return std::move(*id);
   }
 
-  static scrydantic::Result<ProductCode> to_wire(const ProductId& id) {
+  static schemacpp::Result<ProductCode> to_wire(const ProductId& id) {
     return ProductCode{id.text()};
   }
 };
@@ -215,7 +215,7 @@ template <> struct scrydantic::adapter<ProductId> {
 
 Annotations are C++26 attributes of the form `[[= value]]`. A member or a
 function takes them before its declaration. A class takes them between `struct`
-and its name: `struct [[= scrydantic::skip_null]] Profile { ... };`.
+and its name: `struct [[= schemacpp::skip_null]] Profile { ... };`.
 Annotation text used in schemas and tool descriptions must be valid UTF-8.
 
 | Annotation | Goes on | What it does |
@@ -253,24 +253,24 @@ parameter becomes a member of the tool's argument object. See
 `constexpr std::string_view`, for text you keep in one place.
 
 ```cpp
-struct [[= scrydantic::skip_null]] Profile {
-  [[= scrydantic::name{"display_name"}]] std::string name;
+struct [[= schemacpp::skip_null]] Profile {
+  [[= schemacpp::name{"display_name"}]] std::string name;
   std::optional<std::string> email;                        // omitted when empty
-  [[= scrydantic::emit_null]] std::optional<std::string> phone; // null when empty
+  [[= schemacpp::emit_null]] std::optional<std::string> phone; // null when empty
 };
 
-scrydantic::encode(Profile{.name = "Ada"})->text;
+schemacpp::encode(Profile{.name = "Ada"})->text;
 // {"display_name":"Ada","phone":null}
 ```
 
 **Internal state.** Use `skip` for a cache, resource handle or other local
 state. Its type need not support JSON. Give the member an initializer and
-keep other Scrydantic annotations off that member.
+keep other schemacpp annotations off that member.
 
 ```cpp
 struct Session {
   std::string user;
-  [[= scrydantic::skip]] std::chrono::steady_clock::time_point last_seen{};
+  [[= schemacpp::skip]] std::chrono::steady_clock::time_point last_seen{};
 };
 ```
 
@@ -288,14 +288,14 @@ any initializer. Editing a known field preserves them.
 ```cpp
 struct Record {
   int id;
-  [[= scrydantic::extra]] std::map<std::string, scrydantic::Json> extensions;
+  [[= schemacpp::extra]] std::map<std::string, schemacpp::Json> extensions;
 };
 
-auto record = scrydantic::decode<Record>(R"({"z":[ 1 ],"id":5,"a":true})").value();
+auto record = schemacpp::decode<Record>(R"({"z":[ 1 ],"id":5,"a":true})").value();
 record.id = 6;
-scrydantic::encode(record)->text;
+schemacpp::encode(record)->text;
 // {"a":true,"id":6,"z":[1]}
-scrydantic::encode_verbatim(record)->text;
+schemacpp::encode_verbatim(record)->text;
 // {"a":true,"id":6,"z":[ 1 ]}
 ```
 
@@ -303,13 +303,13 @@ Use `std::map<std::string, T>`, `std::flat_map<std::string, T>` or
 `std::unordered_map<std::string, T>`.
 The schema uses the schema of `T` for `additionalProperties`, and
 `propertyNames` excludes any input aliases of the declared fields. With
-`scrydantic::Json` that allows any JSON value, and `encode_verbatim` keeps the
+`schemacpp::Json` that allows any JSON value, and `encode_verbatim` keeps the
 original spelling of each captured value. With a typed model, decoding and
 `validate` report its errors at the extension key, such as `$.quota.limit`.
 Decoding fails if the map treats two distinct property names as equal.
 
 An object can have one `extra` map across all flattened members. Keep other
-Scrydantic annotations off the map and omit `ignore_unknown` on the object.
+schemacpp annotations off the map and omit `ignore_unknown` on the object.
 Encoding combines the declared and dynamic keys in sorted order. A dynamic key
 that matches a declared name, input alias or active variant tag fails encoding,
 even if `skip_null` would omit that field. Field visitors and descriptors
@@ -320,18 +320,18 @@ the C++ does, `rename_all` on the class derives every key from the member's
 identifier, and only the exceptions need a `name`:
 
 ```cpp
-struct [[= scrydantic::rename_all{scrydantic::camel_case}]] Tool {
+struct [[= schemacpp::rename_all{schemacpp::camel_case}]] Tool {
   std::string name;
-  scrydantic::Json input_schema;                          // "inputSchema"
+  schemacpp::Json input_schema;                          // "inputSchema"
   std::optional<bool> read_only_hint;                     // "readOnlyHint"
-  [[= scrydantic::name{"_meta"}]] scrydantic::Json meta;  // a name still wins
+  [[= schemacpp::name{"_meta"}]] schemacpp::Json meta;  // a name still wins
 };
 
 Tool tool{
     .name = "search", .input_schema = {"{}"}, .read_only_hint = true, .meta = {"{}"}};
-scrydantic::encode(tool)->text;
+schemacpp::encode(tool)->text;
 // {"_meta":{},"inputSchema":{},"name":"search","readOnlyHint":true}
-scrydantic::decode<Tool>(
+schemacpp::decode<Tool>(
     R"({"_meta":{},"input_schema":{},"name":"search","readOnlyHint":true})")
     .error().model_message;
 // $ contains unknown member "input_schema"
@@ -342,13 +342,13 @@ The derived key is the member's canonical key in the schema, encoded JSON and
 `keys_v`. On a scoped enum the same annotation derives the enumerators' strings.
 
 ```cpp
-enum class [[= scrydantic::rename_all{scrydantic::screaming_snake_case}]] Level {
+enum class [[= schemacpp::rename_all{schemacpp::screaming_snake_case}]] Level {
   low_water,
   high_water,
   off,
 };
 
-scrydantic::schema_v<Level>;
+schemacpp::schema_v<Level>;
 // {"enum":["LOW_WATER","HIGH_WATER","OFF"],"type":"string"}
 ```
 
@@ -384,12 +384,12 @@ literal, even on a class with `rename_all`.
 
 ```cpp
 struct User {
-  [[= scrydantic::alias{"userName"}, = scrydantic::alias{"login"}]]
+  [[= schemacpp::alias{"userName"}, = schemacpp::alias{"login"}]]
   std::string username;
 };
 
-auto user = scrydantic::decode<User>(R"({"userName":"Ada"})");
-scrydantic::encode(*user)->text; // {"username":"Ada"}
+auto user = schemacpp::decode<User>(R"({"userName":"Ada"})");
+schemacpp::encode(*user)->text; // {"username":"Ada"}
 ```
 
 A patch or tool argument accepts the same spellings. A tool parameter that
@@ -415,22 +415,22 @@ identifier:
 
 ```cpp
 enum class Visibility {
-  public_ [[= scrydantic::name{"public"}]],
-  private_ [[= scrydantic::name{"private"}]],
+  public_ [[= schemacpp::name{"public"}]],
+  private_ [[= schemacpp::name{"private"}]],
   internal,
 };
 struct Post { Visibility visibility; };
 
-scrydantic::schema_v<Visibility>;
+schemacpp::schema_v<Visibility>;
 // {"enum":["public","private","internal"],"type":"string"}
-scrydantic::encode(Post{Visibility::public_})->text;
+schemacpp::encode(Post{Visibility::public_})->text;
 // {"visibility":"public"}
-scrydantic::decode<Post>(R"({"visibility":"public_"})").error().model_message;
+schemacpp::decode<Post>(R"({"visibility":"public_"})").error().model_message;
 // $.visibility is not a declared enumerator; must be one of: public, private, internal
 ```
 
 An enum with one enumerator is a constant:
-`enum class Version { v2 [[= scrydantic::name{"2.0"}]] };` has the schema
+`enum class Version { v2 [[= schemacpp::name{"2.0"}]] };` has the schema
 `{"enum":["2.0"],"type":"string"}`, and a member of that type decodes from
 `"2.0"` and nothing else.
 
@@ -443,8 +443,8 @@ and uses `"anyOf"` in place of `"oneOf"` directly under a sequence's `"items"`
 
 ```cpp
 enum class Option : std::uint8_t {
-  value1 [[= scrydantic::title{"First option"}]],
-  value2 [[= scrydantic::title{"Second option"}]],
+  value1 [[= schemacpp::title{"First option"}]],
+  value2 [[= schemacpp::title{"Second option"}]],
 };
 
 struct Choice {
@@ -452,7 +452,7 @@ struct Choice {
   std::vector<Option> many;
 };
 
-scrydantic::schema_v<Choice>;
+schemacpp::schema_v<Choice>;
 // {"additionalProperties":false,
 //  "properties":{
 //    "many":{"items":{"anyOf":[{"const":"value1","title":"First option"},
@@ -475,11 +475,11 @@ The `"const"` string is the enumerator's JSON name (`name` or `rename_all`
 still apply), and encoding, decoding, defaults, `enumerators_v`,
 `enumerator_name`, and `enumerator_named` are unchanged. Two enumerators of one
 enum cannot end with the same name, an enumerator may have at most one `name`
-and at most one `title`, and `name` and `title` are the only Scrydantic
+and at most one `title`, and `name` and `title` are the only schemacpp
 annotations an enumerator takes; any other mistake is a compile-time error. The
 enum itself takes `rename_all` and the annotations that describe its schema
 (`description`, `title`, `format`, `deprecated`, `keyword`, `keyword_string`).
-Any other Scrydantic annotation on an enum, such as `transparent` or `tag`, is
+Any other schemacpp annotation on an enum, such as `transparent` or `tag`, is
 a compile-time error too.
 
 **Variants.** A `std::variant` is one of several types, and the JSON value
@@ -506,10 +506,10 @@ struct Request {
   std::variant<Item, std::vector<Item>> items;   // one item or a list of them
 };
 
-scrydantic::encode(Request{.id = "abc", .items = Item{.name = "pen"}})->text;
+schemacpp::encode(Request{.id = "abc", .items = Item{.name = "pen"}})->text;
 // {"id":"abc","items":{"name":"pen"}}
 
-scrydantic::schema_v<Request>
+schemacpp::schema_v<Request>
 // {"additionalProperties":false,
 //  "properties":{
 //    "id":{"anyOf":[{"type":"integer"},{"type":"string"}]},
@@ -537,8 +537,8 @@ is `"type"`. The tagged aggregates may stand beside alternatives of other
 kinds:
 
 ```cpp
-struct [[= scrydantic::tag{"circle"}]] Circle { double radius; };
-struct [[= scrydantic::tag{"square"}]] Square { double side; };
+struct [[= schemacpp::tag{"circle"}]] Circle { double radius; };
+struct [[= schemacpp::tag{"square"}]] Square { double side; };
 using Shape = std::variant<Circle, Square>;
 // Shape{Circle{1.5}} encodes as {"radius":1.5,"type":"circle"}
 
@@ -566,11 +566,11 @@ suits a format that gained its discriminator after the fact, where an object
 without one is of the kind there was before:
 
 ```cpp
-struct [[= scrydantic::tag{"form"}, = scrydantic::tag_key{"mode"},
-         = scrydantic::default_tag]]
+struct [[= schemacpp::tag{"form"}, = schemacpp::tag_key{"mode"},
+         = schemacpp::default_tag]]
 FormRequest { std::string message; };
 
-struct [[= scrydantic::tag{"url"}, = scrydantic::tag_key{"mode"}]]
+struct [[= schemacpp::tag{"url"}, = schemacpp::tag_key{"mode"}]]
 UrlRequest { std::string message; std::string url; };
 
 using InputRequest = std::variant<FormRequest, UrlRequest>;
@@ -578,7 +578,7 @@ using InputRequest = std::variant<FormRequest, UrlRequest>;
 // {"message":"hi"}                   decodes as a FormRequest
 // {"message":"hi","mode":"fax"}      fails: $.mode must be one of: form, url
 
-scrydantic::schema_v<InputRequest>
+schemacpp::schema_v<InputRequest>
 // {"anyOf":[
 //   {"additionalProperties":false,
 //    "properties":{"message":{"type":"string"},
@@ -614,11 +614,11 @@ struct Page { std::optional<std::string> next_cursor; };
 
 struct ToolList {
   std::vector<Tool> tools;
-  [[= scrydantic::flatten]] Page page;
+  [[= schemacpp::flatten]] Page page;
 };
 
 ToolList list{.tools = {{.name = "search"}}, .page = {.next_cursor = "abc"}};
-scrydantic::encode(list)->text;
+schemacpp::encode(list)->text;
 // {"next_cursor":"abc","tools":[{"name":"search"}]}
 ```
 
@@ -636,7 +636,7 @@ optional.
 
 The member must be an aggregate itself, not a `std::optional` or a
 `std::indirect` of one. It has no key, value or schema node of its own, so it
-cannot carry other Scrydantic annotations such as `name`, `title`, a keyword,
+cannot carry other schemacpp annotations such as `name`, `title`, a keyword,
 `check` or `default_on_error`; annotate the flattened class or its fields.
 Two fields of one object cannot share a key.
 
@@ -644,8 +644,8 @@ Two fields of one object cannot share a key.
 reusable, type-safe domain type without wrapping its JSON in an object:
 
 ```cpp
-struct [[= scrydantic::transparent, = scrydantic::description{"TCP port"}]] Port {
-  [[= scrydantic::range{.min = 1, .max = 65535}]] std::uint16_t value{};
+struct [[= schemacpp::transparent, = schemacpp::description{"TCP port"}]] Port {
+  [[= schemacpp::range{.min = 1, .max = 65535}]] std::uint16_t value{};
 };
 
 struct Server {
@@ -653,12 +653,12 @@ struct Server {
   Port port{.value = 8080};
 };
 
-scrydantic::encode(Server{.host = "localhost"})->text;
+schemacpp::encode(Server{.host = "localhost"})->text;
 // {"host":"localhost","port":8080}
 ```
 
 Constraints and validators on the sole member, plus class-level `check<&fn>` or
-`[[= scrydantic::validator]]` member functions on the wrapper, run on decode
+`[[= schemacpp::validator]]` member functions on the wrapper, run on decode
 and `validate()` at the wrapper's path (`$.port`, never `$.port.value`).
 Transparent wrappers work anywhere their underlying type does: as roots,
 members, container elements, variant alternatives, and tool parameters or
@@ -674,7 +674,7 @@ may be null, hold the wrapper in the optional: `std::optional<Port>`.
 `schema_v<T>` is the JSON Schema of `T`, as a `constexpr std::string_view`:
 
 ```cpp
-scrydantic::schema_v<Reading>
+schemacpp::schema_v<Reading>
 // {"additionalProperties":false,
 //  "properties":{"degrees":{"type":"number"},
 //                "label":{"anyOf":[{"type":"string"},{"type":"null"}]},
@@ -696,7 +696,7 @@ A map is the one open object. Its schema allows any key, and gives the schema
 of every value as `additionalProperties`:
 
 ```cpp
-scrydantic::schema_v<Scores>
+schemacpp::schema_v<Scores>
 // {"additionalProperties":false,
 //  "properties":{"by_player":{
 //    "additionalProperties":{"type":"integer"},
@@ -730,7 +730,7 @@ an empty optional, whatever its initializer.
 
 By default, decoding trusts a member initializer when the key is absent.
 Its value can contradict the schema's constraints. For example,
-`[[= scrydantic::range{.min = 1}]] int count{};` has `"default":0` beside
+`[[= schemacpp::range{.min = 1}]] int count{};` has `"default":0` beside
 `"minimum":1`. Give such a member an initializer within its range, or none,
 which makes it required.
 
@@ -738,12 +738,12 @@ To catch known conflicts while compiling, ask for a diagnostic explicitly.
 This also works with the umbrella header.
 
 ```cpp
-#include <scrydantic/diagnostics.hpp>
+#include <schemacpp/diagnostics.hpp>
 
 struct Batch {
-  [[= scrydantic::range{.min = 1}]] int count{1};
+  [[= schemacpp::range{.min = 1}]] int count{1};
 };
-constexpr auto problem = scrydantic::default_diagnostic<Batch>();
+constexpr auto problem = schemacpp::default_diagnostic<Batch>();
 static_assert(problem.empty(), problem);
 ```
 
@@ -764,14 +764,14 @@ an enum's a `description`: what the value means, for a model or a person to
 read.
 
 ```cpp
-enum class [[= scrydantic::description{"Temperature unit"}]] Unit { celsius, fahrenheit };
+enum class [[= schemacpp::description{"Temperature unit"}]] Unit { celsius, fahrenheit };
 
-struct [[= scrydantic::description{"A thermostat setting"}]] Setting {
+struct [[= schemacpp::description{"A thermostat setting"}]] Setting {
   Unit unit;
-  [[= scrydantic::description{"Unit the display shows"}]] Unit shown;
+  [[= schemacpp::description{"Unit the display shows"}]] Unit shown;
 };
 
-scrydantic::schema_v<Setting>
+schemacpp::schema_v<Setting>
 // {"additionalProperties":false,"description":"A thermostat setting",
 //  "properties":{"shown":{"description":"Unit the display shows",
 //                         "enum":["celsius","fahrenheit"],"type":"string"},
@@ -790,17 +790,17 @@ member's own sits beside the `$ref`.
 
 **Titles.** `title{"..."}` gives a member's schema, a class's, an enum's, or an
 enumerator's entry a `title`: a label that a form or generated documentation
-shows. Scrydantic never makes one up from an identifier. On an enumerator it
+shows. schemacpp never makes one up from an identifier. On an enumerator it
 switches the enum's schema from `"enum"` to `"oneOf"` for a single value or
 `"anyOf"` under `"items"` for a sequence; see **Enumerators** under
 [Annotations](#annotations).
 
 ```cpp
-struct [[= scrydantic::title{"Postal address"}]] Address {
-  [[= scrydantic::title{"Postcode"}]] std::string code;
+struct [[= schemacpp::title{"Postal address"}]] Address {
+  [[= schemacpp::title{"Postcode"}]] std::string code;
 };
 
-scrydantic::schema_v<Address>
+schemacpp::schema_v<Address>
 // {"additionalProperties":false,
 //  "properties":{"code":{"title":"Postcode","type":"string"}},
 //  "required":["code"],"title":"Postal address","type":"object"}
@@ -819,11 +819,11 @@ where a title goes:
 
 ```cpp
 struct Event {
-  [[= scrydantic::format{"date-time"}]] std::string at;
-  [[= scrydantic::deprecated]] std::optional<std::string> room;
+  [[= schemacpp::format{"date-time"}]] std::string at;
+  [[= schemacpp::deprecated]] std::optional<std::string> room;
 };
 
-scrydantic::schema_v<Event>
+schemacpp::schema_v<Event>
 // {"additionalProperties":false,
 //  "properties":{"at":{"format":"date-time","type":"string"},
 //                "room":{"anyOf":[{"deprecated":true,"type":"string"},{"type":"null"}]}},
@@ -841,17 +841,17 @@ the same key, on one member, class, or enum, is a compile error. So is an empty
 
 **Custom keywords.** `keyword{"key", "json"}` adds any other keyword to a
 member's schema, a class's, or an enum's: `examples`, a vendor extension under
-`x-`, or any keyword Scrydantic has no annotation for. Its value is JSON text.
+`x-`, or any keyword schemacpp has no annotation for. Its value is JSON text.
 `keyword_string{"key", "text"}` is the same for a value that is a string, and
 takes the text as it is:
 
 ```cpp
 struct Query {
-  [[= scrydantic::keyword{"examples", R"(["us-west1","eu-north1"])"}]] std::string zone;
-  [[= scrydantic::keyword_string{"x-header", "Region"}]] std::string region;
+  [[= schemacpp::keyword{"examples", R"(["us-west1","eu-north1"])"}]] std::string zone;
+  [[= schemacpp::keyword_string{"x-header", "Region"}]] std::string region;
 };
 
-scrydantic::schema_v<Query>
+schemacpp::schema_v<Query>
 // {"additionalProperties":false,
 //  "properties":{"region":{"type":"string","x-header":"Region"},
 //                "zone":{"examples":["us-west1","eu-north1"],"type":"string"}},
@@ -869,7 +869,7 @@ value in canonical form if the whole schema must be canonical. The keyword
 itself is sorted among the schema's other keywords.
 
 A member, a class, or an enum can carry several keywords, each with a key of
-its own. A key that Scrydantic writes itself is a compile error on any of them:
+its own. A key that schemacpp writes itself is a compile error on any of them:
 `type`, `enum`, `const`, `oneOf`, `anyOf`, `items`, `properties`, `required`,
 `additionalProperties`, `$ref`, `$defs`, `description`, `title`, `default`, and
 the constraint keywords other than the property counts. A set also reserves
@@ -885,7 +885,7 @@ To give a library of your own an annotation that takes a plain name, wrap
 ```cpp
 namespace http {
 template <std::size_t N> consteval auto header(const char (&name)[N]) {
-  return scrydantic::keyword_string{"x-header", name};
+  return schemacpp::keyword_string{"x-header", name};
 }
 }
 
@@ -900,7 +900,7 @@ recursive. Nested recursive types are defined once under `$defs`, and a
 recursive root refers to itself as `{"$ref":"#"}`:
 
 ```cpp
-scrydantic::schema_v<Comment>
+schemacpp::schema_v<Comment>
 // {"additionalProperties":false,
 //  "properties":{"replies":{"items":{"$ref":"#"},"type":"array"},
 //                "text":{"type":"string"}},
@@ -924,13 +924,13 @@ tool parameter or result, or the root. A constraint on a `Json` member is a
 compile error.
 
 ```cpp
-struct Payload { scrydantic::Json data; };
+struct Payload { schemacpp::Json data; };
 
-scrydantic::schema_v<Payload>
+schemacpp::schema_v<Payload>
 // {"additionalProperties":false,"properties":{"data":{}},
 //  "required":["data"],"type":"object"}
-scrydantic::schema_v<std::optional<scrydantic::Json>> // {"anyOf":[{},{"type":"null"}]}
-scrydantic::schema_v<std::vector<scrydantic::Json>>   // {"items":{},"type":"array"}
+schemacpp::schema_v<std::optional<schemacpp::Json>> // {"anyOf":[{},{"type":"null"}]}
+schemacpp::schema_v<std::vector<schemacpp::Json>>   // {"items":{},"type":"array"}
 ```
 
 `input_schema_v<Args>` is the schema of a tool's argument object. It is the
@@ -944,7 +944,7 @@ argument object, but it can be a member of one.
 each, so equal values always encode to equal bytes.
 
 ```cpp
-auto json = scrydantic::encode(Reading{.degrees = 21.5});
+auto json = schemacpp::encode(Reading{.degrees = 21.5});
 if (json) {
   json->text; // {"degrees":21.5,"label":null,"unit":"celsius"}
 }
@@ -980,7 +980,7 @@ callbacks. The decoded value owns its strings and any raw `Json` fields,
 including the original spelling of their contents.
 
 ```cpp
-auto reading = scrydantic::decode<Reading>(R"({"degrees":3,"label":null})");
+auto reading = schemacpp::decode<Reading>(R"({"degrees":3,"label":null})");
 if (reading) {
   reading->degrees; // 3
 }
@@ -1005,7 +1005,7 @@ failed initializer or rejected duplicate key still appears in a full report,
 replacing the latest other issue.
 
 ```cpp
-auto drawing = scrydantic::decode<Drawing>(
+auto drawing = schemacpp::decode<Drawing>(
     R"({"shapes":[{"type":"circle","radius":"big"},{"type":"hex"}],"extra":1})");
 drawing.error().message;
 // $ contains unknown member "extra"
@@ -1020,14 +1020,14 @@ empty. To address that member directly, append the key to a copy of the path.
 
 ```cpp
 const auto& issues = drawing.error().issues;
-scrydantic::json_path(issues[1].path);     // $.shapes[0].radius
-scrydantic::json_pointer(issues[1].path);  // /shapes/0/radius
+schemacpp::json_path(issues[1].path);     // $.shapes[0].radius
+schemacpp::json_pointer(issues[1].path);  // /shapes/0/radius
 auto path = issues[0].path;
 path.emplace_back(*issues[0].unknown_key);
-scrydantic::json_pointer(path);            // /extra
+schemacpp::json_pointer(path);            // /extra
 ```
 
-Both formatters are available from `<scrydantic/error.hpp>` in C++23.
+Both formatters are available from `<schemacpp/error.hpp>` in C++23.
 `json_pointer` produces the RFC 6901 string form. The root is `""`, an empty
 key gives `/`, and `a/b~c` followed by index 2 gives `/a~1b~0c/2`. URI
 fragment prefixes and percent encoding are separate steps.
@@ -1040,7 +1040,7 @@ occupies one column. The position is in the original text, so each byte in an
 ASCII escape counts separately.
 
 ```cpp
-auto broken = scrydantic::decode<Reading>(R"({"degrees" 3})");
+auto broken = schemacpp::decode<Reading>(R"({"degrees" 3})");
 if (!broken && broken.error().location) {
   auto at = *broken.error().location; // offset 11, line 1, column 12
 }
@@ -1078,8 +1078,8 @@ decoding rejects both, so `decode` takes a `DecodeOptions` for them. Both
 options are off by default:
 
 ```cpp
-const scrydantic::DecodeOptions options{.coerce_scalars = true};
-auto reading = scrydantic::decode<Reading>(
+const schemacpp::DecodeOptions options{.coerce_scalars = true};
+auto reading = schemacpp::decode<Reading>(
     R"({"degrees":"21.5","label":null})", options);
 reading->degrees; // 21.5
 ```
@@ -1116,14 +1116,14 @@ annotate the member — or its class — with `default_on_error`:
 ```cpp
 struct Preferences {
   std::string user;                                         // required, stays strict
-  [[= scrydantic::default_on_error,
-    = scrydantic::range{.min = 1, .max = 100}]]
+  [[= schemacpp::default_on_error,
+    = schemacpp::range{.min = 1, .max = 100}]]
   int page_size = 25;
-  [[= scrydantic::skip_null, = scrydantic::default_on_error]]
+  [[= schemacpp::skip_null, = schemacpp::default_on_error]]
   std::optional<std::string> theme;
 };
 
-auto prefs = scrydantic::decode<Preferences>(
+auto prefs = schemacpp::decode<Preferences>(
     R"({"page_size":500,"theme":123,"user":"ada"})");
 // prefs->user == "ada", prefs->page_size == 25, prefs->theme == std::nullopt
 ```
@@ -1156,7 +1156,7 @@ Each fallback reports up to `max_issues` with full paths. Both messages say
 when further issues were omitted.
 
 ```cpp
-auto prefs = scrydantic::decode<Preferences>(text, {}, [](const scrydantic::Error& error) {
+auto prefs = schemacpp::decode<Preferences>(text, {}, [](const schemacpp::Error& error) {
   std::println("{}", error.message);
 });
 ```
@@ -1207,7 +1207,7 @@ A constraint that cannot hold does not compile: `range{.min = -1}` on an
 unsigned member, `range{.max = 0.1}` on a `float` (write `0.1f`), or
 `multiple_of{0.1}`, since no `double` is exactly one tenth.
 
-**Normalizing input.** `[[= scrydantic::normalize<&fn>]]` transforms a supplied
+**Normalizing input.** `[[= schemacpp::normalize<&fn>]]` transforms a supplied
 value during `decode` before constraints and validators run (`fn` takes `T&`
 and returns `void` or `Status`; one normalizer per declaration). On a member or
 tool parameter it unwraps `std::optional` and `std::indirect` (skipped when
@@ -1225,7 +1225,7 @@ inline void trim(std::string& text) {
 }
 
 struct Person {
-  [[= scrydantic::normalize<&trim>, = scrydantic::length{.min = 1}]]
+  [[= schemacpp::normalize<&trim>, = schemacpp::length{.min = 1}]]
   std::string name;
 };
 ```
@@ -1243,26 +1243,26 @@ be read, so its `validator` is ignored and the function never runs. Return
 get `host_text`:
 
 ```cpp
-inline scrydantic::Status known_city(const std::string& city) {
+inline schemacpp::Status known_city(const std::string& city) {
   if (city == "Oslo" || city == "Lima") {
     return {};
   }
-  return scrydantic::fail("must be a known city", "has no row in cities");
+  return schemacpp::fail("must be a known city", "has no row in cities");
 }
 
 struct Booking {
-  [[= scrydantic::check<&known_city>]] std::string city;
-  [[= scrydantic::range{.min = 1, .max = 8}]] std::int32_t guests;
-  [[= scrydantic::length{.max = 200}]] std::string note{};
+  [[= schemacpp::check<&known_city>]] std::string city;
+  [[= schemacpp::range{.min = 1, .max = 8}]] std::int32_t guests;
+  [[= schemacpp::length{.max = 200}]] std::string note{};
 };
 
 struct Interval {
   std::int32_t low{};
   std::int32_t high{};
 
-  [[= scrydantic::validator]] scrydantic::Status ordered() const {
-    return low <= high ? scrydantic::Status{}
-                       : scrydantic::fail("must have low at most high");
+  [[= schemacpp::validator]] schemacpp::Status ordered() const {
+    return low <= high ? schemacpp::Status{}
+                       : schemacpp::fail("must have low at most high");
   }
 };
 ```
@@ -1286,7 +1286,7 @@ from JSON would list, with the same paths, kinds, and reasons, up to 64:
 
 ```cpp
 const Booking booking{.city = "Rome", .guests = 9};
-const scrydantic::Status status = scrydantic::validate(booking);
+const schemacpp::Status status = schemacpp::validate(booking);
 status.error().message;
 // $.city has no row in cities
 // $.guests must be at most 8
@@ -1320,15 +1320,15 @@ for a field that cannot hold null.
 ```cpp
 struct User {
   std::string name;
-  [[= scrydantic::range{.min = 0}]] int age;
+  [[= schemacpp::range{.min = 0}]] int age;
   std::optional<std::string> nickname;
 };
-using UpdateUser = scrydantic::patch_t<User>;
+using UpdateUser = schemacpp::patch_t<User>;
 
 User user{"Ada", 31, "A"};
-auto status = scrydantic::decode<UpdateUser>(R"({"age":32,"nickname":null})")
+auto status = schemacpp::decode<UpdateUser>(R"({"age":32,"nickname":null})")
     .and_then([&](const auto& change) {
-      return scrydantic::apply_patch(user, change);
+      return schemacpp::apply_patch(user, change);
     });
 // On success, user is {"Ada", 32, std::nullopt}.
 ```
@@ -1339,9 +1339,9 @@ presence, so existing optional syntax works alongside the helpers.
 
 | Operation | Equivalent optional syntax | Encoded patch |
 | --- | --- | --- |
-| `scrydantic::omit_field(change.nickname)` | `change.nickname.reset()` | `{}` |
-| `scrydantic::clear_field(change.nickname)` | `change.nickname.emplace()` | `{"nickname":null}` |
-| `scrydantic::set_field(change.nickname, "Ace")` | `change.nickname = "Ace"` | `{"nickname":"Ace"}` |
+| `schemacpp::omit_field(change.nickname)` | `change.nickname.reset()` | `{}` |
+| `schemacpp::clear_field(change.nickname)` | `change.nickname.emplace()` | `{"nickname":null}` |
+| `schemacpp::set_field(change.nickname, "Ace")` | `change.nickname = "Ace"` | `{"nickname":"Ace"}` |
 
 `change.nickname = std::nullopt` omits the key. An explicit null leaves
 the outer optional engaged, even with `skip_null`. You can call
@@ -1350,8 +1350,8 @@ the outer optional engaged, even with `skip_null`. You can call
 `clear_field(change.age)` fails to compile.
 
 ```cpp
-scrydantic::for_each_change(change, [](std::string_view key, const auto& value) {
-  if (auto json = scrydantic::encode(value)) {
+schemacpp::for_each_change(change, [](std::string_view key, const auto& value) {
+  if (auto json = schemacpp::encode(value)) {
     std::println("{} = {}", key, json->text);
   }
 });
@@ -1390,9 +1390,9 @@ failure. A checked model still pays for copying the original on a small
 edit. Assignment exceptions propagate. If an assignment throws during an
 in-place update or the final move into the original, earlier assignments
 may already have taken effect. Because both overloads exist,
-`&scrydantic::apply_patch<Model>` is ambiguous; name the reusable one with
+`&schemacpp::apply_patch<Model>` is ambiguous; name the reusable one with
 an explicit type, such as
-`scrydantic::Status (*)(Model&, const scrydantic::patch_t<Model>&)`.
+`schemacpp::Status (*)(Model&, const schemacpp::patch_t<Model>&)`.
 
 `diff(before, after)` builds a typed patch from two models. It compares
 flattened fields independently and copies each changed field from `after`.
@@ -1403,8 +1403,8 @@ nickname in a copy of the original produces an explicit null.
 User original{"Ada", 31, "A"};
 User edited = original;
 edited.nickname.reset();
-auto changes = scrydantic::diff(original, edited);
-auto applied = scrydantic::apply_patch(original, std::move(changes));
+auto changes = schemacpp::diff(original, edited);
+auto applied = schemacpp::apply_patch(original, std::move(changes));
 ```
 
 The model itself needs no equality operator, though each replacement field type
@@ -1420,11 +1420,11 @@ in a namespace, in declaration order, and `bind<^^fn>()` binds one function:
 
 ```cpp
 namespace weather {
-[[= scrydantic::tool{"Get the forecast for a city"}]]
+[[= schemacpp::tool{"Get the forecast for a city"}]]
 Reading forecast(std::string city, std::int32_t days);
 }
 
-std::vector<scrydantic::BoundTool<>> tools = scrydantic::bind<^^weather>();
+std::vector<schemacpp::BoundTool<>> tools = schemacpp::bind<^^weather>();
 ```
 
 Each `BoundTool` has a `name`, a `description`, an `input_schema`, an
@@ -1434,8 +1434,8 @@ They default to an empty string and `false`. They leave the tool name,
 schemas and invocation unchanged.
 
 ```cpp
-[[= scrydantic::tool{"Read a record"}, = scrydantic::title{"Legacy lookup"},
-  = scrydantic::deprecated]]
+[[= schemacpp::tool{"Read a record"}, = schemacpp::title{"Legacy lookup"},
+  = schemacpp::deprecated]]
 std::string lookup(int id);
 ```
 
@@ -1450,7 +1450,7 @@ tools[0].input_schema.text;
 //  "properties":{"city":{"type":"string"},
 //                "days":{"type":"integer"}},
 //  "required":["city","days"],"type":"object"}
-tools[0].output_schema->text; // the same text as scrydantic::schema_v<Reading>
+tools[0].output_schema->text; // the same text as schemacpp::schema_v<Reading>
 
 auto result = tools[0].invoke(R"({"city":"Oslo"})");
 result.error().model_message; // $.days is a required member
@@ -1461,8 +1461,8 @@ when a caller sends stringified scalars or nested JSON strings (see **Decoding
 text-only sources**); the published schemas stay unchanged:
 
 ```cpp
-auto lenient = scrydantic::bind<^^weather>(
-    scrydantic::DecodeOptions{.coerce_scalars = true});
+auto lenient = schemacpp::bind<^^weather>(
+    schemacpp::DecodeOptions{.coerce_scalars = true});
 lenient[0].invoke(R"({"city":"Oslo","days":"2"})"); // decodes days as 2
 ```
 
@@ -1473,14 +1473,14 @@ schemas through all three paths.
 
 ```cpp
 namespace routes {
-[[= scrydantic::tool{"Reverse the trip"}]]
+[[= schemacpp::tool{"Reverse the trip"}]]
 inline Trip reverse(Trip trip) { return {trip.to, trip.from}; }
 }
 
-using scrydantic::SchemaMode::compact;
-static constexpr auto manifest = scrydantic::describe<^^routes, compact>();
-auto bound = scrydantic::bind<^^routes, compact>();
-auto manual = scrydantic::make_tool<Trip, compact>(
+using schemacpp::SchemaMode::compact;
+static constexpr auto manifest = schemacpp::describe<^^routes, compact>();
+auto bound = schemacpp::bind<^^routes, compact>();
+auto manual = schemacpp::make_tool<Trip, compact>(
     "reverse", "Reverse the trip", routes::reverse);
 ```
 
@@ -1501,13 +1501,13 @@ input may leave it out, and the call then uses the function's own default:
 
 ```cpp
 namespace catalog {
-[[= scrydantic::tool{"Search the catalog"}]]
+[[= schemacpp::tool{"Search the catalog"}]]
 std::vector<Book> search(
-    [[= scrydantic::description{"Title or author"}]] std::string query,
-    [[= scrydantic::range{.min = 1, .max = 50}]] std::int32_t limit = 10);
+    [[= schemacpp::description{"Title or author"}]] std::string query,
+    [[= schemacpp::range{.min = 1, .max = 50}]] std::int32_t limit = 10);
 }
 
-auto found = scrydantic::bind<^^catalog>();
+auto found = schemacpp::bind<^^catalog>();
 found[0].input_schema.text;
 // {"additionalProperties":false,
 //  "properties":{"limit":{"maximum":50,"minimum":1,"type":"integer"},
@@ -1534,7 +1534,7 @@ an input is rejected:
 
 ```cpp
 namespace clocks {
-[[= scrydantic::tool{"Format a time"}]]
+[[= schemacpp::tool{"Format a time"}]]
 std::string format(std::int64_t seconds, std::string zone = "UTC",
                    bool with_date = false);
 }
@@ -1554,7 +1554,7 @@ take an aggregate and give its members initializers.
 All of this applies to a parameter that becomes a member. A lone aggregate
 parameter is the whole argument object instead. Annotate its members, not the
 parameter. Its default argument is never used, because the object is always
-given. A Scrydantic annotation on such a parameter, on a call context or a
+given. A schemacpp annotation on such a parameter, on a call context or a
 parameter that the context supplies, or on an explicit object parameter is a
 compile-time error, and so are `flatten` and `emit_null` on any parameter.
 
@@ -1564,11 +1564,11 @@ value's source text as written:
 
 ```cpp
 namespace documents {
-[[= scrydantic::tool{"Store a document"}]]
-std::string store(scrydantic::Json document) { return document.text; }
+[[= schemacpp::tool{"Store a document"}]]
+std::string store(schemacpp::Json document) { return document.text; }
 }
 
-auto stored = scrydantic::bind<^^documents>();
+auto stored = schemacpp::bind<^^documents>();
 stored[0].input_schema.text;
 // {"additionalProperties":false,"properties":{"document":{}},
 //  "required":["document"],"type":"object"}
@@ -1622,10 +1622,10 @@ Only send `model_message` to the caller, and only when the host permits it.
 
 ```cpp
 namespace notes {
-[[= scrydantic::tool{"Read a note"}]]
-scrydantic::Result<std::string> read(std::int32_t id) {
+[[= schemacpp::tool{"Read a note"}]]
+schemacpp::Result<std::string> read(std::int32_t id) {
   if (id == 0) {
-    return scrydantic::fail("no note has id 0", "notes table has no row 0");
+    return schemacpp::fail("no note has id 0", "notes table has no row 0");
   }
   return std::string{"\xC3"}; // a stored note cut off inside a character
 }
@@ -1650,8 +1650,8 @@ of an exception in the log too.
 ```cpp
 struct Reply { std::string text; bool is_error{}; };
 
-Reply call(const scrydantic::BoundTool<>& tool, scrydantic::Json arguments) {
-  scrydantic::Result<scrydantic::Json> result;
+Reply call(const schemacpp::BoundTool<>& tool, schemacpp::Json arguments) {
+  schemacpp::Result<schemacpp::Json> result;
   try {
     result = tool.invoke(std::move(arguments));
   } catch (const std::exception& thrown) {
@@ -1662,8 +1662,8 @@ Reply call(const scrydantic::BoundTool<>& tool, scrydantic::Json arguments) {
   if (result) {
     return {.text = result->text};
   }
-  const scrydantic::Error& error = result.error();
-  using scrydantic::ErrorStage;
+  const schemacpp::Error& error = result.error();
+  using schemacpp::ErrorStage;
   if (error.stage == ErrorStage::arguments) {
     return {.text = error.model_message, .is_error = true};
   }
@@ -1681,7 +1681,7 @@ A tool may throw a type that does not derive from `std::exception`. A host that
 runs tools it did not write adds `catch (...)`.
 
 A custom raw handler that accepts a `JsonView` directly owns its failure
-policy. Scrydantic can identify a text parse failure before calling it.
+policy. schemacpp can identify a text parse failure before calling it.
 Once called, the handler chooses its own stage or leaves it `unspecified`.
 `bind` and `bind_handler` assign the stages for their typed calls.
 
@@ -1696,13 +1696,13 @@ an object. Each handler keeps the object alive:
 ```cpp
 class Counter {
 public:
-  [[= scrydantic::tool{"Increment the counter"}]] int increment() { return ++count_; }
+  [[= schemacpp::tool{"Increment the counter"}]] int increment() { return ++count_; }
 
 private:
   int count_{};
 };
 
-auto counter_tools = scrydantic::bind(std::make_shared<Counter>());
+auto counter_tools = schemacpp::bind(std::make_shared<Counter>());
 ```
 
 **Call context.** To pass the host's own data to each call, such as the current
@@ -1714,16 +1714,16 @@ takes the context first:
 struct Session { std::string user; };
 
 namespace session_tools {
-[[= scrydantic::tool{"Say who is calling"}]]
+[[= schemacpp::tool{"Say who is calling"}]]
 std::string whoami(const Session& session) { return session.user; }
 }
 
-auto tools = scrydantic::bind<^^session_tools, Session>();
+auto tools = schemacpp::bind<^^session_tools, Session>();
 tools[0].invoke(Session{"ada"}, "{}"); // "ada"
 ```
 
 A tool that needs one thing from the host does not have to take the whole
-context. Specialize `scrydantic::supplier<Parameter, Context>` for each type
+context. Specialize `schemacpp::supplier<Parameter, Context>` for each type
 that the context can supply. A tool then takes a parameter of that type in any
 position, and the host fills it in. A supplied parameter is not a member of the
 argument object, so it is not in the schema and the model cannot set it:
@@ -1735,20 +1735,20 @@ struct Desk {
   std::stop_token stop;
 };
 
-template <> struct scrydantic::supplier<Database, Desk> {
+template <> struct schemacpp::supplier<Database, Desk> {
   static const Database& supply(const Desk& desk) { return *desk.database; }
 };
 
-template <> struct scrydantic::supplier<std::stop_token, Desk> {
+template <> struct schemacpp::supplier<std::stop_token, Desk> {
   static std::stop_token supply(const Desk& desk) { return desk.stop; }
 };
 
 namespace desk_tools {
-[[= scrydantic::tool{"Export the report"}]]
+[[= schemacpp::tool{"Export the report"}]]
 Report export_report(std::string name, const Database& db, std::stop_token stop);
 }
 
-auto bound = scrydantic::bind<^^desk_tools, Desk>();
+auto bound = schemacpp::bind<^^desk_tools, Desk>();
 bound[0].input_schema.text;
 // {"additionalProperties":false,"properties":{"name":{"type":"string"}},
 //  "required":["name"],"type":"object"}
@@ -1769,21 +1769,21 @@ ends the call with its `Error`, unchanged, and the tool does not run:
 ```cpp
 struct Admin { std::string name; };
 
-template <> struct scrydantic::supplier<Admin, Desk> {
-  static scrydantic::Result<Admin> supply(const Desk& desk) {
+template <> struct schemacpp::supplier<Admin, Desk> {
+  static schemacpp::Result<Admin> supply(const Desk& desk) {
     if (desk.user != "ada") {
-      return scrydantic::fail("only an administrator may do this");
+      return schemacpp::fail("only an administrator may do this");
     }
     return Admin{desk.user};
   }
 };
 
 namespace desk_tools {
-[[= scrydantic::tool{"Delete a report"}]]
+[[= schemacpp::tool{"Delete a report"}]]
 void delete_report(std::string name, Admin admin);
 }
 
-auto rebound = scrydantic::bind<^^desk_tools, Desk>(); // delete_report too
+auto rebound = schemacpp::bind<^^desk_tools, Desk>(); // delete_report too
 rebound[1].invoke(Desk{.user = "bob"}, R"({"name":"q3"})")
     .error().model_message; // only an administrator may do this
 ```
@@ -1793,7 +1793,7 @@ decoded, and none runs after one has refused. A `Result` cannot hold a
 reference. To fill a reference parameter, a supplier that can refuse returns a
 `Result` of a `std::reference_wrapper`.
 
-A supplied parameter is not an argument, so three things follow. A Scrydantic
+A supplied parameter is not an argument, so three things follow. A schemacpp
 annotation on it is a compile-time error. Its own default argument is never
 used. It cannot follow a parameter that has a default argument and that the
 model supplies, because a call that leaves that argument out can pass nothing
@@ -1811,14 +1811,14 @@ it.
 **Dispatching by name.** `ToolSet<Context>::make(first, ...)` accepts one or more
 bound tools, vectors of tools, or a mix. For example, a host can combine a
 single `make_tool` result with a namespace by calling
-`ToolSet<>::make(std::move(single), scrydantic::bind<^^weather>())`.
+`ToolSet<>::make(std::move(single), schemacpp::bind<^^weather>())`.
 The set preserves listing order and checks every name and handler across
 all groups. It fails if two tools share a name or if one has no handler.
 A name the set does not hold gets a refusal that lists the names it does, which
 `unknown_tool_error(name, known)` builds for a host that keeps its own table:
 
 ```cpp
-auto set = scrydantic::ToolSet<>::make(scrydantic::bind<^^weather>());
+auto set = schemacpp::ToolSet<>::make(schemacpp::bind<^^weather>());
 set->invoke("forecast", R"({"city":"Oslo","days":2})");
 set->invoke("fly", "{}").error().model_message;
 // unknown tool "fly"; known tools: forecast
@@ -1835,11 +1835,11 @@ pass the arguments subtree directly to `tools.invoke` to avoid re-serializing
 and reparsing:
 
 ```cpp
-auto message = scrydantic::JsonView::parse(text);
-if (message && message->kind() == scrydantic::JsonKind::object) {
+auto message = schemacpp::JsonView::parse(text);
+if (message && message->kind() == schemacpp::JsonKind::object) {
   auto name = message->find("name");
   auto args = message->find("arguments");
-  if (name && name->string() && args && args->kind() == scrydantic::JsonKind::object) {
+  if (name && name->string() && args && args->kind() == schemacpp::JsonKind::object) {
     auto answer = tools.invoke(*name->string(), *args);
     // Handle the result here.
   }
@@ -1861,7 +1861,7 @@ are not valid JSON`, because a view is JSON already. A view of something that is
 not an object fails as its text does:
 
 ```cpp
-auto list = scrydantic::JsonView::parse(R"(["Oslo",2])");
+auto list = schemacpp::JsonView::parse(R"(["Oslo",2])");
 set->invoke("forecast", *list).error().model_message; // $ must be an object
 ```
 
@@ -1880,7 +1880,7 @@ change outside the callable, in a toolbox or behind a pointer it captures:
 struct Ticket { std::string title; };
 
 auto next_id = std::make_shared<std::atomic<std::int64_t>>(1);
-const auto open_ticket = scrydantic::bind_handler<Ticket>(
+const auto open_ticket = schemacpp::bind_handler<Ticket>(
     [next_id](Ticket) { return next_id->fetch_add(1); });
 open_ticket(R"({"title":"Fix the lamp"})")->text; // 1
 open_ticket(R"({"title":"Oil the door"})")->text; // 2
@@ -1891,7 +1891,7 @@ reflected function, `void` and `Status` omit the output schema and `Result<T>`
 uses the schema of `T`. Pass context and decode options as for `bind_handler`.
 
 ```cpp
-auto tool = scrydantic::make_tool<Ticket>("open_ticket", "Open a ticket",
+auto tool = schemacpp::make_tool<Ticket>("open_ticket", "Open a ticket",
     [next_id](Ticket) { return next_id->fetch_add(1); });
 ```
 
@@ -1903,9 +1903,9 @@ parsed and not checked, and for a view call the text the view was parsed
 from, which `source()` gives, copied once per call:
 
 ```cpp
-tool.invoke = [](const scrydantic::JsonView& arguments)
-    -> scrydantic::Result<scrydantic::Json> {
-  return scrydantic::Json{.text = std::to_string(arguments.size())};
+tool.invoke = [](const schemacpp::JsonView& arguments)
+    -> schemacpp::Result<schemacpp::Json> {
+  return schemacpp::Json{.text = std::to_string(arguments.size())};
 };
 tool.invoke(R"({"title":"Fix the lamp"})")->text; // 1
 ```
@@ -1917,8 +1917,8 @@ descriptor's `output_schema` is a `std::string_view`, empty for a tool that
 returns no value:
 
 ```cpp
-static constexpr auto described = scrydantic::describe<^^weather>();
-static_assert(described[0].output_schema == scrydantic::schema_v<Reading>);
+static constexpr auto described = schemacpp::describe<^^weather>();
+static_assert(described[0].output_schema == schemacpp::schema_v<Reading>);
 ```
 
 **Without `tool`.** To call any function with JSON arguments and keep its typed
@@ -1947,7 +1947,7 @@ result, see [For library authors](#for-library-authors).
   members in sorted key order. Both give an empty range on the wrong kind.
 
   ```cpp
-  auto view = scrydantic::JsonView::parse(R"({"b":[-2],"a":[5]})");
+  auto view = schemacpp::JsonView::parse(R"({"b":[-2],"a":[5]})");
   for (auto [key, values] : view->members()) { // "a", then "b"
     for (auto value : values.elements()) {
       auto number = value.integer();          // 5, then -2
@@ -2011,7 +2011,7 @@ form, or a table built from them follows `name`, `rename_all`, `skip_null`,
 `Booking` of [Constraints and validators](#constraints-and-validators):
 
 ```cpp
-for (const scrydantic::FieldDescriptor& field : scrydantic::fields_v<Booking>) {
+for (const schemacpp::FieldDescriptor& field : schemacpp::fields_v<Booking>) {
   std::cout << field.key << (field.required ? " (required) " : " ") << field.schema
             << '\n';
 }
@@ -2026,7 +2026,7 @@ expands in place. Even an empty optional with `skip_null` gets a visit.
 
 ```cpp
 const Booking booking{.city = "Oslo", .guests = 2};
-scrydantic::for_each_field(booking, [](const auto& field, const auto& value) {
+schemacpp::for_each_field(booking, [](const auto& field, const auto& value) {
   std::println("{} = {}", field.key, value);
 });
 ```
@@ -2038,12 +2038,12 @@ visits in the same declaration order, including empty optionals. Use
 
 ```cpp
 Booking draft{.city = "Oslo", .guests = 2};
-scrydantic::for_each_key_value(draft, [](std::string_view key, auto& value) {
+schemacpp::for_each_key_value(draft, [](std::string_view key, auto& value) {
   if constexpr (std::same_as<decltype(value), std::string&>) {
     if (key == "city") value = "Lima";
   }
 });
-auto status = scrydantic::validate(draft);
+auto status = schemacpp::validate(draft);
 ```
 
 A writable lvalue gives `for_each_key_value` direct access to its writable
@@ -2056,13 +2056,13 @@ Without an object, use `declaration_order_v<T>` to look up descriptors at
 run time or inspect member types with `template for`.
 
 ```cpp
-for (const std::size_t index : scrydantic::declaration_order_v<Booking>) {
-  std::println("{}", scrydantic::fields_v<Booking>[index].key);
+for (const std::size_t index : schemacpp::declaration_order_v<Booking>) {
+  std::println("{}", schemacpp::fields_v<Booking>[index].key);
 }
 
 template for (constexpr std::size_t index :
-              scrydantic::declaration_order_v<Booking>) {
-  constexpr std::meta::info member = scrydantic::field_members_v<Booking>[index];
+              schemacpp::declaration_order_v<Booking>) {
+  constexpr std::meta::info member = schemacpp::field_members_v<Booking>[index];
   using Member = typename[:std::meta::type_of(member):];
   // ...
 }
@@ -2075,23 +2075,23 @@ such as one with a `std::string_view` member, has fields with an empty `schema`.
 
 ## Compile-time errors
 
-A type that Scrydantic cannot handle fails with one `static_assert` that names
+A type that schemacpp cannot handle fails with one `static_assert` that names
 the member and the reason, rather than pages of template errors. For example,
 encoding an `int*` says:
 
 ```text
-int* does not satisfy scrydantic::Encodable: int* is not a supported reflected value
+int* does not satisfy schemacpp::Encodable: int* is not a supported reflected value
 ```
 
 The concepts `SupportedValue`, `Encodable`, `Decodable`, `ToolArguments`,
 `ToolHandlerFor`, and `Toolbox` test the same rules without failing. If you
-write a library on top of Scrydantic, `<scrydantic/diagnostics.hpp>` gives you
+write a library on top of schemacpp, `<schemacpp/diagnostics.hpp>` gives you
 the reason as text, such as `encodable_diagnostic<T>()`, so that your own
 functions can fail the same way.
 
 ## For library authors
 
-A library on top of Scrydantic may call functions with JSON arguments by rules
+A library on top of schemacpp may call functions with JSON arguments by rules
 of its own. A command, a route, or a remote procedure is not a tool with a
 description for a model, and what it returns may not become JSON at all. The
 steps that `bind` is made of are public for this, and none of them needs a
@@ -2111,7 +2111,7 @@ steps that `bind` is made of are public for this, and none of them needs a
   order.
 - `apply<^^fn>(std::move(arguments))` calls the function with that object and
   returns exactly what the function returns: any type, including `void`, a
-  reference, a `Result`, and a type that Scrydantic cannot encode. Nothing
+  reference, a `Result`, and a type that schemacpp cannot encode. Nothing
   checks that value. If your library publishes a schema for it, `validate`
   holds it to that schema's constraints before you encode it. `apply` leaves
   out the arguments from the first empty optional member on, so the function's
@@ -2139,23 +2139,23 @@ namespace shell {
 struct command {}; // this library's own annotation
 
 template <std::meta::info Function,
-          typename Binding = typename[:scrydantic::binding_of(Function, ^^void):]>
-std::string run(const scrydantic::JsonView& input) {
+          typename Binding = typename[:schemacpp::binding_of(Function, ^^void):]>
+std::string run(const schemacpp::JsonView& input) {
   constexpr std::string_view problem =
-      scrydantic::arguments_diagnostic<Function>("shell::run");
+      schemacpp::arguments_diagnostic<Function>("shell::run");
   static_assert(problem.empty(), problem);
   if constexpr (!problem.empty()) {
     return {};
   } else {
-    using Arguments = scrydantic::arguments_t<Function, void, Binding>;
-    static constexpr std::string_view schema = scrydantic::input_schema_v<Arguments>;
+    using Arguments = schemacpp::arguments_t<Function, void, Binding>;
+    static constexpr std::string_view schema = schemacpp::input_schema_v<Arguments>;
 
-    auto arguments = scrydantic::decode<Arguments>(input);
+    auto arguments = schemacpp::decode<Arguments>(input);
     if (!arguments) {
       return arguments.error().message + "; expected " + std::string{schema};
     }
     const std::chrono::seconds left =
-        scrydantic::apply<Function, void, Binding>(std::move(*arguments));
+        schemacpp::apply<Function, void, Binding>(std::move(*arguments));
     return std::to_string(left.count()) + " s";
   }
 }
@@ -2170,10 +2170,10 @@ std::chrono::seconds remaining(std::string name, std::int32_t laps);
 std::chrono::seconds snooze();
 }
 
-const auto input = scrydantic::JsonView::parse(R"({"name":"tea","laps":2})");
+const auto input = schemacpp::JsonView::parse(R"({"name":"tea","laps":2})");
 shell::run<^^timers::remaining>(*input); // 180 s
 
-const auto short_input = scrydantic::JsonView::parse(R"({"name":"tea"})");
+const auto short_input = schemacpp::JsonView::parse(R"({"name":"tea"})");
 shell::run<^^timers::remaining>(*short_input);
 // $.laps is a required member; expected {"additionalProperties":false,
 //  "properties":{"laps":{"type":"integer"},
@@ -2204,8 +2204,8 @@ on an object, which goes before the context. An explicit object parameter is
 initialized from that object:
 
 ```cpp
-scrydantic::apply<^^greet, Session>(session, std::move(*arguments));
-scrydantic::apply<^^Timer::lap, Session>(timer, session, std::move(*arguments));
+schemacpp::apply<^^greet, Session>(session, std::move(*arguments));
+schemacpp::apply<^^Timer::lap, Session>(timer, session, std::move(*arguments));
 ```
 
 **Supplied parameters.** `arguments_t` leaves out the parameters that the
@@ -2218,7 +2218,7 @@ every function. It takes what `apply` takes and returns a `Result`. The
 `Error` and the function did not run:
 
 ```cpp
-auto deleted = scrydantic::try_apply<^^desk_tools::delete_report, Desk>(
+auto deleted = schemacpp::try_apply<^^desk_tools::delete_report, Desk>(
     desk, std::move(*arguments));
 if (!deleted) { /* deleted.error() is the supplier's refusal */ }
 ```
@@ -2237,11 +2237,11 @@ failures separate. With `try_apply`, check the outer result first.
 
 ```cpp
 // A function returning T or Result<T>.
-auto applied = scrydantic::try_apply<Function, Context>(context, std::move(args));
+auto applied = schemacpp::try_apply<Function, Context>(context, std::move(args));
 if (!applied) {
   return std::unexpected(std::move(applied.error())); // supplier
 }
-return scrydantic::encode_tool_result(std::move(*applied));
+return schemacpp::encode_tool_result(std::move(*applied));
 ```
 
 **Finding your functions.** `annotated_functions_of` is the walk that `bind`
@@ -2250,9 +2250,9 @@ on which `std::meta::annotations_of` throws:
 
 ```cpp
 template for (constexpr auto function : std::define_static_array(
-                  scrydantic::annotated_functions_of(^^timers, ^^shell::command))) {
+                  schemacpp::annotated_functions_of(^^timers, ^^shell::command))) {
   std::cout << std::meta::identifier_of(function) << ' '
-            << scrydantic::keys_v<scrydantic::arguments_t<function>>.size() << '\n';
+            << schemacpp::keys_v<schemacpp::arguments_t<function>>.size() << '\n';
 }
 // remaining 2
 // snooze 0

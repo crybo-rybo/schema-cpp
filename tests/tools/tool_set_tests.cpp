@@ -8,7 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <scrydantic/scrydantic.hpp>
+#include <schemacpp/schemacpp.hpp>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -18,7 +18,7 @@
 
 namespace {
 
-// A host's call context. Scrydantic only passes it through.
+// A host's call context. schemacpp only passes it through.
 struct Session {
   std::string user{};
 };
@@ -28,24 +28,23 @@ struct Session {
 // Declared out of name order, so a list in set order differs from a sorted one.
 namespace room_tools {
 
-[[= scrydantic::tool{"Look around the room"}]] inline std::string look() {
+[[= schemacpp::tool{"Look around the room"}]] inline std::string look() {
   return "a quiet room";
 }
 
-[[= scrydantic::tool{"Walk some steps"}]] inline std::int32_t walk(std::int32_t steps) {
+[[= schemacpp::tool{"Walk some steps"}]] inline std::int32_t walk(std::int32_t steps) {
   return steps;
 }
 
-[[= scrydantic::tool{"Eat something"}]] inline scrydantic::Status
-    eat(std::string food) {
-  return std::unexpected(scrydantic::tool_error("not hungry", "refused " + food));
+[[= schemacpp::tool{"Eat something"}]] inline schemacpp::Status eat(std::string food) {
+  return std::unexpected(schemacpp::tool_error("not hungry", "refused " + food));
 }
 
 } // namespace room_tools
 
 namespace guest_tools {
 
-[[= scrydantic::tool{"Greet the session's user"}]] inline std::string
+[[= schemacpp::tool{"Greet the session's user"}]] inline std::string
     greet(const Session& session, std::string greeting) {
   return greeting + ", " + session.user;
 }
@@ -56,7 +55,7 @@ namespace {
 
 class Counter {
 public:
-  [[= scrydantic::tool{"Add to the counter"}]] std::int64_t bump(std::int64_t by) {
+  [[= schemacpp::tool{"Add to the counter"}]] std::int64_t bump(std::int64_t by) {
     total_ += by;
     return total_;
   }
@@ -70,29 +69,29 @@ private:
 // The argument object of a tool that takes none.
 struct NoArguments {};
 
-[[nodiscard]] scrydantic::Json json(std::string text) {
-  return scrydantic::Json{.text = std::move(text)};
+[[nodiscard]] schemacpp::Json json(std::string text) {
+  return schemacpp::Json{.text = std::move(text)};
 }
 
 // A tool built by hand, which answers its own name.
-[[nodiscard]] scrydantic::BoundTool<> named(std::string name) {
-  scrydantic::BoundTool<> tool{.name = name};
+[[nodiscard]] schemacpp::BoundTool<> named(std::string name) {
+  schemacpp::BoundTool<> tool{.name = name};
   tool.invoke = [name = std::move(name)](
-                    const scrydantic::Json&) -> scrydantic::Result<scrydantic::Json> {
-    return scrydantic::Json{.text = scrydantic::escape_json_string(name)};
+                    const schemacpp::Json&) -> schemacpp::Result<schemacpp::Json> {
+    return schemacpp::Json{.text = schemacpp::escape_json_string(name)};
   };
   return tool;
 }
 
-[[nodiscard]] scrydantic::ToolSet<> room_set() {
-  auto set = scrydantic::ToolSet<>::make(scrydantic::bind<^^room_tools>());
+[[nodiscard]] schemacpp::ToolSet<> room_set() {
+  auto set = schemacpp::ToolSet<>::make(schemacpp::bind<^^room_tools>());
   REQUIRE(set);
   return std::move(*set);
 }
 
 template <typename Context>
 [[nodiscard]] std::vector<std::string>
-names_of(const scrydantic::ToolSet<Context>& set) {
+names_of(const schemacpp::ToolSet<Context>& set) {
   std::vector<std::string> names{};
   for (const auto& tool : set.tools()) {
     names.push_back(tool.name);
@@ -111,28 +110,28 @@ concept invocable_by_name = requires(Set& set, Arguments&&... arguments) {
 } // namespace
 
 // A set owns move-only handlers, and says so.
-static_assert(!std::is_copy_constructible_v<scrydantic::ToolSet<>>);
-static_assert(!std::is_copy_assignable_v<scrydantic::ToolSet<>>);
-static_assert(std::is_nothrow_move_constructible_v<scrydantic::ToolSet<Session>>);
-static_assert(std::is_nothrow_move_assignable_v<scrydantic::ToolSet<Session>>);
+static_assert(!std::is_copy_constructible_v<schemacpp::ToolSet<>>);
+static_assert(!std::is_copy_assignable_v<schemacpp::ToolSet<>>);
+static_assert(std::is_nothrow_move_constructible_v<schemacpp::ToolSet<Session>>);
+static_assert(std::is_nothrow_move_assignable_v<schemacpp::ToolSet<Session>>);
 // A set calls its tools with exactly the context they take, and a const set
 // calls them as well as a mutable one does.
-static_assert(invocable_by_name<scrydantic::ToolSet<>, scrydantic::Json>);
+static_assert(invocable_by_name<schemacpp::ToolSet<>, schemacpp::Json>);
 static_assert(
-    !invocable_by_name<scrydantic::ToolSet<>, const Session&, scrydantic::Json>);
+    !invocable_by_name<schemacpp::ToolSet<>, const Session&, schemacpp::Json>);
 static_assert(
-    invocable_by_name<scrydantic::ToolSet<Session>, const Session&, scrydantic::Json>);
-static_assert(!invocable_by_name<scrydantic::ToolSet<Session>, scrydantic::Json>);
-static_assert(invocable_by_name<const scrydantic::ToolSet<>, scrydantic::Json>);
-static_assert(invocable_by_name<const scrydantic::ToolSet<Session>, const Session&,
-                                scrydantic::Json>);
-static_assert(!invocable_by_name<const scrydantic::ToolSet<Session>, scrydantic::Json>);
+    invocable_by_name<schemacpp::ToolSet<Session>, const Session&, schemacpp::Json>);
+static_assert(!invocable_by_name<schemacpp::ToolSet<Session>, schemacpp::Json>);
+static_assert(invocable_by_name<const schemacpp::ToolSet<>, schemacpp::Json>);
+static_assert(invocable_by_name<const schemacpp::ToolSet<Session>, const Session&,
+                                schemacpp::Json>);
+static_assert(!invocable_by_name<const schemacpp::ToolSet<Session>, schemacpp::Json>);
 // Giving the tools back cannot fail part way and lose them.
-static_assert(noexcept(std::declval<scrydantic::ToolSet<Session>&>().release()));
+static_assert(noexcept(std::declval<schemacpp::ToolSet<Session>&>().release()));
 
 TEST_CASE("a tool set keeps its tools in the order it was given them") {
-  auto set = scrydantic::ToolSet<>::make(scrydantic::bind<^^room_tools>(),
-                                         scrydantic::bind(std::make_shared<Counter>()));
+  auto set = schemacpp::ToolSet<>::make(schemacpp::bind<^^room_tools>(),
+                                        schemacpp::bind(std::make_shared<Counter>()));
 
   REQUIRE(set);
   CHECK(names_of(*set) == std::vector<std::string>{"look", "walk", "eat", "bump"});
@@ -153,7 +152,7 @@ TEST_CASE("a tool set finds a tool by its exact name") {
   CHECK(set.find("eats") == nullptr);
   CHECK(set.find("") == nullptr);
 
-  const scrydantic::ToolSet<> empty{};
+  const schemacpp::ToolSet<> empty{};
   CHECK(empty.tools().empty());
   CHECK(empty.find("eat") == nullptr);
 }
@@ -180,8 +179,8 @@ TEST_CASE("a tool set calls the named tool and returns what it returns") {
   REQUIRE_FALSE(undecoded);
   CHECK(undecoded.error().model_message == "$.steps is a required member");
   CHECK(undecoded.error().message == "$.steps is a required member");
-  CHECK(undecoded.error().issues == std::vector<scrydantic::Issue>{{
-                                        .kind = scrydantic::IssueKind::missing_member,
+  CHECK(undecoded.error().issues == std::vector<schemacpp::Issue>{{
+                                        .kind = schemacpp::IssueKind::missing_member,
                                         .path = {std::string{"steps"}},
                                         .reason = "is a required member",
                                     }});
@@ -200,7 +199,7 @@ TEST_CASE("a tool set tells the model which tools there are") {
 
   // A host without a set gets the same answer, in the order it gives the names.
   constexpr std::array<std::string_view, 3> names{"look", "walk", "eat"};
-  const auto built = scrydantic::unknown_tool_error("fly", names);
+  const auto built = schemacpp::unknown_tool_error("fly", names);
   CHECK(built.model_message == unknown.error().model_message);
   CHECK(built.message == unknown.error().message);
   CHECK(built.issues.empty());
@@ -211,22 +210,22 @@ TEST_CASE("a tool set tells the model which tools there are") {
   CHECK(escaped.error().model_message ==
         R"(unknown tool "say \"hi\"\n\u0001"; known tools: look, walk, eat)");
 
-  scrydantic::ToolSet<> empty{};
+  schemacpp::ToolSet<> empty{};
   const auto none = empty.invoke("fly", json("{}"));
   REQUIRE_FALSE(none);
   CHECK(none.error().model_message == R"(unknown tool "fly"; there are no tools)");
-  CHECK(scrydantic::unknown_tool_error("fly", {}).model_message ==
+  CHECK(schemacpp::unknown_tool_error("fly", {}).model_message ==
         none.error().model_message);
 
-  auto made_empty = scrydantic::ToolSet<>::make({});
+  auto made_empty = schemacpp::ToolSet<>::make({});
   REQUIRE(made_empty);
   CHECK(made_empty->invoke("", json("{}")).error().model_message ==
         R"(unknown tool ""; there are no tools)");
 }
 
 TEST_CASE("a tool set refuses two tools of one name") {
-  const auto set = scrydantic::ToolSet<>::make(scrydantic::bind<^^room_tools>(),
-                                               scrydantic::bind<^^room_tools>());
+  const auto set = schemacpp::ToolSet<>::make(schemacpp::bind<^^room_tools>(),
+                                              schemacpp::bind<^^room_tools>());
 
   REQUIRE_FALSE(set);
   CHECK(set.error().message == R"(two tools are named "eat")");
@@ -237,10 +236,10 @@ TEST_CASE("a tool set refuses two tools of one name") {
 TEST_CASE("a tool set refuses a tool that has no handler") {
   // Calling an empty handler is undefined behavior, so the fault is reported
   // when the set is made, not when a model first calls the tool.
-  std::vector<scrydantic::BoundTool<>> tools{};
+  std::vector<schemacpp::BoundTool<>> tools{};
   tools.push_back(named("look"));
-  tools.push_back(scrydantic::BoundTool<>{.name = "ghost"});
-  const auto set = scrydantic::ToolSet<>::make(std::move(tools));
+  tools.push_back(schemacpp::BoundTool<>{.name = "ghost"});
+  const auto set = schemacpp::ToolSet<>::make(std::move(tools));
 
   REQUIRE_FALSE(set);
   CHECK(set.error().message == R"(tool "ghost" has no handler)");
@@ -252,11 +251,11 @@ TEST_CASE("a tool set spells a known name that is not one plain word as a string
   constexpr std::array<std::string_view, 6> names{"get-weather",         "fs.read_file",
                                                   "list, delete",        "say \"hi\"",
                                                   "m\xC3\xA9t\xC3\xA9o", ""};
-  std::vector<scrydantic::BoundTool<>> tools{};
+  std::vector<schemacpp::BoundTool<>> tools{};
   for (const auto name : names) {
     tools.push_back(named(std::string{name}));
   }
-  auto set = scrydantic::ToolSet<>::make(std::move(tools));
+  auto set = schemacpp::ToolSet<>::make(std::move(tools));
   REQUIRE(set);
 
   const auto unknown = set->invoke("fly", json("{}"));
@@ -264,7 +263,7 @@ TEST_CASE("a tool set spells a known name that is not one plain word as a string
   CHECK(unknown.error().model_message ==
         "unknown tool \"fly\"; known tools: get-weather, fs.read_file, "
         "\"list, delete\", \"say \\\"hi\\\"\", \"m\xC3\xA9t\xC3\xA9o\", \"\"");
-  CHECK(scrydantic::unknown_tool_error("fly", names).model_message ==
+  CHECK(schemacpp::unknown_tool_error("fly", names).model_message ==
         unknown.error().model_message);
 
   // A quoted name is still looked up as the tool's own.
@@ -286,7 +285,7 @@ TEST_CASE("a tool set gives its tools back to be changed") {
 
   std::erase_if(tools, [](const auto& tool) { return tool.name == "eat"; });
   tools.push_back(named("sleep"));
-  auto changed = scrydantic::ToolSet<>::make(std::move(tools));
+  auto changed = schemacpp::ToolSet<>::make(std::move(tools));
   REQUIRE(changed);
   CHECK(names_of(*changed) == std::vector<std::string>{"look", "walk", "sleep"});
   CHECK(changed->find("eat") == nullptr);
@@ -300,7 +299,7 @@ TEST_CASE("a tool set gives its tools back to be changed") {
 
 TEST_CASE("a tool set passes its call context through") {
   auto set =
-      scrydantic::ToolSet<Session>::make(scrydantic::bind<^^guest_tools, Session>());
+      schemacpp::ToolSet<Session>::make(schemacpp::bind<^^guest_tools, Session>());
   REQUIRE(set);
   const Session session{.user = "ada"};
 
@@ -332,9 +331,9 @@ TEST_CASE("a const tool set calls known tools and answers unknown names") {
   CHECK(looked->text == R"("a quiet room")");
 
   const auto made =
-      scrydantic::ToolSet<Session>::make(scrydantic::bind<^^guest_tools, Session>());
+      schemacpp::ToolSet<Session>::make(schemacpp::bind<^^guest_tools, Session>());
   REQUIRE(made);
-  const scrydantic::ToolSet<Session>& guests = *made;
+  const schemacpp::ToolSet<Session>& guests = *made;
   const Session session{.user = "bo"};
   const auto greeted = guests.invoke("greet", session, json(R"({"greeting":"hi"})"));
   REQUIRE(greeted);
@@ -346,7 +345,7 @@ TEST_CASE("a const tool set calls known tools and answers unknown names") {
 
 TEST_CASE("a tool set calls a toolbox's tools on the one object") {
   auto counter = std::make_shared<Counter>();
-  auto set = scrydantic::ToolSet<>::make(scrydantic::bind(counter));
+  auto set = schemacpp::ToolSet<>::make(schemacpp::bind(counter));
   REQUIRE(set);
 
   const auto first = set->invoke("bump", json(R"({"by":2})"));
@@ -368,7 +367,7 @@ TEST_CASE("a moved tool set keeps its index") {
   REQUIRE(stepped);
   CHECK(stepped->text == "1");
 
-  scrydantic::ToolSet<> assigned{};
+  schemacpp::ToolSet<> assigned{};
   assigned = std::move(moved);
   CHECK(names_of(assigned) == std::vector<std::string>{"look", "walk", "eat"});
   const auto looked = assigned.invoke("look", json("{}"));
@@ -380,17 +379,17 @@ TEST_CASE("several threads call one const tool set at once") {
   // A handler that counts its calls keeps the count outside itself, in an atomic
   // it shares, as a const-callable handler must.
   auto calls = std::make_shared<std::atomic<std::int64_t>>(0);
-  auto tools = scrydantic::bind<^^room_tools>();
+  auto tools = schemacpp::bind<^^room_tools>();
   tools.push_back(
-      scrydantic::make_tool<NoArguments>("count", "Count calls", [calls](NoArguments) {
+      schemacpp::make_tool<NoArguments>("count", "Count calls", [calls](NoArguments) {
         return calls->fetch_add(1) + 1;
       }));
-  CHECK(tools.back().input_schema.text == scrydantic::input_schema_v<NoArguments>);
+  CHECK(tools.back().input_schema.text == schemacpp::input_schema_v<NoArguments>);
   REQUIRE(tools.back().output_schema);
-  CHECK(tools.back().output_schema->text == scrydantic::schema_v<std::int64_t>);
-  auto made = scrydantic::ToolSet<>::make(std::move(tools));
+  CHECK(tools.back().output_schema->text == schemacpp::schema_v<std::int64_t>);
+  auto made = schemacpp::ToolSet<>::make(std::move(tools));
   REQUIRE(made);
-  const scrydantic::ToolSet<>& set = *made;
+  const schemacpp::ToolSet<>& set = *made;
 
   constexpr std::size_t threads = 4;
   constexpr std::int64_t rounds = 200;
@@ -427,52 +426,52 @@ TEST_CASE("several threads call one const tool set at once") {
 }
 
 TEST_CASE("a set checks single tools and groups together in listing order") {
-  const auto set = scrydantic::ToolSet<>::make(
-      named("start"), scrydantic::bind<^^room_tools>(),
-      scrydantic::make_tool<NoArguments>("finish", "Finish",
-                                         [](NoArguments) { return 1; }));
+  const auto set = schemacpp::ToolSet<>::make(
+      named("start"), schemacpp::bind<^^room_tools>(),
+      schemacpp::make_tool<NoArguments>("finish", "Finish",
+                                        [](NoArguments) { return 1; }));
   REQUIRE(set);
   CHECK(names_of(*set) ==
         std::vector<std::string>{"start", "look", "walk", "eat", "finish"});
   const auto answer = set->invoke("finish", "{}");
   REQUIRE(answer);
   CHECK(answer->text == "1");
-  const auto one = scrydantic::ToolSet<>::make(named("one"));
+  const auto one = schemacpp::ToolSet<>::make(named("one"));
   REQUIRE(one);
   CHECK(one->find("one") != nullptr);
   const auto duplicate =
-      scrydantic::ToolSet<>::make(scrydantic::bind<^^room_tools>(), named("walk"));
+      schemacpp::ToolSet<>::make(schemacpp::bind<^^room_tools>(), named("walk"));
   REQUIRE_FALSE(duplicate);
   CHECK(duplicate.error().message == R"(two tools are named "walk")");
   const auto missing =
-      scrydantic::ToolSet<>::make(named("ok"), scrydantic::BoundTool<>{.name = "none"});
+      schemacpp::ToolSet<>::make(named("ok"), schemacpp::BoundTool<>{.name = "none"});
   REQUIRE_FALSE(missing);
   CHECK(missing.error().message == R"(tool "none" has no handler)");
-  const auto contextual = scrydantic::ToolSet<Session>::make(
+  const auto contextual = schemacpp::ToolSet<Session>::make(
       {},
-      scrydantic::make_tool<NoArguments, Session>(
+      schemacpp::make_tool<NoArguments, Session>(
           "id", "Current ID",
           [](const Session& session, NoArguments) { return session.user; }),
-      scrydantic::bind<^^guest_tools, Session>());
+      schemacpp::bind<^^guest_tools, Session>());
   REQUIRE(contextual);
   CHECK(names_of(*contextual) == std::vector<std::string>{"id", "greet"});
 }
 
 namespace catalog_metadata {
 [[
-  = scrydantic::tool{"Count something"}, = scrydantic::title{"Old counter"},
-  = scrydantic::deprecated
+  = schemacpp::tool{"Count something"}, = schemacpp::title{"Old counter"},
+  = schemacpp::deprecated
 ]] inline int count(int n) {
   return n;
 }
-[[= scrydantic::tool{"Read something"}]] inline void read() {}
+[[= schemacpp::tool{"Read something"}]] inline void read() {}
 } // namespace catalog_metadata
 
 TEST_CASE("tool catalog metadata travels with the binding and its descriptor") {
-  constexpr auto catalog = scrydantic::describe<^^catalog_metadata>();
+  constexpr auto catalog = schemacpp::describe<^^catalog_metadata>();
   static_assert(catalog[0].title == "Old counter" && catalog[0].deprecated);
   static_assert(catalog[1].title.empty() && !catalog[1].deprecated);
-  const auto tools = scrydantic::bind<^^catalog_metadata>();
+  const auto tools = schemacpp::bind<^^catalog_metadata>();
   REQUIRE(tools.size() == catalog.size());
   for (std::size_t i = 0; i < catalog.size(); ++i) {
     CHECK(tools[i].title == catalog[i].title);

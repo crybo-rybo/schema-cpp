@@ -12,12 +12,12 @@
 #include <limits>
 #include <meta>
 #include <optional>
-#include <scrydantic/annotations.hpp>
-#include <scrydantic/codec.hpp>
-#include <scrydantic/diagnostics.hpp>
-#include <scrydantic/error.hpp>
-#include <scrydantic/json.hpp>
-#include <scrydantic/tools.hpp>
+#include <schemacpp/annotations.hpp>
+#include <schemacpp/codec.hpp>
+#include <schemacpp/diagnostics.hpp>
+#include <schemacpp/error.hpp>
+#include <schemacpp/json.hpp>
+#include <schemacpp/tools.hpp>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -26,9 +26,9 @@
 
 namespace flat {
 
-using scrydantic::check;
-using scrydantic::flatten;
-using scrydantic::Status;
+using schemacpp::check;
+using schemacpp::flatten;
+using schemacpp::Status;
 
 struct Tool {
   std::string name;
@@ -56,7 +56,7 @@ struct Catalog {
 // A renamed member of a flattened class keeps its key.
 struct Audit {
   std::string created_at;
-  [[= scrydantic::name{"updated_by"}]] std::string editor;
+  [[= schemacpp::name{"updated_by"}]] std::string editor;
 
   bool operator==(const Audit&) const = default;
 };
@@ -79,9 +79,9 @@ struct Listing {
 };
 
 // skip_null follows the class that declares the member.
-struct[[= scrydantic::skip_null]] Cursor {
+struct[[= schemacpp::skip_null]] Cursor {
   std::optional<std::string> next_cursor;
-  [[= scrydantic::emit_null]] std::optional<std::int32_t> total;
+  [[= schemacpp::emit_null]] std::optional<std::int32_t> total;
 };
 
 struct Feed {
@@ -89,7 +89,7 @@ struct Feed {
   [[= flatten]] Cursor cursor;
 };
 
-struct[[= scrydantic::skip_null]] Sparse {
+struct[[= schemacpp::skip_null]] Sparse {
   std::optional<std::string> note;
   [[= flatten]] Page page;
 };
@@ -97,8 +97,8 @@ struct[[= scrydantic::skip_null]] Sparse {
 // A flattened class's members keep their descriptions and constraints.
 struct Paging {
   [[
-    = scrydantic::description{"How many to return"},
-    = scrydantic::range{.min = 1, .max = 100}
+    = schemacpp::description{"How many to return"},
+    = schemacpp::range{.min = 1, .max = 100}
   ]] std::int32_t limit = 10;
   std::optional<std::string> cursor;
 };
@@ -129,7 +129,7 @@ struct Calls {
 Calls calls{};
 
 [[nodiscard]] Status reject(std::string model_message) {
-  return std::unexpected(scrydantic::rejection(std::move(model_message)));
+  return std::unexpected(schemacpp::rejection(std::move(model_message)));
 }
 
 struct Window;
@@ -162,7 +162,7 @@ Status fits(const Booking& booking) {
 
 // Unknown members are a matter for the object being decoded, so its class
 // decides them, whatever the classes it flattens say.
-struct[[= scrydantic::ignore_unknown]] Lenient {
+struct[[= schemacpp::ignore_unknown]] Lenient {
   std::int32_t limit;
 };
 
@@ -171,17 +171,17 @@ struct Strict {
   std::string query;
 };
 
-struct[[= scrydantic::ignore_unknown]] Tolerant {
+struct[[= schemacpp::ignore_unknown]] Tolerant {
   [[= flatten]] Page page;
   std::string query;
 };
 
 // A variant alternative's tag sorts among its flattened fields too.
-struct[[= scrydantic::tag{"audited"}]] Audited {
+struct[[= schemacpp::tag{"audited"}]] Audited {
   [[= flatten]] Audit audit;
 };
 
-struct[[= scrydantic::tag{"paged"}]] Paged {
+struct[[= schemacpp::tag{"paged"}]] Paged {
   [[= flatten]] Page page;
   std::string label;
 };
@@ -257,11 +257,11 @@ struct ScalarFlattened {
 };
 
 struct NamedFlattened {
-  [[ = flatten, = scrydantic::name{"paging"} ]] Page page;
+  [[ = flatten, = schemacpp::name{"paging"} ]] Page page;
 };
 
 struct DescribedFlattened {
-  [[ = scrydantic::description{"Where to resume"}, = flatten ]] Page page;
+  [[ = schemacpp::description{"Where to resume"}, = flatten ]] Page page;
 };
 
 inline Status has_cursor(const Page& page) {
@@ -273,28 +273,28 @@ struct CheckedFlattened {
 };
 
 struct SkippedFlattened {
-  [[ = flatten, = scrydantic::skip_null ]] Page page;
+  [[ = flatten, = schemacpp::skip_null ]] Page page;
 };
 
 struct BoundedFlattened {
-  [[ = flatten, = scrydantic::items{.max = 3} ]] Page page;
+  [[ = flatten, = schemacpp::items{.max = 3} ]] Page page;
 };
 
 // Schema annotations would describe a node that a flattened member lacks.
 struct TitledFlattened {
-  [[ = flatten, = scrydantic::title{"Page"} ]] Page page;
+  [[ = flatten, = schemacpp::title{"Page"} ]] Page page;
 };
 struct FormattedFlattened {
-  [[ = flatten, = scrydantic::format{"uri"} ]] Page page;
+  [[ = flatten, = schemacpp::format{"uri"} ]] Page page;
 };
 struct DeprecatedFlattened {
-  [[ = flatten, = scrydantic::deprecated ]] Page page;
+  [[ = flatten, = schemacpp::deprecated ]] Page page;
 };
 struct KeywordFlattened {
-  [[ = flatten, = scrydantic::keyword{"$comment", R"("page")"} ]] Page page;
+  [[ = flatten, = schemacpp::keyword{"$comment", R"("page")"} ]] Page page;
 };
 struct KeywordStringFlattened {
-  [[ = flatten, = scrydantic::keyword_string{"$id", "relative"} ]] Page page;
+  [[ = flatten, = schemacpp::keyword_string{"$id", "relative"} ]] Page page;
 };
 struct DoublyFlattened {
   [[ = flatten, = flatten ]] Page page;
@@ -308,7 +308,7 @@ struct Typed {
   std::string type;
 };
 
-struct[[= scrydantic::tag{"typed"}]] TypedAlternative {
+struct[[= schemacpp::tag{"typed"}]] TypedAlternative {
   [[= flatten]] Typed typed;
 };
 
@@ -340,30 +340,30 @@ struct Chain {
 };
 
 template <typename Type>
-[[nodiscard]] scrydantic::Result<Type> decode_text(const std::string_view text) {
-  return scrydantic::decode<Type>(scrydantic::Json{.text = std::string{text}});
+[[nodiscard]] schemacpp::Result<Type> decode_text(const std::string_view text) {
+  return schemacpp::decode<Type>(schemacpp::Json{.text = std::string{text}});
 }
 
 template <typename Type> [[nodiscard]] std::string encoded(const Type& value) {
-  const auto json = scrydantic::encode(value);
+  const auto json = schemacpp::encode(value);
   REQUIRE(json);
   return json->text;
 }
 
 // Each issue as `kind path reason`, so a failed comparison shows all three.
-[[nodiscard]] std::vector<std::string> issue_lines(const scrydantic::Error& error) {
+[[nodiscard]] std::vector<std::string> issue_lines(const schemacpp::Error& error) {
   std::vector<std::string> lines{};
   for (const auto& issue : error.issues) {
-    const std::string_view kind = scrydantic::enumerator_name(issue.kind);
+    const std::string_view kind = schemacpp::enumerator_name(issue.kind);
     lines.push_back(std::string{kind.empty() ? "an undeclared enumerator" : kind} +
-                    " " + scrydantic::json_path(issue.path) + " " + issue.reason);
+                    " " + schemacpp::json_path(issue.path) + " " + issue.reason);
   }
   return lines;
 }
 
 // Copies the error rather than moving it out, as validator_tests.cpp explains.
 template <typename Type>
-[[nodiscard]] scrydantic::Error rejection(const std::string_view text) {
+[[nodiscard]] schemacpp::Error rejection(const std::string_view text) {
   const auto decoded = decode_text<Type>(text);
   REQUIRE_FALSE(decoded);
   return decoded.error();
@@ -371,7 +371,7 @@ template <typename Type>
 
 template <typename Type>
 constexpr bool keys_are(const std::vector<std::string_view>& expected) {
-  const auto& keys = scrydantic::keys_v<Type>;
+  const auto& keys = schemacpp::keys_v<Type>;
   return std::vector<std::string_view>{keys.begin(), keys.end()} == expected;
 }
 
@@ -379,7 +379,7 @@ constexpr bool keys_are(const std::vector<std::string_view>& expected) {
 
 namespace search_tools {
 
-[[= scrydantic::tool{"Search the catalog"}]] inline std::string
+[[= schemacpp::tool{"Search the catalog"}]] inline std::string
     search(flat::Search arguments) {
   return arguments.query + " x" + std::to_string(arguments.paging.limit) + " from " +
          arguments.paging.cursor.value_or("the start");
@@ -390,7 +390,7 @@ namespace search_tools {
 namespace flat {
 
 // The flattened member has no property of its own: its fields are the object's.
-static_assert(scrydantic::schema_v<ToolList> ==
+static_assert(schemacpp::schema_v<ToolList> ==
               R"({"additionalProperties":false,"properties":{"next_cursor":{"anyOf":[)"
               R"({"type":"string"},{"type":"null"}]},"tools":{"items":{)"
               R"("additionalProperties":false,"properties":{"name":{"type":"string"}},)"
@@ -398,7 +398,7 @@ static_assert(scrydantic::schema_v<ToolList> ==
               R"("required":["next_cursor","tools"],"type":"object"})");
 
 static_assert(
-    scrydantic::schema_v<Record> ==
+    schemacpp::schema_v<Record> ==
     R"({"additionalProperties":false,"properties":{"created_at":{"type":"string"},)"
     R"("id":{"type":"integer"},)"
     R"("next_cursor":{"anyOf":[{"type":"string"},{"type":"null"}]},)"
@@ -407,7 +407,7 @@ static_assert(
 
 // A member's description and constraints go where its property does, and its
 // initializer keeps it out of `required`.
-static_assert(scrydantic::schema_v<Search> ==
+static_assert(schemacpp::schema_v<Search> ==
               R"({"additionalProperties":false,"properties":{"cursor":{"anyOf":[)"
               R"({"type":"string"},{"type":"null"}]},"limit":{"default":10,)"
               R"("description":"How many to return","maximum":100,"minimum":1,)"
@@ -417,21 +417,21 @@ static_assert(scrydantic::schema_v<Search> ==
 // Cursor's skip_null leaves its `next_cursor` out of `required`, and Feed, which
 // has none, keeps its own optional member in.
 static_assert(
-    scrydantic::schema_v<Feed> ==
+    schemacpp::schema_v<Feed> ==
     R"({"additionalProperties":false,"properties":{"next_cursor":{"anyOf":[)"
     R"({"type":"string"},{"type":"null"}]},"title":{"anyOf":[{"type":"string"},)"
     R"({"type":"null"}]},"total":{"anyOf":[{"type":"integer"},{"type":"null"}]}},)"
     R"("required":["title","total"],"type":"object"})");
 
 static_assert(
-    scrydantic::schema_v<Query> ==
+    schemacpp::schema_v<Query> ==
     R"({"additionalProperties":false,"properties":{"limit":{"type":"integer"},)"
     R"("offset":{"type":"integer"},"text":{"type":"string"}},)"
     R"("required":["text"],"type":"object"})");
 
 // The tag's property and its place in `required` sort among the flattened keys.
 static_assert(
-    scrydantic::schema_v<Outcome> ==
+    schemacpp::schema_v<Outcome> ==
     R"({"anyOf":[{"additionalProperties":false,"properties":{)"
     R"("created_at":{"type":"string"},"type":{"enum":["audited"],"type":"string"},)"
     R"("updated_by":{"type":"string"}},"required":["created_at","type","updated_by"],)"
@@ -443,14 +443,14 @@ static_assert(
 // A root that contains itself through a flattened member refers to itself, and
 // the flattened class, whose fields are written in place, is no definition.
 static_assert(
-    scrydantic::schema_v<Folder> ==
+    schemacpp::schema_v<Folder> ==
     R"({"additionalProperties":false,"properties":{"folders":{"items":{"$ref":"#"},)"
     R"("type":"array"},"name":{"type":"string"}},"required":["folders","name"],)"
     R"("type":"object"})");
 
 // The flattened class is a value in its own right too, with its own schema.
 static_assert(
-    scrydantic::schema_v<Children> ==
+    schemacpp::schema_v<Children> ==
     R"({"$defs":{"flat.Folder":{"additionalProperties":false,"properties":{)"
     R"("folders":{"items":{"$ref":"#/$defs/flat.Folder"},"type":"array"},)"
     R"("name":{"type":"string"}},"required":["folders","name"],"type":"object"}},)"
@@ -466,116 +466,115 @@ static_assert(keys_are<Listing>({"created_at", "id", "kind", "next_cursor",
 static_assert(keys_are<Audited>({"created_at", "updated_by"}));
 static_assert(keys_are<Alone>({"value"}));
 
-static_assert(scrydantic::SupportedValue<Listing>);
-static_assert(scrydantic::Decodable<Listing>);
-static_assert(scrydantic::ToolArguments<Search>);
-static_assert(scrydantic::Encodable<Titled>);
-static_assert(!scrydantic::Decodable<Titled>);
+static_assert(schemacpp::SupportedValue<Listing>);
+static_assert(schemacpp::Decodable<Listing>);
+static_assert(schemacpp::ToolArguments<Search>);
+static_assert(schemacpp::Encodable<Titled>);
+static_assert(!schemacpp::Decodable<Titled>);
 
 // Two fields of one object may not share a key, wherever each is declared.
-static_assert(scrydantic::encodable_diagnostic<Colliding>() ==
-              "flat::Colliding does not satisfy scrydantic::Encodable: "
+static_assert(schemacpp::encodable_diagnostic<Colliding>() ==
+              "flat::Colliding does not satisfy schemacpp::Encodable: "
               "flat::Colliding has members next_cursor and page.next_cursor that "
               "both map to the JSON key \"next_cursor\"");
-static_assert(scrydantic::encodable_diagnostic<TwiceFlattened>() ==
-              "flat::TwiceFlattened does not satisfy scrydantic::Encodable: "
+static_assert(schemacpp::encodable_diagnostic<TwiceFlattened>() ==
+              "flat::TwiceFlattened does not satisfy schemacpp::Encodable: "
               "flat::TwiceFlattened has members first.next_cursor and "
               "second.next_cursor that both map to the JSON key \"next_cursor\"");
-static_assert(scrydantic::decodable_diagnostic<NestedColliding>() ==
-              "flat::NestedColliding does not satisfy scrydantic::Decodable: "
+static_assert(schemacpp::decodable_diagnostic<NestedColliding>() ==
+              "flat::NestedColliding does not satisfy schemacpp::Decodable: "
               "flat::NestedColliding has members list.tools and tools that both map "
               "to the JSON key \"tools\"");
 
 // Only a member that is itself an aggregate has fields to give.
-static_assert(scrydantic::supported_value_diagnostic<OptionalFlattened>() ==
-              "flat::OptionalFlattened does not satisfy scrydantic::SupportedValue: "
-              "flat::OptionalFlattened::page: carries scrydantic::flatten, which "
+static_assert(schemacpp::supported_value_diagnostic<OptionalFlattened>() ==
+              "flat::OptionalFlattened does not satisfy schemacpp::SupportedValue: "
+              "flat::OptionalFlattened::page: carries schemacpp::flatten, which "
               "applies to members of aggregate type, not to "
               "std::optional<flat::Page>");
-static_assert(scrydantic::supported_value_diagnostic<IndirectFlattened>() ==
-              "flat::IndirectFlattened does not satisfy scrydantic::SupportedValue: "
-              "flat::IndirectFlattened::page: carries scrydantic::flatten, which "
+static_assert(schemacpp::supported_value_diagnostic<IndirectFlattened>() ==
+              "flat::IndirectFlattened does not satisfy schemacpp::SupportedValue: "
+              "flat::IndirectFlattened::page: carries schemacpp::flatten, which "
               "applies to members of aggregate type, not to "
               "std::indirect<flat::Page>");
-static_assert(!scrydantic::SupportedValue<VariantFlattened>);
-static_assert(scrydantic::encodable_diagnostic<ScalarFlattened>() ==
-              "flat::ScalarFlattened does not satisfy scrydantic::Encodable: "
-              "flat::ScalarFlattened::count: carries scrydantic::flatten, which "
+static_assert(!schemacpp::SupportedValue<VariantFlattened>);
+static_assert(schemacpp::encodable_diagnostic<ScalarFlattened>() ==
+              "flat::ScalarFlattened does not satisfy schemacpp::Encodable: "
+              "flat::ScalarFlattened::count: carries schemacpp::flatten, which "
               "applies to members of aggregate type, not to int");
 
 // A flattened member has no key or value of its own to name, describe, or check.
-static_assert(scrydantic::supported_value_diagnostic<NamedFlattened>() ==
-              "flat::NamedFlattened does not satisfy scrydantic::SupportedValue: "
-              "flat::NamedFlattened::page: carries scrydantic::flatten together with "
-              "scrydantic::name, description, or check; a flattened member has no "
+static_assert(schemacpp::supported_value_diagnostic<NamedFlattened>() ==
+              "flat::NamedFlattened does not satisfy schemacpp::SupportedValue: "
+              "flat::NamedFlattened::page: carries schemacpp::flatten together with "
+              "schemacpp::name, description, or check; a flattened member has no "
               "JSON key or value of its own for them to describe");
-static_assert(scrydantic::encodable_diagnostic<DescribedFlattened>() ==
-              "flat::DescribedFlattened does not satisfy scrydantic::Encodable: "
-              "flat::DescribedFlattened::page: carries scrydantic::flatten together "
-              "with scrydantic::name, description, or check; a flattened member has "
+static_assert(schemacpp::encodable_diagnostic<DescribedFlattened>() ==
+              "flat::DescribedFlattened does not satisfy schemacpp::Encodable: "
+              "flat::DescribedFlattened::page: carries schemacpp::flatten together "
+              "with schemacpp::name, description, or check; a flattened member has "
               "no JSON key or value of its own for them to describe");
-static_assert(scrydantic::decodable_diagnostic<CheckedFlattened>() ==
-              "flat::CheckedFlattened does not satisfy scrydantic::Decodable: "
-              "flat::CheckedFlattened::page: carries scrydantic::flatten together "
-              "with scrydantic::name, description, or check; a flattened member has "
+static_assert(schemacpp::decodable_diagnostic<CheckedFlattened>() ==
+              "flat::CheckedFlattened does not satisfy schemacpp::Decodable: "
+              "flat::CheckedFlattened::page: carries schemacpp::flatten together "
+              "with schemacpp::name, description, or check; a flattened member has "
               "no JSON key or value of its own for them to describe");
 
 // What bounds a value or omits a null applies to no aggregate member, flattened
 // or not.
-static_assert(scrydantic::supported_value_diagnostic<SkippedFlattened>() ==
-              "flat::SkippedFlattened does not satisfy scrydantic::SupportedValue: "
+static_assert(schemacpp::supported_value_diagnostic<SkippedFlattened>() ==
+              "flat::SkippedFlattened does not satisfy schemacpp::SupportedValue: "
               "flat::SkippedFlattened::page: is not a std::optional, so skip_null and "
               "emit_null do not apply to it");
-static_assert(scrydantic::supported_value_diagnostic<BoundedFlattened>() ==
-              "flat::BoundedFlattened does not satisfy scrydantic::SupportedValue: "
-              "flat::BoundedFlattened::page: carries scrydantic::items, which applies "
+static_assert(schemacpp::supported_value_diagnostic<BoundedFlattened>() ==
+              "flat::BoundedFlattened does not satisfy schemacpp::SupportedValue: "
+              "flat::BoundedFlattened::page: carries schemacpp::items, which applies "
               "to std::vector, std::inplace_vector, std::set and std::unordered_set "
               "members, not to flat::Page");
 
 template <typename Model>
 consteval bool rejects_flattened(const std::string_view annotation) {
-  return !scrydantic::SupportedValue<Model> && !scrydantic::Encodable<Model> &&
-         !scrydantic::Decodable<Model> &&
-         mentions(scrydantic::supported_value_diagnostic<Model>(),
-                  "::page: carries scrydantic::flatten together with " +
+  return !schemacpp::SupportedValue<Model> && !schemacpp::Encodable<Model> &&
+         !schemacpp::Decodable<Model> &&
+         mentions(schemacpp::supported_value_diagnostic<Model>(),
+                  "::page: carries schemacpp::flatten together with " +
                       std::string{annotation} +
                       "; a flattened member has no JSON key or schema node of its "
                       "own; annotate flat::Page or its fields instead");
 }
-static_assert(rejects_flattened<TitledFlattened>("scrydantic::title"));
-static_assert(rejects_flattened<FormattedFlattened>("scrydantic::format"));
-static_assert(rejects_flattened<DeprecatedFlattened>("scrydantic::deprecated"));
-static_assert(rejects_flattened<KeywordFlattened>("scrydantic::keyword"));
-static_assert(rejects_flattened<KeywordStringFlattened>("scrydantic::keyword_string"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<DoublyFlattened>(),
-                       "::page: has more than one scrydantic::flatten annotation"));
+static_assert(rejects_flattened<TitledFlattened>("schemacpp::title"));
+static_assert(rejects_flattened<FormattedFlattened>("schemacpp::format"));
+static_assert(rejects_flattened<DeprecatedFlattened>("schemacpp::deprecated"));
+static_assert(rejects_flattened<KeywordFlattened>("schemacpp::keyword"));
+static_assert(rejects_flattened<KeywordStringFlattened>("schemacpp::keyword_string"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<DoublyFlattened>(),
+                       "::page: has more than one schemacpp::flatten annotation"));
 
-static_assert(scrydantic::supported_value_diagnostic<FlattenedClass>() ==
-              "flat::FlattenedClass does not satisfy scrydantic::SupportedValue: "
-              "flat::FlattenedClass carries scrydantic::flatten, which applies to "
+static_assert(schemacpp::supported_value_diagnostic<FlattenedClass>() ==
+              "flat::FlattenedClass does not satisfy schemacpp::SupportedValue: "
+              "flat::FlattenedClass carries schemacpp::flatten, which applies to "
               "data members");
 
 // A flattened field may not take the key that carries a variant's tag.
-static_assert(
-    scrydantic::supported_value_diagnostic<std::variant<TypedAlternative>>() ==
-    "std::variant<flat::TypedAlternative> does not satisfy "
-    "scrydantic::SupportedValue: flat::TypedAlternative::typed.type: has "
-    "the JSON key \"type\", which carries the variant's tag");
+static_assert(schemacpp::supported_value_diagnostic<std::variant<TypedAlternative>>() ==
+              "std::variant<flat::TypedAlternative> does not satisfy "
+              "schemacpp::SupportedValue: flat::TypedAlternative::typed.type: has "
+              "the JSON key \"type\", which carries the variant's tag");
 // Outside a variant the same class has no tag member to collide with.
-static_assert(scrydantic::SupportedValue<TypedAlternative>);
+static_assert(schemacpp::SupportedValue<TypedAlternative>);
 
 // A flattened member is built with the object that holds it, so a model that
 // holds itself through one without a std::optional or std::vector never ends.
-static_assert(scrydantic::decodable_diagnostic<Link>() ==
-              "flat::Link does not satisfy scrydantic::Decodable: "
+static_assert(schemacpp::decodable_diagnostic<Link>() ==
+              "flat::Link does not satisfy schemacpp::Decodable: "
               "flat::Link::next.link: flat::Link contains itself through no "
               "std::optional, std::vector, or variant alternative after the first, "
               "so default-constructing it, as decoding does, never ends");
 
 // A recursive model's own fault is reported as such, though the check of the
 // class that flattens it runs first.
-static_assert(scrydantic::supported_value_diagnostic<Chained>() ==
-              "flat::Chained does not satisfy scrydantic::SupportedValue: "
+static_assert(schemacpp::supported_value_diagnostic<Chained>() ==
+              "flat::Chained does not satisfy schemacpp::SupportedValue: "
               "flat::Chained has an unnamed member");
 
 TEST_CASE("a flattened member's fields are fields of the object that holds it") {
@@ -614,11 +613,11 @@ TEST_CASE("several flattened members sort their keys among the object's own") {
   REQUIRE(decoded);
   CHECK(*decoded == record);
 
-  const auto view = scrydantic::JsonView::parse(text);
+  const auto view = schemacpp::JsonView::parse(text);
   REQUIRE(view);
-  REQUIRE(view->size() == scrydantic::keys_v<Record>.size());
+  REQUIRE(view->size() == schemacpp::keys_v<Record>.size());
   for (std::size_t index = 0; index < view->size(); ++index) {
-    CHECK(view->key_at(index) == scrydantic::keys_v<Record>[index]);
+    CHECK(view->key_at(index) == schemacpp::keys_v<Record>[index]);
   }
 }
 
@@ -736,10 +735,10 @@ TEST_CASE("an issue inside a flattened member is reported where the JSON has it"
   CHECK(issue_lines(error) ==
         std::vector<std::string>{"wrong_type $.lists[1].next_cursor must be a string"});
   CHECK(error.issues.front().path ==
-        std::vector<scrydantic::PathSegment>{"lists", std::size_t{1}, "next_cursor"});
+        std::vector<schemacpp::PathSegment>{"lists", std::size_t{1}, "next_cursor"});
 
   // Encoding names the same location.
-  const auto failed = scrydantic::encode(Report{
+  const auto failed = schemacpp::encode(Report{
       .name = "load", .stats = {.ratio = std::numeric_limits<double>::infinity()}});
   REQUIRE_FALSE(failed);
   CHECK(failed.error().message == "$.ratio must be finite");
@@ -807,18 +806,18 @@ TEST_CASE("a flattened class with no fields adds none") {
 }
 
 TEST_CASE("a tool's argument aggregate may flatten a member") {
-  auto tools = scrydantic::bind<^^search_tools>();
+  auto tools = schemacpp::bind<^^search_tools>();
   REQUIRE(tools.size() == 1);
-  CHECK(tools.front().input_schema.text == scrydantic::input_schema_v<Search>);
-  CHECK(scrydantic::input_schema_v<Search> == scrydantic::schema_v<Search>);
+  CHECK(tools.front().input_schema.text == schemacpp::input_schema_v<Search>);
+  CHECK(schemacpp::input_schema_v<Search> == schemacpp::schema_v<Search>);
 
-  const auto found = tools.front().invoke(
-      scrydantic::Json{.text = R"({"cursor":"c7","query":"owl"})"});
+  const auto found =
+      tools.front().invoke(schemacpp::Json{.text = R"({"cursor":"c7","query":"owl"})"});
   REQUIRE(found);
   CHECK(found->text == R"("owl x10 from c7")");
 
   const auto refused = tools.front().invoke(
-      scrydantic::Json{.text = R"({"cursor":null,"limit":0,"query":"owl"})"});
+      schemacpp::Json{.text = R"({"cursor":null,"limit":0,"query":"owl"})"});
   REQUIRE_FALSE(refused);
   CHECK(refused.error().model_message == "$.limit must be at least 1");
 }

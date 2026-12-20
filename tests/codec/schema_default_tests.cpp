@@ -15,11 +15,11 @@
 #include <memory>
 #include <meta>
 #include <optional>
-#include <scrydantic/annotations.hpp>
-#include <scrydantic/codec.hpp>
-#include <scrydantic/detail/json_number.hpp>
-#include <scrydantic/diagnostics.hpp>
-#include <scrydantic/json.hpp>
+#include <schemacpp/annotations.hpp>
+#include <schemacpp/codec.hpp>
+#include <schemacpp/detail/json_number.hpp>
+#include <schemacpp/diagnostics.hpp>
+#include <schemacpp/json.hpp>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -90,7 +90,7 @@ constexpr std::string_view property(const std::string_view schema,
 // The "default" that the schema of Type states for its member `key`, as written.
 template <typename Type>
 constexpr std::string_view default_of(const std::string_view key) {
-  return member_text(property(scrydantic::schema_v<Type>, key), "default");
+  return member_text(property(schemacpp::schema_v<Type>, key), "default");
 }
 
 static_assert(member_text(R"({"a":{"b":[1,"}"]},"c":"x,y","d":-1.5})", "a") ==
@@ -121,7 +121,7 @@ struct Reading {
 // A member with an initializer states what it is when absent; one without is
 // required, and states nothing.
 static_assert(
-    scrydantic::schema_v<Reading> ==
+    schemacpp::schema_v<Reading> ==
     R"({"additionalProperties":false,"properties":{"degrees":{"type":"number"},)"
     R"("label":{"anyOf":[{"type":"string"},{"type":"null"}]},)"
     R"("unit":{"default":"celsius","enum":["celsius","fahrenheit"],"type":"string"}},)"
@@ -138,16 +138,16 @@ struct Point {
 // a disengaged member that skip_null covers is left out, as encode() leaves it.
 struct Label {
   std::string text{"none"};
-  [[= scrydantic::name{"colour"}]] std::string color{"red"};
-  [[= scrydantic::skip_null]] std::optional<std::int32_t> size{};
+  [[= schemacpp::name{"colour"}]] std::string color{"red"};
+  [[= schemacpp::skip_null]] std::optional<std::int32_t> size{};
   std::optional<std::int32_t> weight{};
 };
 
-struct[[= scrydantic::tag{"circle"}]] Circle {
+struct[[= schemacpp::tag{"circle"}]] Circle {
   double radius{1.5};
 };
 
-struct[[= scrydantic::tag{"square"}]] Square {
+struct[[= schemacpp::tag{"square"}]] Square {
   double side{};
 };
 
@@ -236,22 +236,22 @@ static_assert(default_of<Defaults>("second") == R"({"side":2,"type":"square"})")
 // A default stands with the member's other keywords, in sorted order: after
 // "anyOf" and "additionalProperties", before "description".
 struct Placed {
-  [[ = scrydantic::description{"How many"},
-     = scrydantic::range{.min = 0} ]] std::int32_t count{5};
-  [[= scrydantic::description{"Where"}]] Point at{};
-  [[= scrydantic::description{"If any"}]] std::optional<std::int32_t> limit{};
+  [[ = schemacpp::description{"How many"},
+     = schemacpp::range{.min = 0} ]] std::int32_t count{5};
+  [[= schemacpp::description{"Where"}]] Point at{};
+  [[= schemacpp::description{"If any"}]] std::optional<std::int32_t> limit{};
 };
 
-static_assert(property(scrydantic::schema_v<Placed>, "count") ==
+static_assert(property(schemacpp::schema_v<Placed>, "count") ==
               R"({"default":5,"description":"How many","minimum":0,"type":"integer"})");
 static_assert(
-    property(scrydantic::schema_v<Placed>, "at") ==
+    property(schemacpp::schema_v<Placed>, "at") ==
     R"({"additionalProperties":false,"default":{"x":1,"y":-2},"description":"Where",)"
     R"("properties":{"x":{"default":1,"type":"integer"},"y":{"default":-2,)"
     R"("type":"integer"}},"required":[],"type":"object"})");
 // An optional's default is the member's, which may be null, so it stands beside
 // the "anyOf" and not with the engaged value's schema, which admits no null.
-static_assert(property(scrydantic::schema_v<Placed>, "limit") ==
+static_assert(property(schemacpp::schema_v<Placed>, "limit") ==
               R"({"anyOf":[{"type":"integer"},{"type":"null"}],"default":null,)"
               R"("description":"If any"})");
 
@@ -261,7 +261,7 @@ static_assert(property(scrydantic::schema_v<Placed>, "limit") ==
 // whatever decides that name. The tests below hold the schema to that, and to
 // the names its own "enum" lists, rather than to a spelling written out here.
 enum class Scale {
-  celsius[[= scrydantic::name{"degC"}]],
+  celsius[[= schemacpp::name{"degC"}]],
   kelvin,
 };
 
@@ -279,7 +279,7 @@ struct Tree {
 
 // A recursive root: a default stands beside "$ref" as it does beside "anyOf".
 static_assert(
-    scrydantic::schema_v<Tree> ==
+    schemacpp::schema_v<Tree> ==
     R"({"additionalProperties":false,"properties":{)"
     R"("children":{"default":[],"items":{"$ref":"#"},"type":"array"},)"
     R"("parent":{"anyOf":[{"$ref":"#"},{"type":"null"}],"default":null},)"
@@ -293,7 +293,7 @@ struct Grove {
 // A recursive type under "$defs": its members' defaults are in its definition,
 // and the default of a member of that type beside the member's "$ref".
 static_assert(
-    scrydantic::schema_v<Grove> ==
+    schemacpp::schema_v<Grove> ==
     R"({"$defs":{"anonymous.Tree":{"additionalProperties":false,"properties":{)"
     R"("children":{"default":[],"items":{"$ref":"#/$defs/anonymous.Tree"},"type":"array"},)"
     R"("parent":{"anyOf":[{"$ref":"#/$defs/anonymous.Tree"},{"type":"null"}],"default":null},)"
@@ -310,15 +310,15 @@ static_assert(
 // Absence decodes as disengaged for a member that skip_null covers, whatever its
 // initializer, so neither of these states a default; and a member with no
 // initializer is required.
-struct[[= scrydantic::skip_null]] Sparse {
+struct[[= schemacpp::skip_null]] Sparse {
   std::optional<std::int32_t> plain;
   std::optional<std::int32_t> initialized{4};
-  [[= scrydantic::emit_null]] std::optional<std::int32_t> kept;
-  [[= scrydantic::emit_null]] std::optional<std::int32_t> nullable{};
+  [[= schemacpp::emit_null]] std::optional<std::int32_t> kept;
+  [[= schemacpp::emit_null]] std::optional<std::int32_t> nullable{};
 };
 
 static_assert(
-    scrydantic::schema_v<Sparse> ==
+    schemacpp::schema_v<Sparse> ==
     R"({"additionalProperties":false,"properties":{)"
     R"("initialized":{"anyOf":[{"type":"integer"},{"type":"null"}]},)"
     R"("kept":{"anyOf":[{"type":"integer"},{"type":"null"}]},)"
@@ -355,7 +355,7 @@ static_assert(default_of<Unspelled>("beyond") == "1.8446744073709552E19");
 static_assert(default_of<Unspelled>("infinite").empty());
 static_assert(default_of<Unspelled>("missing").empty());
 static_assert(default_of<Unspelled>("fine") == "0.1");
-static_assert(property(scrydantic::schema_v<Unspelled>, "tenth") ==
+static_assert(property(schemacpp::schema_v<Unspelled>, "tenth") ==
               R"({"type":"number"})");
 
 // A value that encode() refuses has no default: an enum value that is no
@@ -383,7 +383,7 @@ struct Session {
   Point origin{};
 };
 
-static_assert(scrydantic::schema_v<Session> ==
+static_assert(schemacpp::schema_v<Session> ==
               R"({"additionalProperties":false,"properties":{"id":{"type":"string"},)"
               R"("origin":{"additionalProperties":false,"properties":{)"
               R"("x":{"default":1,"type":"integer"},)"
@@ -418,7 +418,7 @@ static_assert(default_of<Boxed>("count") == "2");
 // constraints would reject it from a producer; decoding does not check an
 // absent member either.
 struct Unchecked {
-  [[= scrydantic::range{.min = 1}]] std::int32_t count{};
+  [[= schemacpp::range{.min = 1}]] std::int32_t count{};
 };
 
 static_assert(default_of<Unchecked>("count") == "0");
@@ -427,7 +427,7 @@ static_assert(default_of<Unchecked>("count") == "0");
 
 // What encode() writes for `value`.
 template <typename Type> std::string encoded(const Type& value) {
-  const auto json = scrydantic::encode(value);
+  const auto json = schemacpp::encode(value);
   REQUIRE(json);
   return json->text;
 }
@@ -435,7 +435,7 @@ template <typename Type> std::string encoded(const Type& value) {
 // The canonical spelling of a double, which is all a schema can write.
 std::string canonical(const double value) {
   std::string text{};
-  scrydantic::detail::append_canonical_double(text, value);
+  schemacpp::detail::append_canonical_double(text, value);
   return text;
 }
 
@@ -467,7 +467,7 @@ TEST_CASE("a default is spelled as encode() spells the member's value") {
 }
 
 TEST_CASE("the default of an enum member is the name encode() writes") {
-  const auto schema = property(scrydantic::schema_v<Thermostat>, "scale");
+  const auto schema = property(schemacpp::schema_v<Thermostat>, "scale");
   const auto name = encoded(Scale::celsius);
   CHECK(std::string{member_text(schema, "default")} == name);
   // And one of the names the same schema lists.
@@ -488,80 +488,79 @@ TEST_CASE("a schema leaves out the default of a number it could misspell") {
 }
 
 TEST_CASE("a schema leaves out the default of a value encode() refuses") {
-  CHECK_FALSE(scrydantic::encode(Unspelled{}.infinite));
-  CHECK_FALSE(scrydantic::encode(Unspelled{}.missing));
-  CHECK_FALSE(scrydantic::encode(Refused{}.unit));
-  CHECK_FALSE(scrydantic::encode(Refused{}.text));
-  CHECK_FALSE(scrydantic::encode(Refused{}.texts));
+  CHECK_FALSE(schemacpp::encode(Unspelled{}.infinite));
+  CHECK_FALSE(schemacpp::encode(Unspelled{}.missing));
+  CHECK_FALSE(schemacpp::encode(Refused{}.unit));
+  CHECK_FALSE(schemacpp::encode(Refused{}.text));
+  CHECK_FALSE(schemacpp::encode(Refused{}.texts));
 }
 
 TEST_CASE("an absent member decodes to the default its schema states") {
-  const auto reading = scrydantic::decode<Reading>(R"({"degrees":1,"label":null})");
+  const auto reading = schemacpp::decode<Reading>(R"({"degrees":1,"label":null})");
   REQUIRE(reading);
   CHECK(encoded(reading->unit) == default_of<Reading>("unit"));
 
-  const auto defaults = scrydantic::decode<Defaults>("{}");
+  const auto defaults = schemacpp::decode<Defaults>("{}");
   REQUIRE(defaults);
   CHECK(encoded(*defaults) == encoded(Defaults{}));
 
   // A member that skip_null covers decodes as disengaged whatever its
   // initializer, which is why its schema states no default.
-  const auto sparse = scrydantic::decode<Sparse>(R"({"kept":null})");
+  const auto sparse = schemacpp::decode<Sparse>(R"({"kept":null})");
   REQUIRE(sparse);
   CHECK_FALSE(sparse->initialized.has_value());
 
   // A default outside the member's constraints is still what absence leaves.
-  const auto unchecked = scrydantic::decode<Unchecked>("{}");
+  const auto unchecked = schemacpp::decode<Unchecked>("{}");
   REQUIRE(unchecked);
   CHECK(unchecked->count == 0);
 
-  const auto session = scrydantic::decode<Session>("{}");
+  const auto session = schemacpp::decode<Session>("{}");
   REQUIRE(session);
   CHECK(session->id == "generated at run time");
 
-  const auto search = scrydantic::decode<Search>("{}");
+  const auto search = schemacpp::decode<Search>("{}");
   REQUIRE(search);
   CHECK(search->keywords.empty());
   CHECK(search->limit == 3);
 }
 
 namespace default_audit {
-using scrydantic::default_diagnostic;
+using schemacpp::default_diagnostic;
 
 struct Zero {
-  [[= scrydantic::range{.min = 1}]] int count{};
+  [[= schemacpp::range{.min = 1}]] int count{};
 };
 static_assert(mentions(default_diagnostic<Zero>(), "Zero::count"));
 static_assert(mentions(default_diagnostic<Zero>(), "must be at least 1"));
-static_assert(scrydantic::SupportedValue<Zero>);
+static_assert(schemacpp::SupportedValue<Zero>);
 
 struct Boundaries {
-  [[= scrydantic::range{.min = 1}]] int n{1};
-  [[= scrydantic::range{.min = 1}]] int required;
-  [[= scrydantic::multiple_of{0.25}]] double precise{0.75};
-  [[= scrydantic::length{.min = 2, .max = 2}]] std::string label{"β星"};
-  [[= scrydantic::items{.min = 2, .max = 2}]] std::vector<int> values{1, 2};
-  [[= scrydantic::range{.min = 1}]] std::optional<int> absent{};
-  [[ = scrydantic::skip_null, = scrydantic::range{.min = 1} ]] std::optional<int>
-      ignored{0};
-  [[= scrydantic::multiple_of{2.0}]] double inf{
-      std::numeric_limits<double>::infinity()};
-  [[= scrydantic::range{.exclusive_min = 9007199254740992ULL}]] std::uint64_t exact{
+  [[= schemacpp::range{.min = 1}]] int n{1};
+  [[= schemacpp::range{.min = 1}]] int required;
+  [[= schemacpp::multiple_of{0.25}]] double precise{0.75};
+  [[= schemacpp::length{.min = 2, .max = 2}]] std::string label{"β星"};
+  [[= schemacpp::items{.min = 2, .max = 2}]] std::vector<int> values{1, 2};
+  [[= schemacpp::range{.min = 1}]] std::optional<int> absent{};
+  [[ = schemacpp::skip_null, = schemacpp::range{.min = 1} ]] std::optional<int> ignored{
+      0};
+  [[= schemacpp::multiple_of{2.0}]] double inf{std::numeric_limits<double>::infinity()};
+  [[= schemacpp::range{.exclusive_min = 9007199254740992ULL}]] std::uint64_t exact{
       9007199254740993ULL};
 };
 static_assert(default_diagnostic<Boundaries>().empty());
 
 struct TooShort {
-  [[= scrydantic::length{.min = 2}]] std::string label{"星"};
+  [[= schemacpp::length{.min = 2}]] std::string label{"星"};
 };
 struct TooMany {
-  [[= scrydantic::items{.max = 1}]] std::vector<int> values{1, 2};
+  [[= schemacpp::items{.max = 1}]] std::vector<int> values{1, 2};
 };
 struct Steps {
-  [[= scrydantic::multiple_of{0.25}]] double value{0.625};
+  [[= schemacpp::multiple_of{0.25}]] double value{0.625};
 };
 struct Rounded {
-  [[= scrydantic::range{.exclusive_min = 16777216.0}]] float value{
+  [[= schemacpp::range{.exclusive_min = 16777216.0}]] float value{
       static_cast<float>(16777217)};
 };
 static_assert(mentions(default_diagnostic<TooShort>(),
@@ -572,26 +571,24 @@ static_assert(mentions(default_diagnostic<Steps>(), "must be a multiple of 0.25"
 static_assert(mentions(default_diagnostic<Rounded>(), "must be greater than"));
 
 struct Fixed {
-  [[= scrydantic::flatten]] Zero inner{.count = 1};
+  [[= schemacpp::flatten]] Zero inner{.count = 1};
 };
 struct Overrides {
-  [[= scrydantic::flatten]] Fixed fixed{.inner = {.count = 0}};
+  [[= schemacpp::flatten]] Fixed fixed{.inner = {.count = 0}};
 };
 int dynamic_count() { return 0; }
 struct Dynamic {
-  [[= scrydantic::range{.min = 1}]] int count{dynamic_count()};
-  [[= scrydantic::range{.min = 1}]] int other{1};
+  [[= schemacpp::range{.min = 1}]] int count{dynamic_count()};
+  [[= schemacpp::range{.min = 1}]] int other{1};
 };
 struct Nested {
   Dynamic unknown;
   std::vector<Zero> rows;
 };
-scrydantic::Status application_check(const int&) {
-  return scrydantic::fail("rejected");
-}
+schemacpp::Status application_check(const int&) { return schemacpp::fail("rejected"); }
 struct Business {
-  [[= scrydantic::check<&application_check>]] int n{};
-  [[= scrydantic::range{.min = 1}]] std::optional<int> present{0};
+  [[= schemacpp::check<&application_check>]] int n{};
+  [[= schemacpp::range{.min = 1}]] std::optional<int> present{0};
 };
 static_assert(default_diagnostic<Fixed>().empty());
 static_assert(mentions(default_diagnostic<Overrides>(), "Zero::count"));
@@ -601,14 +598,14 @@ static_assert(mentions(default_diagnostic<Business>(),
                        "present default must be at least 1"));
 // An outer initializer can hold a nested value that breaks a constraint of
 // its own type, even when that type's own defaults are valid.
-struct[[= scrydantic::transparent]] Port {
-  [[= scrydantic::range{.min = 1, .max = 65535}]] std::uint16_t value{};
+struct[[= schemacpp::transparent]] Port {
+  [[= schemacpp::range{.min = 1, .max = 65535}]] std::uint16_t value{};
 };
 struct Server {
   Port port{};
 };
 struct Limits {
-  [[= scrydantic::range{.min = 1}]] int count{1};
+  [[= schemacpp::range{.min = 1}]] int count{1};
 };
 struct Request {
   Limits limits{.count = 0};

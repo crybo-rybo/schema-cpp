@@ -10,12 +10,12 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <scrydantic/annotations.hpp>
-#include <scrydantic/codec.hpp>
-#include <scrydantic/detail/keywords.hpp>
-#include <scrydantic/diagnostics.hpp>
-#include <scrydantic/json.hpp>
-#include <scrydantic/tools.hpp>
+#include <schemacpp/annotations.hpp>
+#include <schemacpp/codec.hpp>
+#include <schemacpp/detail/keywords.hpp>
+#include <schemacpp/diagnostics.hpp>
+#include <schemacpp/json.hpp>
+#include <schemacpp/tools.hpp>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -23,9 +23,9 @@
 
 namespace {
 
-using scrydantic::keyword;
-using scrydantic::keyword_string;
-using scrydantic::title;
+using schemacpp::keyword;
+using schemacpp::keyword_string;
+using schemacpp::title;
 
 // ---- Titles on members ---------------------------------------------------------
 
@@ -35,16 +35,15 @@ enum class Tier { free, paid };
 // the member's type has.
 struct Account {
   [[= title{"Display name"}]] std::string name;
-  [[ = title{"Seats"}, = scrydantic::range{.min = 1} ]] std::int32_t seats;
-  [[ = title{"Plan"}, = scrydantic::description{"What is paid for"} ]] Tier tier;
-  [[ = title{"Labels"}, = scrydantic::items{.max = 3} ]] std::vector<std::string>
-      labels;
+  [[ = title{"Seats"}, = schemacpp::range{.min = 1} ]] std::int32_t seats;
+  [[ = title{"Plan"}, = schemacpp::description{"What is paid for"} ]] Tier tier;
+  [[ = title{"Labels"}, = schemacpp::items{.max = 3} ]] std::vector<std::string> labels;
   [[= title{"Is \"active\""}]] bool active;
   std::string untitled;
 };
 
 static_assert(
-    scrydantic::schema_v<Account> ==
+    schemacpp::schema_v<Account> ==
     R"({"additionalProperties":false,"properties":{)"
     R"("active":{"title":"Is \"active\"","type":"boolean"},)"
     R"("labels":{"items":{"type":"string"},"maxItems":3,"title":"Labels","type":"array"},)"
@@ -61,14 +60,14 @@ static_assert(
 // An indirect is the value it owns.
 struct Contact {
   [[ = title{"Nickname"},
-     = scrydantic::description{"If any"} ]] std::optional<std::string>
+     = schemacpp::description{"If any"} ]] std::optional<std::string>
       nickname{};
   [[= title{"Extension"}]] std::optional<std::indirect<std::int16_t>> extension;
   [[= title{"Floor"}]] std::indirect<std::int16_t> floor;
 };
 
 static_assert(
-    scrydantic::schema_v<Contact> ==
+    schemacpp::schema_v<Contact> ==
     R"({"additionalProperties":false,"properties":{)"
     R"("extension":{"anyOf":[{"title":"Extension","type":"integer"},{"type":"null"}]},)"
     R"("floor":{"title":"Floor","type":"integer"},)"
@@ -95,7 +94,7 @@ struct Customer {
 };
 
 static_assert(
-    scrydantic::schema_v<Customer> ==
+    schemacpp::schema_v<Customer> ==
     R"({"additionalProperties":false,"properties":{)"
     R"("billing":{"additionalProperties":false,"properties":{"city":{"type":"string"}},)"
     R"("required":["city"],"title":"Billing address","type":"object"},)"
@@ -117,7 +116,7 @@ static_assert(
 
 // The root's own title is one more of its keywords.
 static_assert(
-    scrydantic::schema_v<Address> ==
+    schemacpp::schema_v<Address> ==
     R"({"additionalProperties":false,"properties":{"city":{"type":"string"}},)"
     R"("required":["city"],"title":"Postal address","type":"object"})");
 
@@ -129,12 +128,12 @@ struct[[= title{"Comment"}]] Comment {
   std::string text;
   [[= title{"Replies"}]] std::vector<Comment> replies;
   [[ = title{"In reply to"},
-     = scrydantic::description{"The parent"} ]] std::optional<std::indirect<Comment>>
+     = schemacpp::description{"The parent"} ]] std::optional<std::indirect<Comment>>
       parent;
 };
 
 static_assert(
-    scrydantic::schema_v<Comment> ==
+    schemacpp::schema_v<Comment> ==
     R"({"additionalProperties":false,"properties":{)"
     R"("parent":{"anyOf":[{"$ref":"#","title":"In reply to"},{"type":"null"}],)"
     R"("description":"The parent"},)"
@@ -150,7 +149,7 @@ struct Thread {
 };
 
 static_assert(
-    scrydantic::schema_v<Thread> ==
+    schemacpp::schema_v<Thread> ==
     R"({"$defs":{"anonymous.Comment":{"additionalProperties":false,"properties":{)"
     R"("parent":{"anyOf":[{"$ref":"#/$defs/anonymous.Comment","title":"In reply to"},)"
     R"({"type":"null"}],"description":"The parent"},)"
@@ -165,11 +164,11 @@ static_assert(
 
 // ---- Variants ------------------------------------------------------------------
 
-struct[[ = scrydantic::tag{"card"}, = title{"Card payment"} ]] Card {
+struct[[ = schemacpp::tag{"card"}, = title{"Card payment"} ]] Card {
   std::string number;
 };
 
-struct[[= scrydantic::tag{"cash"}]] Cash {};
+struct[[= schemacpp::tag{"cash"}]] Cash {};
 
 // An alternative's class title stands on its object schema. A variant member's
 // title stands beside the "anyOf", which is the value's schema; an optional
@@ -180,7 +179,7 @@ struct Checkout {
 };
 
 static_assert(
-    scrydantic::schema_v<Checkout> ==
+    schemacpp::schema_v<Checkout> ==
     R"({"additionalProperties":false,"properties":{)"
     R"("payment":{"anyOf":[{"additionalProperties":false,"properties":{)"
     R"("number":{"type":"string"},"type":{"enum":["card"],"type":"string"}},)"
@@ -206,7 +205,7 @@ struct Query {
   [[= keyword{"examples", R"(["us-west1","eu-north1"])"}]] std::string zone;
 };
 
-static_assert(scrydantic::schema_v<Query> ==
+static_assert(schemacpp::schema_v<Query> ==
               R"({"additionalProperties":false,"properties":{)"
               R"("region":{"type":"string","x-header":"Region"},)"
               R"("since":{"format":"date-time","type":"string"},)"
@@ -217,7 +216,7 @@ static_assert(scrydantic::schema_v<Query> ==
 namespace http {
 
 template <std::size_t Size> consteval auto header(const char (&name)[Size]) {
-  return scrydantic::keyword_string{"x-header", name};
+  return schemacpp::keyword_string{"x-header", name};
 }
 
 } // namespace http
@@ -228,7 +227,7 @@ struct Routed {
   [[= keyword_string{"format", "date-time"}]] std::string since;
 };
 
-static_assert(scrydantic::schema_v<Routed> ==
+static_assert(schemacpp::schema_v<Routed> ==
               R"({"additionalProperties":false,"properties":{)"
               R"("region":{"type":"string","x-header":"Region"},)"
               R"("since":{"format":"date-time","type":"string"},)"
@@ -242,7 +241,7 @@ struct RoutedAsJson {
   [[= keyword{"format", R"("date-time")"}]] std::string since;
 };
 
-static_assert(scrydantic::schema_v<RoutedAsJson> == scrydantic::schema_v<Routed>);
+static_assert(schemacpp::schema_v<RoutedAsJson> == schemacpp::schema_v<Routed>);
 
 // Several keywords on one member stand in sorted order among its description,
 // its constraints, its title, and the keywords of its type, wherever each sorts:
@@ -253,14 +252,14 @@ struct Gauge {
   [[
     = keyword{"x-unit", R"("kPa")"},
     = keyword{"examples", " [ 1 ,\t{ \"b\" : 2.50 , \"a\" : [ ] } ,\n null ] "},
-    = scrydantic::description{"Pressure"}, = keyword{"deprecated", "true"},
-    = scrydantic::range{.min = 0}, = title{"Gauge pressure"},
+    = schemacpp::description{"Pressure"}, = keyword{"deprecated", "true"},
+    = schemacpp::range{.min = 0}, = title{"Gauge pressure"},
     = keyword{"$comment", R"("a b")"}, = keyword{"readOnly", "false"},
     = keyword{"x-scale", "1e3"}
   ]] std::int32_t pressure;
 };
 
-static_assert(scrydantic::schema_v<Gauge> ==
+static_assert(schemacpp::schema_v<Gauge> ==
               R"({"additionalProperties":false,"properties":{"pressure":{)"
               R"("$comment":"a b","deprecated":true,"description":"Pressure",)"
               R"("examples":[1,{"b":2.50,"a":[]},null],)"
@@ -273,15 +272,15 @@ static_assert(scrydantic::schema_v<Gauge> ==
 // description and the default stay beside the "anyOf".
 struct Window {
   [[
-    = keyword_string{"format", "date"}, = scrydantic::length{.min = 10},
-    = scrydantic::description{"First day"}
+    = keyword_string{"format", "date"}, = schemacpp::length{.min = 10},
+    = schemacpp::description{"First day"}
   ]] std::optional<std::string>
       from{};
   [[= keyword_string{"format", "date"}]] std::optional<std::indirect<std::string>> to;
   [[= keyword_string{"format", "time"}]] std::indirect<std::string> at;
 };
 
-static_assert(scrydantic::schema_v<Window> ==
+static_assert(schemacpp::schema_v<Window> ==
               R"({"additionalProperties":false,"properties":{)"
               R"("at":{"format":"time","type":"string"},)"
               R"("from":{"anyOf":[{"format":"date","minLength":10,"type":"string"},)"
@@ -303,7 +302,7 @@ struct Segment {
   std::vector<Position> via;
 };
 
-static_assert(scrydantic::schema_v<Segment> ==
+static_assert(schemacpp::schema_v<Segment> ==
               R"({"additionalProperties":false,"properties":{)"
               R"("from":{"$comment":"In metres","additionalProperties":false,)"
               R"("properties":{"x":{"type":"number","x-axis":0}},"required":["x"],)"
@@ -328,7 +327,7 @@ struct[[ = keyword{"x-kind", R"("folder")"}, = keyword{"$comment", R"("A tree")"
 };
 
 static_assert(
-    scrydantic::schema_v<Folder> ==
+    schemacpp::schema_v<Folder> ==
     R"({"$comment":"A tree","additionalProperties":false,"properties":{)"
     R"("folders":{"items":{"$ref":"#"},"type":"array","x-order":"by name"},)"
     R"("parent":{"anyOf":[{"$comment":"Up","$ref":"#","x-link":true},{"type":"null"}]}},)"
@@ -340,7 +339,7 @@ struct Drive {
 };
 
 static_assert(
-    scrydantic::schema_v<Drive> ==
+    schemacpp::schema_v<Drive> ==
     R"({"$defs":{"anonymous.Folder":{"$comment":"A tree","additionalProperties":false,)"
     R"("properties":{"folders":{"items":{"$ref":"#/$defs/anonymous.Folder"},)"
     R"("type":"array","x-order":"by name"},)"
@@ -354,12 +353,12 @@ static_assert(
 
 // A root that is not an object and has definitions: a keyword sorts around
 // "$defs" as around any other.
-static_assert(scrydantic::schema_v<std::vector<Folder>>.starts_with(
+static_assert(schemacpp::schema_v<std::vector<Folder>>.starts_with(
     R"({"$defs":{"anonymous.Folder":{"$comment":"A tree",)"));
 
 // A variant alternative's class keywords are on its object schema, and a
 // variant member's beside the "anyOf".
-struct[[ = scrydantic::tag{"wire"}, = keyword{"x-fee", "25"} ]] Wire {};
+struct[[ = schemacpp::tag{"wire"}, = keyword{"x-fee", "25"} ]] Wire {};
 
 struct Transfer {
   [[= keyword{"x-audited", "true"}]] std::variant<Wire, Cash> by;
@@ -367,7 +366,7 @@ struct Transfer {
 };
 
 static_assert(
-    scrydantic::schema_v<Transfer> ==
+    schemacpp::schema_v<Transfer> ==
     R"({"additionalProperties":false,"properties":{)"
     R"("back":{"anyOf":[{"additionalProperties":false,"properties":{)"
     R"("type":{"enum":["wire"],"type":"string"}},"required":["type"],)"
@@ -384,7 +383,7 @@ static_assert(
 
 namespace account_tools {
 
-[[= scrydantic::tool{"Open an account"}]] std::string open(Account account) {
+[[= schemacpp::tool{"Open an account"}]] std::string open(Account account) {
   return account.name;
 }
 
@@ -392,7 +391,7 @@ namespace account_tools {
 
 namespace query_tools {
 
-[[= scrydantic::tool{"Run a query"}]] std::string run(Routed query) {
+[[= schemacpp::tool{"Run a query"}]] std::string run(Routed query) {
   return query.region;
 }
 
@@ -412,21 +411,21 @@ struct HoldsTwiceTitled {
   std::vector<TwiceTitledClass> values;
 };
 
-static_assert(mentions(scrydantic::supported_value_diagnostic<TwiceTitledMember>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<TwiceTitledMember>(),
                        "TwiceTitledMember::value: has more than one "
-                       "scrydantic::title annotation"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<TwiceTitledClass>(),
-                       "TwiceTitledClass has more than one scrydantic::title "
+                       "schemacpp::title annotation"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<TwiceTitledClass>(),
+                       "TwiceTitledClass has more than one schemacpp::title "
                        "annotation"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<HoldsTwiceTitled>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<HoldsTwiceTitled>(),
                        "HoldsTwiceTitled::values[]: {anonymous}::TwiceTitledClass has "
-                       "more than one scrydantic::title annotation"));
+                       "more than one schemacpp::title annotation"));
 // Encoding and decoding read no title, and reject a type whose schema could
 // not state its titles all the same: what is written must mean something.
-static_assert(mentions(scrydantic::encodable_diagnostic<TwiceTitledMember>(),
-                       "has more than one scrydantic::title annotation"));
-static_assert(mentions(scrydantic::decodable_diagnostic<TwiceTitledClass>(),
-                       "has more than one scrydantic::title annotation"));
+static_assert(mentions(schemacpp::encodable_diagnostic<TwiceTitledMember>(),
+                       "has more than one schemacpp::title annotation"));
+static_assert(mentions(schemacpp::decodable_diagnostic<TwiceTitledClass>(),
+                       "has more than one schemacpp::title annotation"));
 
 struct NotJson {
   [[= keyword{"examples", R"(["us-west1",])"}]] std::string zone;
@@ -480,115 +479,114 @@ struct EmptyKey {
   [[= keyword{"", "1"}]] std::int32_t value{};
 };
 
-static_assert(mentions(scrydantic::supported_value_diagnostic<NotJson>(),
-                       "NotJson::zone: carries a scrydantic::keyword with the key "
+static_assert(mentions(schemacpp::supported_value_diagnostic<NotJson>(),
+                       "NotJson::zone: carries a schemacpp::keyword with the key "
                        "\"examples\" whose value is not one JSON value"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<NotOneValue>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<NotOneValue>(),
                        "whose value is not one JSON value"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<BareText>(),
-                       "BareText::since: carries a scrydantic::keyword with the key "
+static_assert(mentions(schemacpp::supported_value_diagnostic<BareText>(),
+                       "BareText::since: carries a schemacpp::keyword with the key "
                        "\"format\" whose value is not one JSON value"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<NoValue>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<NoValue>(),
                        "whose value is not one JSON value"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<SameKey>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<SameKey>(),
                        "SameKey::value: has more than one keyword annotation with the "
                        "key \"x-a\""));
-static_assert(mentions(scrydantic::supported_value_diagnostic<SameKeyAcrossKinds>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<SameKeyAcrossKinds>(),
                        "SameKeyAcrossKinds::day: has more than one keyword annotation "
                        "with the key \"format\""));
-static_assert(mentions(scrydantic::supported_value_diagnostic<SameKeyOnClass>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<SameKeyOnClass>(),
                        "SameKeyOnClass has more than one keyword annotation with the "
                        "key \"x-a\""));
-static_assert(mentions(scrydantic::supported_value_diagnostic<ReservedType>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<ReservedType>(),
                        "ReservedType::value: carries a keyword annotation with the key "
-                       "\"type\", which Scrydantic writes itself; an annotation cannot "
+                       "\"type\", which schemacpp writes itself; an annotation cannot "
                        "replace a generated keyword"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<ReservedElsewhere>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<ReservedElsewhere>(),
                        "carries a keyword annotation with the key \"minimum\", which "
-                       "Scrydantic writes itself"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<ReservedDefault>(),
+                       "schemacpp writes itself"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<ReservedDefault>(),
                        "carries a keyword annotation with the key \"default\", which "
-                       "Scrydantic writes itself"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<ReservedOnClass>(),
+                       "schemacpp writes itself"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<ReservedOnClass>(),
                        "ReservedOnClass carries a keyword annotation with the key "
-                       "\"$ref\", which Scrydantic writes itself"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<EmptyKey>(),
+                       "\"$ref\", which schemacpp writes itself"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<EmptyKey>(),
                        "EmptyKey::value: carries a keyword annotation with an empty "
                        "key"));
-static_assert(mentions(scrydantic::encodable_diagnostic<NotJson>(),
+static_assert(mentions(schemacpp::encodable_diagnostic<NotJson>(),
                        "whose value is not one JSON value"));
-static_assert(mentions(scrydantic::decodable_diagnostic<ReservedType>(),
-                       "which Scrydantic writes itself"));
+static_assert(mentions(schemacpp::decodable_diagnostic<ReservedType>(),
+                       "which schemacpp writes itself"));
 
 // Every keyword that some schema in the tests above writes of its own accord is
 // reserved, and the list is in the order a schema writes them.
-static_assert(std::ranges::is_sorted(scrydantic::detail::reserved_keywords));
+static_assert(std::ranges::is_sorted(schemacpp::detail::reserved_keywords));
 
 } // namespace
 
 TEST_CASE("a title is in the schema and nowhere else") {
-  const auto encoded =
-      scrydantic::encode(Customer{.home = {.city = "Oslo"},
-                                  .work = {.city = "Lima"},
-                                  .holiday = std::nullopt,
-                                  .previous = {},
-                                  .billing = {.city = "Rome"},
-                                  .delivery = Address{.city = "Bonn"}});
+  const auto encoded = schemacpp::encode(Customer{.home = {.city = "Oslo"},
+                                                  .work = {.city = "Lima"},
+                                                  .holiday = std::nullopt,
+                                                  .previous = {},
+                                                  .billing = {.city = "Rome"},
+                                                  .delivery = Address{.city = "Bonn"}});
   REQUIRE(encoded);
   CHECK(encoded->text ==
         R"({"billing":{"city":"Rome"},"delivery":{"city":"Bonn"},"holiday":null,)"
         R"("home":{"city":"Oslo"},"previous":[],"work":{"city":"Lima"}})");
 
-  const auto decoded = scrydantic::decode<Customer>(encoded->text);
+  const auto decoded = schemacpp::decode<Customer>(encoded->text);
   REQUIRE(decoded);
   CHECK(decoded->billing.city == "Rome");
   // A title is no key: the member is still read under its own.
   const auto titled =
-      scrydantic::decode<Address>(R"({"Postal address":{"city":"Oslo"}})");
+      schemacpp::decode<Address>(R"({"Postal address":{"city":"Oslo"}})");
   REQUIRE_FALSE(titled);
 }
 
 TEST_CASE("a tool's argument aggregate carries its titles into the input schema") {
-  const auto tools = scrydantic::bind<^^account_tools>();
+  const auto tools = schemacpp::bind<^^account_tools>();
   REQUIRE(tools.size() == 1);
-  CHECK(tools[0].input_schema.text == scrydantic::schema_v<Account>);
+  CHECK(tools[0].input_schema.text == schemacpp::schema_v<Account>);
   CHECK(tools[0].input_schema.text.contains(
       R"("name":{"title":"Display name","type":"string"})"));
 }
 
 TEST_CASE("a custom keyword is in the schema and nowhere else") {
   // Neither a format nor an example is checked: "since" is no date.
-  const auto query = scrydantic::decode<Query>(
+  const auto query = schemacpp::decode<Query>(
       R"({"region":"eu","since":"last tuesday","zone":"mars-1"})");
   REQUIRE(query);
   CHECK(query->since == "last tuesday");
 
-  const auto encoded = scrydantic::encode(*query);
+  const auto encoded = schemacpp::encode(*query);
   REQUIRE(encoded);
   CHECK(encoded->text == R"({"region":"eu","since":"last tuesday","zone":"mars-1"})");
 
   // A keyword is no member: its key is not one the object reads.
-  CHECK_FALSE(scrydantic::decode<Routed>(
+  CHECK_FALSE(schemacpp::decode<Routed>(
       R"({"region":"eu","since":"now","tenant":"t","x-header":"Region"})"));
 }
 
 TEST_CASE("a schema with custom keywords is JSON, and canonical where their "
           "values are") {
   for (const std::string_view schema :
-       {scrydantic::schema_v<Query>, scrydantic::schema_v<Routed>,
-        scrydantic::schema_v<Segment>, scrydantic::schema_v<Folder>,
-        scrydantic::schema_v<Drive>, scrydantic::schema_v<Transfer>,
-        scrydantic::schema_v<Customer>, scrydantic::schema_v<Thread>}) {
+       {schemacpp::schema_v<Query>, schemacpp::schema_v<Routed>,
+        schemacpp::schema_v<Segment>, schemacpp::schema_v<Folder>,
+        schemacpp::schema_v<Drive>, schemacpp::schema_v<Transfer>,
+        schemacpp::schema_v<Customer>, schemacpp::schema_v<Thread>}) {
     CAPTURE(schema);
-    const auto parsed = scrydantic::JsonView::parse(schema);
+    const auto parsed = schemacpp::JsonView::parse(schema);
     REQUIRE(parsed);
     CHECK(parsed->to_json().text == schema);
   }
 
   // Gauge's values are not canonical, so its schema is JSON that the canonical
   // writer respells: "a" before "b", and 2.5 for 2.50.
-  const std::string_view gauge = scrydantic::schema_v<Gauge>;
-  const auto parsed = scrydantic::JsonView::parse(gauge);
+  const std::string_view gauge = schemacpp::schema_v<Gauge>;
+  const auto parsed = schemacpp::JsonView::parse(gauge);
   REQUIRE(parsed);
   CHECK(parsed->to_json().text != gauge);
   const auto properties = parsed->find("properties");
@@ -602,9 +600,9 @@ TEST_CASE("a schema with custom keywords is JSON, and canonical where their "
 
 TEST_CASE("a tool's argument aggregate carries its keywords into the input "
           "schema") {
-  const auto tools = scrydantic::bind<^^query_tools>();
+  const auto tools = schemacpp::bind<^^query_tools>();
   REQUIRE(tools.size() == 1);
-  CHECK(tools[0].input_schema.text == scrydantic::schema_v<Routed>);
+  CHECK(tools[0].input_schema.text == schemacpp::schema_v<Routed>);
   CHECK(tools[0].input_schema.text.contains(
       R"("region":{"type":"string","x-header":"Region"})"));
 }

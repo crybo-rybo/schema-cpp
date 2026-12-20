@@ -1,10 +1,10 @@
-// EXPECT: scrydantic::title must not be empty
-#include <scrydantic/codec.hpp>
+// EXPECT: schemacpp::title must not be empty
+#include <schemacpp/codec.hpp>
 #include <string>
 
 // An empty title labels nothing; leave the annotation out instead.
 struct Profile {
-  [[= scrydantic::title{""}]] std::string name;
+  [[= schemacpp::title{""}]] std::string name;
 };
 
-static_assert(!scrydantic::schema_v<Profile>.empty());
+static_assert(!schemacpp::schema_v<Profile>.empty());

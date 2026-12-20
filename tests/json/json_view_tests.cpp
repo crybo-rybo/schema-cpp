@@ -4,8 +4,8 @@
 #include <cstdint>
 #include <limits>
 #include <ranges>
-#include <scrydantic/error.hpp>
-#include <scrydantic/json.hpp>
+#include <schemacpp/error.hpp>
+#include <schemacpp/json.hpp>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -13,8 +13,8 @@
 
 namespace {
 
-using scrydantic::JsonKind;
-using scrydantic::JsonView;
+using schemacpp::JsonKind;
+using schemacpp::JsonView;
 
 template <typename Range>
 concept TemporaryIterator = requires(Range range) { std::move(range).begin(); };
@@ -82,8 +82,8 @@ TEST_CASE("JSON equality compares trees and preserves integer precision") {
 }
 
 TEST_CASE("ranges keep a document alive and lend one pointer per value") {
-  static_assert(std::is_trivially_copyable_v<scrydantic::JsonRef>);
-  static_assert(sizeof(scrydantic::JsonRef) == sizeof(void*));
+  static_assert(std::is_trivially_copyable_v<schemacpp::JsonRef>);
+  static_assert(sizeof(schemacpp::JsonRef) == sizeof(void*));
   const auto items = parsed_view(R"([{"b":[2],"a":[0],"a":[1]},{}])").elements();
   static_assert(std::ranges::forward_range<decltype(items)>);
   static_assert(!TemporaryIterator<decltype(items)>);
@@ -144,8 +144,8 @@ TEST_CASE(
   CHECK(root.at_pointer("/01")->integer() == 4);
   CHECK(root.at_pointer("/ø")->integer() == 5);
   CHECK(root.at_pointer("/a~1b/~0/0")->is_null());
-  const std::array<scrydantic::PathSegment, 3> path{"a/b", "~", 1UZ};
-  const auto child = root.at_pointer(scrydantic::json_pointer(path));
+  const std::array<schemacpp::PathSegment, 3> path{"a/b", "~", 1UZ};
+  const auto child = root.at_pointer(schemacpp::json_pointer(path));
   REQUIRE(child);
   CHECK(child->string() == "found");
   const auto stored =
@@ -179,7 +179,7 @@ TEST_CASE("pretty JSON adds only whitespace to the canonical spelling") {
   ],
   "b": {}
 })");
-  CHECK(scrydantic::compact_json(pretty.text) == value.to_json().text);
+  CHECK(schemacpp::compact_json(pretty.text) == value.to_json().text);
   CHECK(parsed_view(pretty.text) == value);
   CHECK(parsed_view("[1]").to_pretty_json(0).text == "[\n1\n]");
   CHECK(parsed_view("[1]").to_pretty_json(4).text == "[\n    1\n]");
@@ -190,7 +190,7 @@ TEST_CASE("pretty JSON adds only whitespace to the canonical spelling") {
 }
 
 TEST_CASE("the public JSON view exposes canonical scalar kinds") {
-  auto document = JsonView::parse(scrydantic::Json{
+  auto document = JsonView::parse(schemacpp::Json{
       .text = R"({"bool":true,"float":1.5,"signed":-4,"text":"hi","unsigned":5})"});
 
   REQUIRE(document);
@@ -238,7 +238,7 @@ TEST_CASE("the public JSON view exposes canonical scalar kinds") {
 
 TEST_CASE("the public JSON view reads every whole number as a double") {
   const auto document =
-      JsonView::parse(scrydantic::Json{.text = R"({"signed":-4,"unsigned":5})"});
+      JsonView::parse(schemacpp::Json{.text = R"({"signed":-4,"unsigned":5})"});
 
   REQUIRE(document);
   const auto signed_integer = document->find("signed");
@@ -374,7 +374,7 @@ TEST_CASE("a child view from value_at() outlives its parent view") {
   REQUIRE(first);
   REQUIRE(second);
 
-  document = std::unexpected(scrydantic::Error{});
+  document = std::unexpected(schemacpp::Error{});
 
   CHECK(first->kind() == JsonKind::object);
   CHECK(first->key_at(0) == "nested");
@@ -385,7 +385,7 @@ TEST_CASE("a child view from value_at() outlives its parent view") {
 }
 
 TEST_CASE("the public JSON view visits object keys in lexicographic order") {
-  const auto document = JsonView::parse(scrydantic::Json{.text = R"({"b":1,"a":2})"});
+  const auto document = JsonView::parse(schemacpp::Json{.text = R"({"b":1,"a":2})"});
 
   REQUIRE(document);
   REQUIRE(document->size() == 2);
@@ -396,7 +396,7 @@ TEST_CASE("the public JSON view visits object keys in lexicographic order") {
 
 TEST_CASE("the public JSON view finds members of a nested object") {
   const auto document = JsonView::parse(
-      scrydantic::Json{.text = R"({"outer":{"inner":{"leaf":"found"}},"other":1})"});
+      schemacpp::Json{.text = R"({"outer":{"inner":{"leaf":"found"}},"other":1})"});
 
   REQUIRE(document);
   const auto outer = document->find("outer");
@@ -411,7 +411,7 @@ TEST_CASE("the public JSON view finds members of a nested object") {
 }
 
 TEST_CASE("the public JSON view rejects an out-of-range array index") {
-  const auto document = JsonView::parse(scrydantic::Json{.text = R"([10,20])"});
+  const auto document = JsonView::parse(schemacpp::Json{.text = R"([10,20])"});
 
   REQUIRE(document);
   REQUIRE(document->kind() == JsonKind::array);
@@ -425,7 +425,7 @@ TEST_CASE("the public JSON view rejects an out-of-range array index") {
 
 TEST_CASE("the public JSON view retains nested document lifetime") {
   auto document =
-      JsonView::parse(scrydantic::Json{.text = R"({"items":[null,{"name":"kept"}]})"});
+      JsonView::parse(schemacpp::Json{.text = R"({"items":[null,{"name":"kept"}]})"});
 
   REQUIRE(document);
   auto items = document->find("items");
@@ -433,7 +433,7 @@ TEST_CASE("the public JSON view retains nested document lifetime") {
   REQUIRE(items->kind() == JsonKind::array);
   REQUIRE(items->size() == 2);
 
-  document = std::unexpected(scrydantic::Error{});
+  document = std::unexpected(schemacpp::Error{});
 
   const auto null_value = items->at(0);
   REQUIRE(null_value);
@@ -492,13 +492,13 @@ TEST_CASE("the public JSON view knows how deep its value nests") {
   CHECK(document->find("a")->depth() == 2);
   CHECK(document->find("b")->depth() == 0);
 
-  CHECK(scrydantic::max_json_depth == 256);
-  CHECK(depth(nest(256)) == scrydantic::max_json_depth);
+  CHECK(schemacpp::max_json_depth == 256);
+  CHECK(depth(nest(256)) == schemacpp::max_json_depth);
   CHECK_FALSE(JsonView::parse(nest(257)));
 }
 
 TEST_CASE("the public JSON view rejects malformed input") {
-  const auto document = JsonView::parse(scrydantic::Json{.text = "{"});
+  const auto document = JsonView::parse(schemacpp::Json{.text = "{"});
 
   REQUIRE_FALSE(document);
   // A fixed phrase and a position in the input: the model may see it too.
@@ -509,19 +509,19 @@ TEST_CASE("the public JSON view rejects malformed input") {
 }
 
 TEST_CASE("the public JSON view parses JSON text in each form it is held in") {
-  const auto read = [](const scrydantic::Result<JsonView>& document) {
+  const auto read = [](const schemacpp::Result<JsonView>& document) {
     REQUIRE(document);
     return document->find("a")->unsigned_integer();
   };
-  scrydantic::Json json{.text = R"({"a":1})"};
-  const scrydantic::Json& const_json = json;
+  schemacpp::Json json{.text = R"({"a":1})"};
+  const schemacpp::Json& const_json = json;
   std::string text = R"({"a":2})";
   const std::string_view view = R"({"a":3})";
   const char* const pointer = R"({"a":4})";
 
   CHECK(read(JsonView::parse(json)) == std::uint64_t{1});
   CHECK(read(JsonView::parse(const_json)) == std::uint64_t{1});
-  CHECK(read(JsonView::parse(scrydantic::Json{.text = R"({"a":1})"})) ==
+  CHECK(read(JsonView::parse(schemacpp::Json{.text = R"({"a":1})"})) ==
         std::uint64_t{1});
   CHECK(read(JsonView::parse(text)) == std::uint64_t{2});
   CHECK(read(JsonView::parse(std::string{R"({"a":2})"})) == std::uint64_t{2});
@@ -631,14 +631,14 @@ TEST_CASE("a child view's source() stays valid after the parent view is destroye
 }
 
 TEST_CASE("escape_json_string quotes and escapes control characters") {
-  CHECK(scrydantic::escape_json_string(
+  CHECK(schemacpp::escape_json_string(
             std::string_view{"quote\" slash\\\b\f\n\r\t\x01"}) ==
         R"("quote\" slash\\\b\f\n\r\t\u0001")");
-  CHECK(scrydantic::escape_json_string("") == R"("")");
+  CHECK(schemacpp::escape_json_string("") == R"("")");
 }
 
 TEST_CASE("escape_json_string passes non-ASCII UTF-8 bytes through unescaped") {
   const std::string value = "caf\xc3\xa9 \xe2\x9c\x93";
 
-  CHECK(scrydantic::escape_json_string(value) == "\"" + value + "\"");
+  CHECK(schemacpp::escape_json_string(value) == "\"" + value + "\"");
 }

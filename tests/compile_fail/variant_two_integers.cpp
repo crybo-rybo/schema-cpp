@@ -1,6 +1,6 @@
-// EXPECT: does not satisfy scrydantic::Encodable: Counter::value:
+// EXPECT: does not satisfy schemacpp::Encodable: Counter::value:
 #include <cstdint>
-#include <scrydantic/codec.hpp>
+#include <schemacpp/codec.hpp>
 #include <variant>
 
 // Two integer types are both a JSON integer. Only an integer and a
@@ -9,6 +9,6 @@ struct Counter {
   std::variant<std::int16_t, std::int32_t> value;
 };
 
-scrydantic::Result<scrydantic::Json> encode_counter(const Counter& counter) {
-  return scrydantic::encode(counter);
+schemacpp::Result<schemacpp::Json> encode_counter(const Counter& counter) {
+  return schemacpp::encode(counter);
 }

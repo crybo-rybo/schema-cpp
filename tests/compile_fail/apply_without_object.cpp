@@ -1,5 +1,5 @@
-// EXPECT: scrydantic::apply<^^Lamp::dim>(): Lamp::dim is a non-static member function
-#include <scrydantic/tools.hpp>
+// EXPECT: schemacpp::apply<^^Lamp::dim>(): Lamp::dim is a non-static member function
+#include <schemacpp/tools.hpp>
 
 struct Lamp {
   int level{};
@@ -9,5 +9,5 @@ struct Lamp {
 // A non-static member function has an argument object, but no object to call
 // it on here.
 auto dim_lamp() {
-  return scrydantic::apply<^^Lamp::dim>(scrydantic::arguments_t<^^Lamp::dim>{.by = 1});
+  return schemacpp::apply<^^Lamp::dim>(schemacpp::arguments_t<^^Lamp::dim>{.by = 1});
 }

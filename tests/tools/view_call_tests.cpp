@@ -8,7 +8,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
-#include <scrydantic/scrydantic.hpp>
+#include <schemacpp/schemacpp.hpp>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -17,7 +17,7 @@
 
 namespace {
 
-// A host's call context. Scrydantic only passes it through.
+// A host's call context. schemacpp only passes it through.
 struct Session {
   std::string user{};
 };
@@ -31,19 +31,19 @@ struct Point {
 
 namespace trail_tools {
 
-[[= scrydantic::tool{"Walk some steps"}]] inline std::int32_t walk(std::int32_t steps) {
+[[= schemacpp::tool{"Walk some steps"}]] inline std::int32_t walk(std::int32_t steps) {
   return steps * 2;
 }
 
-[[= scrydantic::tool{"Mark a point"}]] inline std::string mark(std::string label,
-                                                               std::vector<Point> at) {
+[[= schemacpp::tool{"Mark a point"}]] inline std::string mark(std::string label,
+                                                              std::vector<Point> at) {
   return label + ":" + std::to_string(at.size());
 }
 
-[[= scrydantic::tool{"Rest for a while"}]] inline scrydantic::Status
+[[= schemacpp::tool{"Rest for a while"}]] inline schemacpp::Status
     rest(std::int32_t minutes) {
   if (minutes > 60) {
-    return std::unexpected(scrydantic::tool_error("that is too long", "rest refused"));
+    return std::unexpected(schemacpp::tool_error("that is too long", "rest refused"));
   }
   return {};
 }
@@ -52,7 +52,7 @@ namespace trail_tools {
 
 namespace hut_tools {
 
-[[= scrydantic::tool{"Sign the hut's book"}]] inline std::string
+[[= schemacpp::tool{"Sign the hut's book"}]] inline std::string
     sign(const Session& session, std::string note) {
   return session.user + ": " + note;
 }
@@ -63,7 +63,7 @@ namespace {
 
 class Tally {
 public:
-  [[= scrydantic::tool{"Add to the tally"}]] std::int64_t add(std::int64_t by) {
+  [[= schemacpp::tool{"Add to the tally"}]] std::int64_t add(std::int64_t by) {
     total_ += by;
     return total_;
   }
@@ -72,9 +72,9 @@ private:
   std::int64_t total_{};
 };
 
-using scrydantic::Json;
-using scrydantic::JsonView;
-using scrydantic::Result;
+using schemacpp::Json;
+using schemacpp::JsonView;
+using schemacpp::Result;
 
 [[nodiscard]] Json json(std::string text) { return Json{.text = std::move(text)}; }
 
@@ -113,8 +113,8 @@ using scrydantic::Result;
 
 // The tool of `tools` named `name`.
 template <typename Context>
-[[nodiscard]] const scrydantic::BoundTool<Context>&
-named(const std::vector<scrydantic::BoundTool<Context>>& tools,
+[[nodiscard]] const schemacpp::BoundTool<Context>&
+named(const std::vector<schemacpp::BoundTool<Context>>& tools,
       const std::string_view name) {
   for (const auto& tool : tools) {
     if (tool.name == name) {
@@ -129,49 +129,48 @@ named(const std::vector<scrydantic::BoundTool<Context>>& tools,
 
 // A handler is called through a const ToolFunction with a view as it is with
 // text, preceded by the context when it has one, and answers a Result<Json>.
-static_assert(std::is_invocable_r_v<Result<Json>, const scrydantic::ToolFunction<>&,
+static_assert(std::is_invocable_r_v<Result<Json>, const schemacpp::ToolFunction<>&,
                                     const JsonView&>);
 static_assert(
-    std::is_invocable_r_v<Result<Json>, const scrydantic::ToolFunction<>&, Json>);
+    std::is_invocable_r_v<Result<Json>, const schemacpp::ToolFunction<>&, Json>);
 static_assert(
-    std::is_invocable_r_v<Result<Json>, const scrydantic::ToolFunction<Session>&,
+    std::is_invocable_r_v<Result<Json>, const schemacpp::ToolFunction<Session>&,
                           const Session&, const JsonView&>);
 static_assert(
-    std::is_invocable_r_v<Result<Json>, const scrydantic::ToolFunction<Session>&,
+    std::is_invocable_r_v<Result<Json>, const schemacpp::ToolFunction<Session>&,
                           const Session&, Json>);
 static_assert(
-    !std::is_invocable_v<const scrydantic::ToolFunction<Session>&, const JsonView&>);
-static_assert(!std::is_invocable_v<const scrydantic::ToolFunction<>&, const Session&,
+    !std::is_invocable_v<const schemacpp::ToolFunction<Session>&, const JsonView&>);
+static_assert(!std::is_invocable_v<const schemacpp::ToolFunction<>&, const Session&,
                                    const JsonView&>);
 
 // A handler stays move-only, and is made from a callable of either form.
-static_assert(std::is_nothrow_move_constructible_v<scrydantic::ToolFunction<>>);
-static_assert(sizeof(scrydantic::ToolFunction<>) <
+static_assert(std::is_nothrow_move_constructible_v<schemacpp::ToolFunction<>>);
+static_assert(sizeof(schemacpp::ToolFunction<>) <
               2 * sizeof(std::move_only_function<Result<Json>(Json) const>));
-static_assert(std::is_nothrow_move_assignable_v<scrydantic::ToolFunction<>>);
-static_assert(!std::is_copy_constructible_v<scrydantic::ToolFunction<>>);
-static_assert(!std::is_copy_assignable_v<scrydantic::ToolFunction<Session>>);
+static_assert(std::is_nothrow_move_assignable_v<schemacpp::ToolFunction<>>);
+static_assert(!std::is_copy_constructible_v<schemacpp::ToolFunction<>>);
+static_assert(!std::is_copy_assignable_v<schemacpp::ToolFunction<Session>>);
 static_assert(std::is_convertible_v<Result<Json> (*)(const JsonView&),
-                                    scrydantic::ToolFunction<>>);
+                                    schemacpp::ToolFunction<>>);
+static_assert(std::is_convertible_v<Result<Json> (*)(Json), schemacpp::ToolFunction<>>);
 static_assert(
-    std::is_convertible_v<Result<Json> (*)(Json), scrydantic::ToolFunction<>>);
-static_assert(
-    std::is_convertible_v<Result<Json> (*)(const Json&), scrydantic::ToolFunction<>>);
+    std::is_convertible_v<Result<Json> (*)(const Json&), schemacpp::ToolFunction<>>);
 static_assert(std::is_convertible_v<Result<Json> (*)(const Session&, const JsonView&),
-                                    scrydantic::ToolFunction<Session>>);
+                                    schemacpp::ToolFunction<Session>>);
 static_assert(std::is_convertible_v<Result<Json> (*)(const Session&, Json),
-                                    scrydantic::ToolFunction<Session>>);
+                                    schemacpp::ToolFunction<Session>>);
 // Not from a callable of the other context's form, nor from one that takes
 // neither text nor a view.
 static_assert(!std::is_convertible_v<Result<Json> (*)(const JsonView&),
-                                     scrydantic::ToolFunction<Session>>);
+                                     schemacpp::ToolFunction<Session>>);
 static_assert(!std::is_convertible_v<Result<Json> (*)(const Session&, Json),
-                                     scrydantic::ToolFunction<>>);
+                                     schemacpp::ToolFunction<>>);
 static_assert(
-    !std::is_convertible_v<Result<Json> (*)(std::string), scrydantic::ToolFunction<>>);
+    !std::is_convertible_v<Result<Json> (*)(std::string), schemacpp::ToolFunction<>>);
 
 TEST_CASE("a tool called with a parsed sub-view answers as the text call does") {
-  const auto tools = scrydantic::bind<^^trail_tools>();
+  const auto tools = schemacpp::bind<^^trail_tools>();
   const auto& mark = named(tools, "mark");
   const std::string_view arguments =
       R"({ "label": "cairn", "at": [ {"x": 1, "y": 2}, {"y": 4, "x": 3} ] })";
@@ -192,7 +191,7 @@ TEST_CASE("a tool called with a parsed sub-view answers as the text call does") 
 }
 
 TEST_CASE("a view call fails as the text call does") {
-  const auto tools = scrydantic::bind<^^trail_tools>();
+  const auto tools = schemacpp::bind<^^trail_tools>();
   const auto& mark = named(tools, "mark");
   const auto& rest = named(tools, "rest");
 
@@ -225,7 +224,7 @@ TEST_CASE("a view call fails as the text call does") {
 }
 
 TEST_CASE("a view that is not an object fails through the argument object's decode") {
-  const auto tools = scrydantic::bind<^^trail_tools>();
+  const auto tools = schemacpp::bind<^^trail_tools>();
   const auto& walk = named(tools, "walk");
 
   for (const std::string_view arguments :
@@ -234,7 +233,7 @@ TEST_CASE("a view that is not an object fails through the argument object's deco
     const auto from_view = walk.invoke(arguments_of(request_with(arguments)));
     REQUIRE_FALSE(from_view);
     REQUIRE(from_view.error().issues.size() == 1);
-    CHECK(from_view.error().issues[0].kind == scrydantic::IssueKind::wrong_type);
+    CHECK(from_view.error().issues[0].kind == schemacpp::IssueKind::wrong_type);
     CHECK(from_view.error().issues[0].path.empty());
     CHECK(from_view.error().model_message == "$ must be an object");
     CHECK(same_answer(from_view, walk.invoke(json(std::string{arguments}))));
@@ -247,17 +246,17 @@ TEST_CASE("a view that is not an object fails through the argument object's deco
 }
 
 TEST_CASE("text that is not JSON is the text call's failure alone") {
-  const auto tools = scrydantic::bind<^^trail_tools>();
+  const auto tools = schemacpp::bind<^^trail_tools>();
   const auto& walk = named(tools, "walk");
 
   const auto from_text = walk.invoke(json(R"({"steps" 3})"));
   REQUIRE_FALSE(from_text);
-  CHECK(from_text.error().location == scrydantic::JsonLocation{9, 1, 10});
+  CHECK(from_text.error().location == schemacpp::JsonLocation{9, 1, 10});
   CHECK(from_text.error().message ==
         "tool arguments are not valid JSON: expected ':' at line 1, column 10");
   CHECK(from_text.error().model_message == from_text.error().message);
   REQUIRE(from_text.error().issues.size() == 1);
-  CHECK(from_text.error().issues[0].kind == scrydantic::IssueKind::invalid_json);
+  CHECK(from_text.error().issues[0].kind == schemacpp::IssueKind::invalid_json);
 
   // The same characters inside a request the host parsed are a string, which a
   // view shows as one: it is the wrong type, not text that failed to parse.
@@ -268,11 +267,11 @@ TEST_CASE("text that is not JSON is the text call's failure alone") {
 }
 
 TEST_CASE("JSON input positions agree across parse, decode and bound tools") {
-  const auto tools = scrydantic::bind<^^trail_tools>();
+  const auto tools = schemacpp::bind<^^trail_tools>();
   const auto& walk = named(tools, "walk");
   struct Example {
     std::string_view text;
-    scrydantic::JsonLocation expected;
+    schemacpp::JsonLocation expected;
   };
   for (const auto& [text, expected] :
        std::initializer_list<Example>{{"", {0, 1, 1}},
@@ -291,30 +290,29 @@ TEST_CASE("JSON input positions agree across parse, decode and bound tools") {
                                            std::to_string(expected.column)));
     CHECK(parsed.error().issues.empty());
     for (const auto& result :
-         {scrydantic::decode<Point>(text).error(),
-          scrydantic::decode<Point>(json(std::string{text})).error(),
+         {schemacpp::decode<Point>(text).error(),
+          schemacpp::decode<Point>(json(std::string{text})).error(),
           walk.invoke(text).error()}) {
       CHECK(result.location == expected);
       REQUIRE(result.issues.size() == 1);
-      CHECK(result.issues.front().kind == scrydantic::IssueKind::invalid_json);
+      CHECK(result.issues.front().kind == schemacpp::IssueKind::invalid_json);
       CHECK(result.issues.front().path.empty());
     }
   }
   struct Positive {
-    [[= scrydantic::range{.min = 1}]] int count;
+    [[= schemacpp::range{.min = 1}]] int count;
   };
-  CHECK_FALSE(scrydantic::validate(Positive{0}).error().location);
-  CHECK_FALSE(scrydantic::encode(json("{")).error().location);
-  CHECK_FALSE(scrydantic::decode<Point>(R"("{")", {.coerce_structures = true})
-                  .error()
-                  .location);
+  CHECK_FALSE(schemacpp::validate(Positive{0}).error().location);
+  CHECK_FALSE(schemacpp::encode(json("{")).error().location);
+  CHECK_FALSE(
+      schemacpp::decode<Point>(R"("{")", {.coerce_structures = true}).error().location);
 }
 
 TEST_CASE("typed inputs can reject duplicates in text, views and subtrees") {
-  constexpr scrydantic::DecodeOptions unique{.coerce_structures = true,
-                                             .reject_duplicate_keys = true};
+  constexpr schemacpp::DecodeOptions unique{.coerce_structures = true,
+                                            .reject_duplicate_keys = true};
   int calls = 0;
-  const auto tool = scrydantic::make_tool<Point>(
+  const auto tool = schemacpp::make_tool<Point>(
       "mark", "Mark a point",
       [&](Point point) {
         ++calls;
@@ -324,30 +322,30 @@ TEST_CASE("typed inputs can reject duplicates in text, views and subtrees") {
   const auto raw = json("  "
                         R"({"x":1,"y":3,"\u0078":2})");
   const auto view = JsonView::parse(raw).value();
-  CHECK(scrydantic::decode<Point>(view)->x == 2);
+  CHECK(schemacpp::decode<Point>(view)->x == 2);
   for (const auto& err :
-       {scrydantic::decode<Point>(raw.text, unique).error(),
-        scrydantic::decode<Point>(raw, unique).error(),
-        scrydantic::decode<Json>(view, unique).error(), tool.invoke(raw.text).error(),
+       {schemacpp::decode<Point>(raw.text, unique).error(),
+        schemacpp::decode<Point>(raw, unique).error(),
+        schemacpp::decode<Json>(view, unique).error(), tool.invoke(raw.text).error(),
         tool.invoke(raw).error(), tool.invoke(view).error()}) {
-    CHECK(err.location == scrydantic::JsonLocation{15, 1, 16});
+    CHECK(err.location == schemacpp::JsonLocation{15, 1, 16});
     REQUIRE(err.issues.size() == 1);
-    CHECK(err.issues.front().kind == scrydantic::IssueKind::invalid_json);
+    CHECK(err.issues.front().kind == schemacpp::IssueKind::invalid_json);
     CHECK(err.issues.front().path.empty());
     CHECK(err.model_message.contains(R"(duplicate key "x")"));
   }
-  const auto coerced = tool.invoke(scrydantic::escape_json_string(raw.text));
+  const auto coerced = tool.invoke(schemacpp::escape_json_string(raw.text));
   REQUIRE_FALSE(coerced);
-  CHECK(coerced.error().stage == scrydantic::ErrorStage::arguments);
+  CHECK(coerced.error().stage == schemacpp::ErrorStage::arguments);
   CHECK_FALSE(coerced.error().location);
   CHECK(calls == 0);
 
   const auto tally = std::make_shared<Tally>();
-  const auto tools = scrydantic::bind(tally, {.reject_duplicate_keys = true});
+  const auto tools = schemacpp::bind(tally, {.reject_duplicate_keys = true});
   const auto& add = named(tools, "add");
   const auto rejected = add.invoke(arguments_of(request_with(R"({"by":5,"by":7})")));
   REQUIRE_FALSE(rejected);
-  CHECK(rejected.error().stage == scrydantic::ErrorStage::arguments);
+  CHECK(rejected.error().stage == schemacpp::ErrorStage::arguments);
   CHECK(rejected.error().location->offset ==
         request_with(R"({"by":5,"by":7})").rfind(R"("by")"));
   CHECK_FALSE(add.invoke(R"({"by":5,"by":7})"));
@@ -358,43 +356,43 @@ TEST_CASE("typed inputs can reject duplicates in text, views and subtrees") {
 
 TEST_CASE("an issue limit cannot recover a rejected duplicate in a coerced object") {
   struct Row {
-    [[= scrydantic::default_on_error]] Point point{};
+    [[= schemacpp::default_on_error]] Point point{};
   };
   struct Input {
-    [[= scrydantic::default_on_error]] std::vector<Row> rows{};
+    [[= schemacpp::default_on_error]] std::vector<Row> rows{};
   };
   struct Direct {
-    [[= scrydantic::default_on_error]] std::vector<Point> rows{};
+    [[= schemacpp::default_on_error]] std::vector<Point> rows{};
   };
-  constexpr scrydantic::DecodeOptions unique{.coerce_structures = true,
-                                             .reject_duplicate_keys = true};
+  constexpr schemacpp::DecodeOptions unique{.coerce_structures = true,
+                                            .reject_duplicate_keys = true};
   int calls = 0;
-  const auto tool = scrydantic::make_tool<Input>(
+  const auto tool = schemacpp::make_tool<Input>(
       "read", "Read points", [&](Input) { return ++calls; }, unique);
   std::string prefix = "[";
-  for (std::size_t i = 0; i < scrydantic::max_issues; ++i) {
+  for (std::size_t i = 0; i < schemacpp::max_issues; ++i) {
     prefix += "null,";
   }
-  const auto point = scrydantic::escape_json_string(R"({"x":0,"x":1,"y":2})");
+  const auto point = schemacpp::escape_json_string(R"({"x":0,"x":1,"y":2})");
   const auto input = R"({"rows":)" + prefix + R"({"point":)" + point + "}]}";
   const auto view = JsonView::parse(input).value();
   for (const auto& err :
-       {scrydantic::decode<Input>(input, unique).error(), tool.invoke(view).error()}) {
+       {schemacpp::decode<Input>(input, unique).error(), tool.invoke(view).error()}) {
     REQUIRE(err.issues.size() == 1);
-    CHECK(err.issues.front().kind == scrydantic::IssueKind::invalid_json);
-    CHECK(scrydantic::json_path(err.issues.front().path) == "$.rows[64].point");
+    CHECK(err.issues.front().kind == schemacpp::IssueKind::invalid_json);
+    CHECK(schemacpp::json_path(err.issues.front().path) == "$.rows[64].point");
   }
   CHECK(calls == 0);
   const auto direct = prefix + point + "]";
-  CHECK(scrydantic::decode<Direct>(R"({"rows":)" + direct + "}", unique)
+  CHECK(schemacpp::decode<Direct>(R"({"rows":)" + direct + "}", unique)
             .error()
             .issues.front()
-            .kind == scrydantic::IssueKind::invalid_json);
-  const auto capped = scrydantic::decode<std::vector<Point>>(direct, unique);
+            .kind == schemacpp::IssueKind::invalid_json);
+  const auto capped = schemacpp::decode<std::vector<Point>>(direct, unique);
   REQUIRE_FALSE(capped);
-  CHECK(capped.error().issues.size() == scrydantic::max_issues);
+  CHECK(capped.error().issues.size() == schemacpp::max_issues);
   CHECK(capped.error().truncated);
-  CHECK(scrydantic::decode<Input>(R"({"rows":)" + prefix + "null]}", unique));
+  CHECK(schemacpp::decode<Input>(R"({"rows":)" + prefix + "null]}", unique));
 }
 
 // The host's parser read `1e2` as a number with an exponent, which is not an
@@ -402,7 +400,7 @@ TEST_CASE("an issue limit cannot recover a rejected duplicate in a coerced objec
 // spelled `100`, which a second parse would read as an integer: the path a host
 // had to take before a handler read a view.
 TEST_CASE("a view call decodes the document the host parsed, not a copy of it") {
-  const auto tools = scrydantic::bind<^^trail_tools>();
+  const auto tools = schemacpp::bind<^^trail_tools>();
   const auto& walk = named(tools, "walk");
   const std::string_view arguments = R"({"steps":1e2})";
   const JsonView view = arguments_of(request_with(arguments));
@@ -422,7 +420,7 @@ TEST_CASE("a view call decodes the document the host parsed, not a copy of it") 
 // A view is an overload beside text, so a call that spells a Json in braces
 // still names the text.
 TEST_CASE("arguments spelled in braces are text") {
-  const auto set = scrydantic::ToolSet<>::make(scrydantic::bind<^^trail_tools>());
+  const auto set = schemacpp::ToolSet<>::make(schemacpp::bind<^^trail_tools>());
   REQUIRE(set);
   const auto* walk = set->find("walk");
   REQUIRE(walk != nullptr);
@@ -437,7 +435,7 @@ TEST_CASE("arguments spelled in braces are text") {
 // ---- Contexts, toolboxes, and handlers -----------------------------------------
 
 TEST_CASE("a tool with a context takes it before the view") {
-  const auto tools = scrydantic::bind<^^hut_tools, Session>();
+  const auto tools = schemacpp::bind<^^hut_tools, Session>();
   REQUIRE(tools.size() == 1);
   const Session session{.user = "ada"};
   const std::string_view arguments = R"({"note":"fine weather"})";
@@ -454,7 +452,7 @@ TEST_CASE("a tool with a context takes it before the view") {
 }
 
 TEST_CASE("a toolbox member is called with a view on the one object") {
-  const auto tools = scrydantic::bind(std::make_shared<Tally>());
+  const auto tools = schemacpp::bind(std::make_shared<Tally>());
   REQUIRE(tools.size() == 1);
   const JsonView view = arguments_of(request_with(R"({"by":5})"));
 
@@ -470,7 +468,7 @@ TEST_CASE("a toolbox member is called with a view on the one object") {
 }
 
 TEST_CASE("a bind_handler() handler is called with a view or with text") {
-  const auto distance = scrydantic::bind_handler<Point>(
+  const auto distance = schemacpp::bind_handler<Point>(
       [](const Point point) { return point.x + point.y; });
   const auto from_view = distance(arguments_of(request_with(R"({"y":40,"x":2})")));
   REQUIRE(from_view);
@@ -481,7 +479,7 @@ TEST_CASE("a bind_handler() handler is called with a view or with text") {
   REQUIRE_FALSE(rejected);
   CHECK(same_answer(rejected, distance(json(R"({"x":2})"))));
 
-  const auto located = scrydantic::bind_handler<Point, Session>(
+  const auto located = schemacpp::bind_handler<Point, Session>(
       [](const Session& session, const Point point) {
         return session.user + "@" + std::to_string(point.x);
       });
@@ -494,7 +492,7 @@ TEST_CASE("a bind_handler() handler is called with a view or with text") {
 // ---- Tool sets ---------------------------------------------------------------
 
 TEST_CASE("a tool set calls the named tool with a view") {
-  const auto set = scrydantic::ToolSet<>::make(scrydantic::bind<^^trail_tools>());
+  const auto set = schemacpp::ToolSet<>::make(schemacpp::bind<^^trail_tools>());
   REQUIRE(set);
   const JsonView view = arguments_of(request_with(R"({"steps":21})"));
 
@@ -516,7 +514,7 @@ TEST_CASE("a tool set calls the named tool with a view") {
 
 TEST_CASE("a tool set with a context calls the named tool with a view") {
   const auto set =
-      scrydantic::ToolSet<Session>::make(scrydantic::bind<^^hut_tools, Session>());
+      schemacpp::ToolSet<Session>::make(schemacpp::bind<^^hut_tools, Session>());
   REQUIRE(set);
   const Session session{.user = "bo"};
   const JsonView view = arguments_of(request_with(R"({"note":"snow"})"));
@@ -537,10 +535,10 @@ TEST_CASE("a tool set with a context calls the named tool with a view") {
 TEST_CASE("a handler written to read a view is given the view, or the parsed text") {
   // Answers the kind and size of what it was given, which for a view of part of
   // a document is that part.
-  scrydantic::BoundTool<> tool{.name = "shape"};
+  schemacpp::BoundTool<> tool{.name = "shape"};
   tool.invoke = [](const JsonView& arguments) -> Result<Json> {
     return Json{.text = std::to_string(arguments.size()) +
-                        (arguments.kind() == scrydantic::JsonKind::object ? "" : "?")};
+                        (arguments.kind() == schemacpp::JsonKind::object ? "" : "?")};
   };
   REQUIRE(tool.invoke);
 
@@ -561,10 +559,10 @@ TEST_CASE("a handler written to read a view is given the view, or the parsed tex
       "tool arguments are not valid JSON: unexpected end of input at line 1, column 2");
 
   // With a context.
-  scrydantic::BoundTool<Session> greeting{
+  schemacpp::BoundTool<Session> greeting{
       .name = "greet",
       .invoke = [](const Session& session, const JsonView& arguments) -> Result<Json> {
-        return Json{.text = scrydantic::escape_json_string(
+        return Json{.text = schemacpp::escape_json_string(
                         session.user + std::to_string(arguments.size()))};
       },
   };
@@ -576,9 +574,9 @@ TEST_CASE("a handler written to read a view is given the view, or the parsed tex
 TEST_CASE("a handler written to read text is given text, as passed or as the view "
           "spells it") {
   // Answers the text it was given, as a JSON string.
-  scrydantic::BoundTool<> tool{.name = "echo"};
+  schemacpp::BoundTool<> tool{.name = "echo"};
   tool.invoke = [](const Json& arguments) -> Result<Json> {
-    return Json{.text = scrydantic::escape_json_string(arguments.text)};
+    return Json{.text = schemacpp::escape_json_string(arguments.text)};
   };
   REQUIRE(tool.invoke);
 
@@ -597,15 +595,15 @@ TEST_CASE("a handler written to read text is given text, as passed or as the vie
   CHECK(from_view->text == R"("{ \"b\": 2, \"a\": 1.50 }")");
 
   // With a context, and through a set.
-  std::vector<scrydantic::BoundTool<Session>> tools{};
-  tools.push_back(scrydantic::BoundTool<Session>{
+  std::vector<schemacpp::BoundTool<Session>> tools{};
+  tools.push_back(schemacpp::BoundTool<Session>{
       .name = "echo",
       .invoke = [](const Session& session, Json arguments) -> Result<Json> {
         return Json{.text =
-                        scrydantic::escape_json_string(session.user + arguments.text)};
+                        schemacpp::escape_json_string(session.user + arguments.text)};
       },
   });
-  const auto set = scrydantic::ToolSet<Session>::make(std::move(tools));
+  const auto set = schemacpp::ToolSet<Session>::make(std::move(tools));
   REQUIRE(set);
   const auto echoed = set->invoke("echo", Session{.user = "ed"},
                                   arguments_of(request_with("[ 1 , 2 ]")));
@@ -614,20 +612,20 @@ TEST_CASE("a handler written to read text is given text, as passed or as the vie
 }
 
 struct Payload {
-  [[= scrydantic::default_on_error]] int id = 0;
+  [[= schemacpp::default_on_error]] int id = 0;
   Json raw;
   std::string name;
 };
 
 TEST_CASE("custom views and typed payloads outlive a temporary text call") {
   JsonView retained{};
-  const scrydantic::ToolFunction<> custom =
+  const schemacpp::ToolFunction<> custom =
       [&](const JsonView& arguments) -> Result<Json> {
     retained = arguments.find("raw").value();
     return json("{}");
   };
   Payload stored{};
-  const auto typed = scrydantic::bind_handler<Payload>(
+  const auto typed = schemacpp::bind_handler<Payload>(
       [&](Payload arguments) { stored = std::move(arguments); });
   constexpr std::string_view source =
       R"({"name":"one\nline","raw":{ "z":3.00, "a":1, "z":2 }})";
@@ -640,10 +638,10 @@ TEST_CASE("custom views and typed payloads outlive a temporary text call") {
 }
 
 TEST_CASE("a recovery callback can invoke a typed tool before decoding resumes") {
-  const auto tool = scrydantic::bind_handler<Payload>(
+  const auto tool = schemacpp::bind_handler<Payload>(
       [](Payload inner) { return inner.name + ":" + inner.raw.text; });
   bool called = false;
-  const auto outer = scrydantic::decode<Payload>(
+  const auto outer = schemacpp::decode<Payload>(
       R"({"id":"bad","name":"outer\nvalue","raw":[1.00, 2]})", {}, [&](const auto&) {
         const auto nested = tool(std::string{R"({"name":"inner","raw":[3]})"});
         REQUIRE(nested);
@@ -658,27 +656,26 @@ TEST_CASE("a recovery callback can invoke a typed tool before decoding resumes")
 }
 
 TEST_CASE("a custom handler chooses its own failure stage") {
-  const scrydantic::ToolFunction<> custom = [](const JsonView&) -> Result<Json> {
-    return std::unexpected(
-        scrydantic::Error{.stage = scrydantic::ErrorStage::supplier});
+  const schemacpp::ToolFunction<> custom = [](const JsonView&) -> Result<Json> {
+    return std::unexpected(schemacpp::Error{.stage = schemacpp::ErrorStage::supplier});
   };
-  CHECK(custom("{}").error().stage == scrydantic::ErrorStage::supplier);
-  CHECK(custom(JsonView{}).error().stage == scrydantic::ErrorStage::supplier);
-  CHECK(custom("{").error().stage == scrydantic::ErrorStage::arguments);
+  CHECK(custom("{}").error().stage == schemacpp::ErrorStage::supplier);
+  CHECK(custom(JsonView{}).error().stage == schemacpp::ErrorStage::supplier);
+  CHECK(custom("{").error().stage == schemacpp::ErrorStage::arguments);
 }
 
 TEST_CASE("an empty handler tests as empty, and a moved one keeps its form") {
-  scrydantic::ToolFunction<> empty{};
+  schemacpp::ToolFunction<> empty{};
   CHECK_FALSE(empty);
   CHECK(empty == nullptr);
-  const scrydantic::ToolFunction<Session> null{nullptr};
+  const schemacpp::ToolFunction<Session> null{nullptr};
   CHECK_FALSE(null);
   Result<Json> (*missing)(const JsonView&) = nullptr;
   empty = missing;
   CHECK(empty == nullptr);
 
-  auto tools = scrydantic::bind<^^trail_tools>();
-  scrydantic::ToolFunction<> walk = std::move(tools[0].invoke);
+  auto tools = schemacpp::bind<^^trail_tools>();
+  schemacpp::ToolFunction<> walk = std::move(tools[0].invoke);
   CHECK_FALSE(tools[0].invoke);
   REQUIRE(walk);
   CHECK(walk != nullptr);

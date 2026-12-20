@@ -1,8 +1,8 @@
-// EXPECT: scrydantic::patch_t cannot update another patch
-#include <scrydantic/codec.hpp>
+// EXPECT: schemacpp::patch_t cannot update another patch
+#include <schemacpp/codec.hpp>
 
 struct Row {
   int count;
 };
 
-using Update = scrydantic::patch_t<scrydantic::patch_t<Row>>;
+using Update = schemacpp::patch_t<schemacpp::patch_t<Row>>;

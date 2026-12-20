@@ -1,6 +1,6 @@
-// EXPECT: scrydantic::apply<^^reports::purge>(): reports::purge has parameter `admin`
+// EXPECT: schemacpp::apply<^^reports::purge>(): reports::purge has parameter `admin`
 #include <expected>
-#include <scrydantic/tools.hpp>
+#include <schemacpp/tools.hpp>
 #include <string>
 
 struct Admin {
@@ -11,10 +11,10 @@ struct Session {
   std::string user{};
 };
 
-template <> struct scrydantic::supplier<Admin, Session> {
-  static scrydantic::Result<Admin> supply(const Session& session) {
+template <> struct schemacpp::supplier<Admin, Session> {
+  static schemacpp::Result<Admin> supply(const Session& session) {
     if (session.user.empty()) {
-      return std::unexpected(scrydantic::tool_error("nobody is signed in"));
+      return std::unexpected(schemacpp::tool_error("nobody is signed in"));
     }
     return Admin{.name = session.user};
   }
@@ -29,6 +29,6 @@ inline int purge(Admin admin, int count) {
 // apply() returns the int that purge returns, which has no place for the
 // supplier's refusal: try_apply() returns it.
 auto purge_reports(const Session& session) {
-  return scrydantic::apply<^^reports::purge, Session>(
-      session, scrydantic::arguments_t<^^reports::purge, Session>{});
+  return schemacpp::apply<^^reports::purge, Session>(
+      session, schemacpp::arguments_t<^^reports::purge, Session>{});
 }

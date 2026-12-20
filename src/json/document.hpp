@@ -5,9 +5,9 @@
 #include <expected>
 #include <new>
 #include <optional>
-#include <scrydantic/detail/json_text.hpp>
-#include <scrydantic/error.hpp>
-#include <scrydantic/json.hpp>
+#include <schemacpp/detail/json_text.hpp>
+#include <schemacpp/error.hpp>
+#include <schemacpp/json.hpp>
 #include <span>
 #include <string>
 #include <string_view>
@@ -17,7 +17,7 @@
 // Strict RFC 8259 JSON document (last duplicate key wins, "-0" stays -0.0),
 // single-pass parser/validator, and canonical writer.
 
-namespace scrydantic::detail::json {
+namespace schemacpp::detail::json {
 
 inline constexpr std::size_t max_depth = max_json_depth;
 
@@ -154,4 +154,4 @@ void append_quoted(std::string& output, std::string_view text);
 // Like append_quoted(), returning false with `output` unchanged on invalid UTF-8.
 [[nodiscard]] bool append_quoted_utf8(std::string& output, std::string_view text);
 
-} // namespace scrydantic::detail::json
+} // namespace schemacpp::detail::json

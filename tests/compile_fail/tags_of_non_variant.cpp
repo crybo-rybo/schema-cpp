@@ -1,9 +1,9 @@
 // EXPECT: Circle is not a std::variant, so it has no tags
-#include <scrydantic/codec.hpp>
+#include <schemacpp/codec.hpp>
 
 // A tag applies inside a variant only, so a lone tagged class has no tags to list.
-struct[[= scrydantic::tag{"circle"}]] Circle {
+struct[[= schemacpp::tag{"circle"}]] Circle {
   double radius{};
 };
 
-static_assert(scrydantic::tags_v<Circle>.size() == 1);
+static_assert(schemacpp::tags_v<Circle>.size() == 1);

@@ -29,8 +29,8 @@
       "inherits": "base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "SCRYDANTIC_BUILD_BENCHMARKS": true,
-        "SCRYDANTIC_BUILD_COMPILE_FAIL_TESTS": true
+        "SCHEMACPP_BUILD_BENCHMARKS": true,
+        "SCHEMACPP_BUILD_COMPILE_FAIL_TESTS": true
       }
     },
     {
@@ -38,7 +38,7 @@
       "displayName": "Address and undefined behavior sanitizers",
       "inherits": "dev",
       "cacheVariables": {
-        "SCRYDANTIC_SANITIZER": "address-undefined"
+        "SCHEMACPP_SANITIZER": "address-undefined"
       }
     },
     {
@@ -46,7 +46,7 @@
       "displayName": "Thread sanitizer",
       "inherits": "dev",
       "cacheVariables": {
-        "SCRYDANTIC_SANITIZER": "thread"
+        "SCHEMACPP_SANITIZER": "thread"
       }
     },
     {
@@ -54,7 +54,7 @@
       "displayName": "gcov instrumentation for scripts/coverage.sh",
       "inherits": "dev",
       "cacheVariables": {
-        "SCRYDANTIC_COVERAGE": true
+        "SCHEMACPP_COVERAGE": true
       }
     }
   ],

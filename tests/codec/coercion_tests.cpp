@@ -13,11 +13,11 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <scrydantic/annotations.hpp>
-#include <scrydantic/codec.hpp>
-#include <scrydantic/decode_options.hpp>
-#include <scrydantic/error.hpp>
-#include <scrydantic/json.hpp>
+#include <schemacpp/annotations.hpp>
+#include <schemacpp/codec.hpp>
+#include <schemacpp/decode_options.hpp>
+#include <schemacpp/error.hpp>
+#include <schemacpp/json.hpp>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -25,13 +25,13 @@
 
 namespace {
 
-using scrydantic::check;
-using scrydantic::DecodeOptions;
-using scrydantic::items;
-using scrydantic::length;
-using scrydantic::multiple_of;
-using scrydantic::range;
-using scrydantic::Status;
+using schemacpp::check;
+using schemacpp::DecodeOptions;
+using schemacpp::items;
+using schemacpp::length;
+using schemacpp::multiple_of;
+using schemacpp::range;
+using schemacpp::Status;
 
 constexpr DecodeOptions scalars{.coerce_scalars = true};
 constexpr DecodeOptions structures{.coerce_structures = true};
@@ -73,13 +73,13 @@ struct Boxed {
 
 struct Untouched {
   std::string text{};
-  scrydantic::Json raw{};
+  schemacpp::Json raw{};
   Unit unit{};
   std::optional<std::string> maybe{};
 };
 
 [[nodiscard]] Status reject(std::string model_message) {
-  return std::unexpected(scrydantic::rejection(std::move(model_message)));
+  return std::unexpected(schemacpp::rejection(std::move(model_message)));
 }
 
 Status is_even(const std::int32_t& value) {
@@ -119,11 +119,11 @@ struct Address {
   std::uint32_t zip{};
 };
 
-struct[[= scrydantic::tag{"circle"}]] Circle {
+struct[[= schemacpp::tag{"circle"}]] Circle {
   double radius{};
 };
 
-struct[[= scrydantic::tag{"square"}]] Square {
+struct[[= schemacpp::tag{"square"}]] Square {
   double side{};
 };
 
@@ -161,12 +161,12 @@ struct Tree {
 // ---- Helpers -----------------------------------------------------------------
 
 // Each issue as `kind path reason`, so a failed comparison shows all three.
-[[nodiscard]] std::vector<std::string> issue_lines(const scrydantic::Error& error) {
+[[nodiscard]] std::vector<std::string> issue_lines(const schemacpp::Error& error) {
   std::vector<std::string> lines{};
   for (const auto& issue : error.issues) {
-    const std::string_view kind = scrydantic::enumerator_name(issue.kind);
+    const std::string_view kind = schemacpp::enumerator_name(issue.kind);
     lines.push_back(std::string{kind.empty() ? "an undeclared enumerator" : kind} +
-                    " " + scrydantic::json_path(issue.path) + " " + issue.reason);
+                    " " + schemacpp::json_path(issue.path) + " " + issue.reason);
   }
   return lines;
 }
@@ -177,14 +177,14 @@ using Lines = std::vector<std::string>;
 template <typename Type>
 [[nodiscard]] Lines rejection(const std::string_view text,
                               const DecodeOptions& options) {
-  const auto decoded = scrydantic::decode<Type>(text, options);
+  const auto decoded = schemacpp::decode<Type>(text, options);
   REQUIRE_FALSE(decoded);
   return issue_lines(decoded.error());
 }
 
 // The JSON string that holds `text`.
 [[nodiscard]] std::string quoted(const std::string_view text) {
-  return scrydantic::escape_json_string(text);
+  return schemacpp::escape_json_string(text);
 }
 
 // Checks that `coerced`, decoded with `options`, is what `strict` is without
@@ -193,12 +193,12 @@ template <typename Type>
 void check_alike(const std::string_view strict, const std::string_view coerced,
                  const DecodeOptions& options) {
   CAPTURE(strict, coerced);
-  const auto expected = scrydantic::decode<Type>(strict);
-  const auto decoded = scrydantic::decode<Type>(coerced, options);
+  const auto expected = schemacpp::decode<Type>(strict);
+  const auto decoded = schemacpp::decode<Type>(coerced, options);
   REQUIRE(decoded.has_value() == expected.has_value());
   if (expected) {
     // Compared as text, which tells -0 from 0 and needs no operator==.
-    CHECK(scrydantic::encode(*decoded)->text == scrydantic::encode(*expected)->text);
+    CHECK(schemacpp::encode(*decoded)->text == schemacpp::encode(*expected)->text);
   } else {
     CHECK(issue_lines(decoded.error()) == issue_lines(expected.error()));
     CHECK(decoded.error().message == expected.error().message);
@@ -241,7 +241,7 @@ template <typename Type> void check_as_literal(const std::string_view literal) {
 
 TEST_CASE("coerce_scalars accepts a string for a number, and nothing else changes") {
   constexpr std::string_view text = R"({"degrees":"21.5","label":null})";
-  const auto reading = scrydantic::decode<Reading>(text, scalars);
+  const auto reading = schemacpp::decode<Reading>(text, scalars);
   REQUIRE(reading);
   CHECK(reading->degrees == 21.5);
   CHECK(reading->unit == Unit::celsius);
@@ -251,9 +251,9 @@ TEST_CASE("coerce_scalars accepts a string for a number, and nothing else change
   // is spelled.
   constexpr std::string_view strict = "$.degrees must be a number";
   for (const auto& failed :
-       {scrydantic::decode<Reading>(text), scrydantic::decode<Reading>(text, {}),
-        scrydantic::decode<Reading>(text, DecodeOptions{}),
-        scrydantic::decode<Reading>(text, structures)}) {
+       {schemacpp::decode<Reading>(text), schemacpp::decode<Reading>(text, {}),
+        schemacpp::decode<Reading>(text, DecodeOptions{}),
+        schemacpp::decode<Reading>(text, structures)}) {
     REQUIRE_FALSE(failed);
     CHECK(failed.error().message == strict);
     CHECK(failed.error().model_message == strict);
@@ -263,7 +263,7 @@ TEST_CASE("coerce_scalars accepts a string for a number, and nothing else change
 
   // With it, a string that spells no number fails in the same words.
   const auto warm =
-      scrydantic::decode<Reading>(R"({"degrees":"warm","label":null})", scalars);
+      schemacpp::decode<Reading>(R"({"degrees":"warm","label":null})", scalars);
   REQUIRE_FALSE(warm);
   CHECK(warm.error().message == strict);
   CHECK(warm.error().model_message == strict);
@@ -271,11 +271,11 @@ TEST_CASE("coerce_scalars accepts a string for a number, and nothing else change
 
 TEST_CASE("every source of a decode takes the options") {
   constexpr std::string_view text = R"({"degrees":"21.5","label":"7"})";
-  const auto from_text = scrydantic::decode<Reading>(text, scalars);
+  const auto from_text = schemacpp::decode<Reading>(text, scalars);
   const auto from_json =
-      scrydantic::decode<Reading>(scrydantic::Json{.text = std::string{text}}, scalars);
+      schemacpp::decode<Reading>(schemacpp::Json{.text = std::string{text}}, scalars);
   const auto from_view =
-      scrydantic::decode<Reading>(*scrydantic::JsonView::parse(text), scalars);
+      schemacpp::decode<Reading>(*schemacpp::JsonView::parse(text), scalars);
   REQUIRE(from_text);
   REQUIRE(from_json);
   REQUIRE(from_view);
@@ -285,7 +285,7 @@ TEST_CASE("every source of a decode takes the options") {
   }
 
   // The text of the decode itself is JSON, whatever the options.
-  const auto bare = scrydantic::decode<double>("21.5 degrees", both);
+  const auto bare = schemacpp::decode<double>("21.5 degrees", both);
   REQUIRE_FALSE(bare);
   CHECK(issue_lines(bare.error()) ==
         Lines{"invalid_json $ is not valid JSON: unexpected text after the value at "
@@ -293,8 +293,8 @@ TEST_CASE("every source of a decode takes the options") {
 }
 
 TEST_CASE("a string that spells a boolean decodes as the boolean") {
-  const auto decoded = scrydantic::decode<Scalars>(
-      R"({"flag":"true","pair":["false","true"]})", scalars);
+  const auto decoded =
+      schemacpp::decode<Scalars>(R"({"flag":"true","pair":["false","true"]})", scalars);
   REQUIRE(decoded);
   CHECK(decoded->flag);
   CHECK(decoded->pair == std::array{false, true});
@@ -315,7 +315,7 @@ TEST_CASE("a string that spells a boolean decodes as the boolean") {
 }
 
 TEST_CASE("a string that spells an integer decodes as the integer") {
-  const auto decoded = scrydantic::decode<Scalars>(
+  const auto decoded = schemacpp::decode<Scalars>(
       R"({"count":"65535","huge":"18446744073709551615","list":["1","-2",3],)"
       R"("maybe":"-7","size":"4294967295","small":"-32768","whole":"5",)"
       R"("wide":"-9223372036854775808"})",
@@ -343,7 +343,7 @@ TEST_CASE("a string that spells an integer decodes as the integer") {
     check_as_literal<std::uint64_t>(literal);
   }
 
-  CHECK(*scrydantic::decode<std::int16_t>(R"("300")", scalars) == 300);
+  CHECK(*schemacpp::decode<std::int16_t>(R"("300")", scalars) == 300);
   CHECK(rejection<std::int16_t>(R"("70000")", scalars) ==
         Lines{"out_of_range $ must be at most 32767"});
   CHECK(rejection<std::uint32_t>(R"("-1")", scalars) ==
@@ -365,7 +365,7 @@ TEST_CASE("a string that spells an integer decodes as the integer") {
 
 TEST_CASE("a string that spells a number decodes as a floating-point number") {
   const auto decoded =
-      scrydantic::decode<Scalars>(R"({"amount":"21.5","ratio":"-1e-3"})", scalars);
+      schemacpp::decode<Scalars>(R"({"amount":"21.5","ratio":"-1e-3"})", scalars);
   REQUIRE(decoded);
   CHECK(decoded->amount == 21.5);
   CHECK(decoded->ratio == -1e-3F);
@@ -398,14 +398,13 @@ TEST_CASE("a string that spells a number decodes as a floating-point number") {
 
 TEST_CASE("scalars are coerced through an optional and an indirect") {
   const auto decoded =
-      scrydantic::decode<Boxed>(R"({"flag":"true","value":"2.5"})", scalars);
+      schemacpp::decode<Boxed>(R"({"flag":"true","value":"2.5"})", scalars);
   REQUIRE(decoded);
   CHECK(*decoded->value == 2.5);
   REQUIRE(decoded->flag);
   CHECK(**decoded->flag);
 
-  const auto absent =
-      scrydantic::decode<Boxed>(R"({"flag":null,"value":"0"})", scalars);
+  const auto absent = schemacpp::decode<Boxed>(R"({"flag":null,"value":"0"})", scalars);
   REQUIRE(absent);
   CHECK_FALSE(absent->flag);
 
@@ -415,7 +414,7 @@ TEST_CASE("scalars are coerced through an optional and an indirect") {
 }
 
 TEST_CASE("a coerced value meets its member's constraints and validators") {
-  const auto decoded = scrydantic::decode<Limited>(
+  const auto decoded = schemacpp::decode<Limited>(
       R"({"age":"150","even":"4","level":"10","maybe":"1","quarter":"0.75",)"
       R"("share":"1","step":"-10"})",
       scalars);
@@ -490,13 +489,13 @@ TEST_CASE("a coerced number is checked as the parser read it, then as converted"
         Lines{"violated_constraint $.even must be a multiple of 2"});
 }
 
-struct[[= scrydantic::transparent]] Percentage {
+struct[[= schemacpp::transparent]] Percentage {
   [[= range{.exclusive_max = 1.0f}]] float value{};
 };
 
 struct Quantities {
   [[= range{.max = 9007199254740992.0}]] std::optional<std::indirect<double>> limit{};
-  [[ = scrydantic::default_on_error, = multiple_of{2} ]] double even = 10;
+  [[ = schemacpp::default_on_error, = multiple_of{2} ]] double even = 10;
   std::vector<Percentage> parts{};
 };
 
@@ -507,13 +506,13 @@ TEST_CASE("constrained scalars finish their checks before a sibling reuses stora
       quoted(R"({"limit":"7","even":"9007199254740993","parts":["0.25","0.5"]})");
   const auto text =
       quoted("[" + row + R"(,{"limit":null,"even":"4","parts":["0.75"]}])");
-  const auto view = scrydantic::JsonView::parse(text);
+  const auto view = schemacpp::JsonView::parse(text);
   REQUIRE(view);
   const auto check = [](const auto& source) {
     Lines recovered;
-    const auto rows = scrydantic::decode<std::vector<Quantities>>(
+    const auto rows = schemacpp::decode<std::vector<Quantities>>(
         source, both,
-        [&](const scrydantic::Error& error) { recovered = issue_lines(error); });
+        [&](const schemacpp::Error& error) { recovered = issue_lines(error); });
     REQUIRE(rows);
     REQUIRE(rows->size() == 2);
     REQUIRE(rows->front().limit);
@@ -546,7 +545,7 @@ TEST_CASE("a wrapped quoted number preserves the original constraint diagnostic"
 // ---- What is never converted -------------------------------------------------
 
 TEST_CASE("a string is never reinterpreted where a string is wanted") {
-  const auto decoded = scrydantic::decode<Untouched>(
+  const auto decoded = schemacpp::decode<Untouched>(
       R"({"maybe":"null","raw":"[1, 2]","text":"5","unit":"fahrenheit"})", both);
   REQUIRE(decoded);
   CHECK(decoded->maybe == "null");
@@ -556,7 +555,7 @@ TEST_CASE("a string is never reinterpreted where a string is wanted") {
 
   for (const std::string_view text : {"true", "5", "1.5", "null", "", "[1]", "{}"}) {
     CAPTURE(text);
-    const auto kept = scrydantic::decode<std::string>(quoted(text), both);
+    const auto kept = schemacpp::decode<std::string>(quoted(text), both);
     REQUIRE(kept);
     CHECK(*kept == text);
   }
@@ -607,7 +606,7 @@ TEST_CASE("each option coerces only what it names") {
         Lines{"wrong_type $.list must be an array"});
   CHECK(rejection<Scalars>(text, structures) ==
         Lines{"wrong_type $.whole must be an integer"});
-  const auto decoded = scrydantic::decode<Scalars>(text, both);
+  const auto decoded = schemacpp::decode<Scalars>(text, both);
   REQUIRE(decoded);
   CHECK(decoded->list == std::vector<std::int32_t>{1, 2});
   CHECK(decoded->whole == 5);
@@ -617,7 +616,7 @@ TEST_CASE("each option coerces only what it names") {
   constexpr std::string_view nested = R"({"list":"[\"1\",2]"})";
   CHECK(rejection<Scalars>(nested, structures) ==
         Lines{"wrong_type $.list[0] must be an integer"});
-  const auto inner = scrydantic::decode<Scalars>(nested, both);
+  const auto inner = schemacpp::decode<Scalars>(nested, both);
   REQUIRE(inner);
   CHECK(inner->list == std::vector<std::int32_t>{1, 2});
 }
@@ -625,7 +624,7 @@ TEST_CASE("each option coerces only what it names") {
 // ---- Structures --------------------------------------------------------------
 
 TEST_CASE("coerce_structures accepts a string for an object or an array") {
-  const auto decoded = scrydantic::decode<Customer>(
+  const auto decoded = schemacpp::decode<Customer>(
       R"({"boxed":"{\"city\":\"Rome\",\"zip\":7}",)"
       R"("flags":"[true,false]",)"
       R"("home":"{\"city\":\"Oslo\",\"zip\":150}",)"
@@ -657,11 +656,11 @@ TEST_CASE("coerce_structures accepts a string for an object or an array") {
 
   // The root is a value like any other.
   const auto list =
-      scrydantic::decode<std::vector<std::int32_t>>(R"("[1,2]")", structures);
+      schemacpp::decode<std::vector<std::int32_t>>(R"("[1,2]")", structures);
   REQUIRE(list);
   CHECK(*list == std::vector<std::int32_t>{1, 2});
-  const auto shape = scrydantic::decode<Shape>(
-      R"("{\"radius\":1.5,\"type\":\"circle\"}")", structures);
+  const auto shape =
+      schemacpp::decode<Shape>(R"("{\"radius\":1.5,\"type\":\"circle\"}")", structures);
   REQUIRE(shape);
   CHECK(std::get<Circle>(*shape).radius == 1.5);
 
@@ -729,7 +728,7 @@ TEST_CASE("a string that does not hold the structure is a value of the wrong typ
 }
 
 TEST_CASE("a structure inside a coerced structure may be a string too") {
-  const auto decoded = scrydantic::decode<Customer>(
+  const auto decoded = schemacpp::decode<Customer>(
       R"({"home":"{\"city\":\"Oslo\"}","others":"[\"{\\\"city\\\":\\\"Lima\\\"}\"]"})",
       structures);
   REQUIRE(decoded);
@@ -754,7 +753,7 @@ TEST_CASE("a coerced value is read while the ones around it are still being read
     others += quoted(R"({"city":"city )" + number + R"(","zip":")" + number + R"("})");
   }
   others += "]";
-  const auto decoded = scrydantic::decode<Customer>(
+  const auto decoded = schemacpp::decode<Customer>(
       R"({"home":)" + quoted(R"({"city":"Oslo","zip":"7"})") + R"(,"others":)" +
           quoted(others) + R"(,"scores":["1","2"],"tags":["a"],"work":)" +
           quoted(R"({"city":"Lima","zip":"8"})") + "}",
@@ -776,13 +775,13 @@ TEST_CASE("a coerced value is read while the ones around it are still being read
 
 TEST_CASE("issues inside a coerced structure count toward max_issues") {
   std::string elements{};
-  for (std::size_t index = 0; index < 2 * scrydantic::max_issues; ++index) {
+  for (std::size_t index = 0; index < 2 * schemacpp::max_issues; ++index) {
     elements += index == 0 ? "null" : ",null";
   }
-  const auto decoded = scrydantic::decode<Scalars>(
+  const auto decoded = schemacpp::decode<Scalars>(
       R"({"list":")" + ("[" + elements + "]\"}"), structures);
   REQUIRE_FALSE(decoded);
-  REQUIRE(decoded.error().issues.size() == scrydantic::max_issues);
+  REQUIRE(decoded.error().issues.size() == schemacpp::max_issues);
   CHECK(issue_lines(decoded.error()).back() ==
         "wrong_type $.list[63] must be an integer");
   CHECK(decoded.error().message.ends_with(
@@ -792,16 +791,16 @@ TEST_CASE("issues inside a coerced structure count toward max_issues") {
 // ---- The nesting limit -------------------------------------------------------
 
 TEST_CASE("the text of a coerced structure counts toward the nesting limit") {
-  static_assert(scrydantic::max_json_depth == 256);
+  static_assert(schemacpp::max_json_depth == 256);
 
   // At the root nothing is open around the string, so its text may nest as deep
   // as any text.
-  const auto root = scrydantic::decode<Tree>(quoted(tree_text(128)), structures);
+  const auto root = schemacpp::decode<Tree>(quoted(tree_text(128)), structures);
   REQUIRE(root);
   CHECK(levels_of(*root) == 128);
 
   // Inside one array, one level less.
-  const auto element = scrydantic::decode<std::vector<Tree>>(
+  const auto element = schemacpp::decode<std::vector<Tree>>(
       "[" + quoted(tree_text(127)) + "]", structures);
   REQUIRE(element);
   CHECK(levels_of(element->front()) == 127);
@@ -809,14 +808,14 @@ TEST_CASE("the text of a coerced structure counts toward the nesting limit") {
         Lines{"wrong_type $[0] must be an object"});
 
   // Inside an object and its array, exactly the limit and one past it.
-  const auto child = scrydantic::decode<Tree>(
+  const auto child = schemacpp::decode<Tree>(
       R"({"kids":[)" + quoted(tree_text(127)) + "]}", structures);
   REQUIRE(child);
   CHECK(levels_of(*child) == 128);
   CHECK(rejection<Tree>(
             R"({"kids":[{"kids":)" + quoted("[" + tree_text(127) + "]") + "}]}",
             structures) == Lines{"wrong_type $.kids[0].kids must be an array"});
-  const auto grandchild = scrydantic::decode<Tree>(
+  const auto grandchild = schemacpp::decode<Tree>(
       R"({"kids":[{"kids":)" + quoted("[" + tree_text(126) + "]") + "}]}", structures);
   REQUIRE(grandchild);
   CHECK(levels_of(*grandchild) == 128);
@@ -832,7 +831,7 @@ TEST_CASE("text inside text adds to the same nesting limit") {
   };
   // One object, one array and its object, then an array of `levels` Trees:
   // 4 + 2 * levels deep.
-  const auto within = scrydantic::decode<Tree>(chained(126), structures);
+  const auto within = schemacpp::decode<Tree>(chained(126), structures);
   REQUIRE(within);
   CHECK(levels_of(*within) == 128);
   CHECK(rejection<Tree>(chained(127), structures) ==
@@ -841,17 +840,17 @@ TEST_CASE("text inside text adds to the same nesting limit") {
 
 TEST_CASE("coerce_structures reads a map from a string that spells an object") {
   using Counts = std::map<std::string, int>;
-  const scrydantic::DecodeOptions options{.coerce_structures = true};
+  const schemacpp::DecodeOptions options{.coerce_structures = true};
 
-  const auto counts = scrydantic::decode<Counts>(R"("{\"a\":1,\"b\":2}")", options);
+  const auto counts = schemacpp::decode<Counts>(R"("{\"a\":1,\"b\":2}")", options);
   REQUIRE(counts);
   CHECK(*counts == Counts{{"a", 1}, {"b", 2}});
 
-  const auto inner = scrydantic::decode<Counts>(R"("{\"a\":\"x\"}")", options);
+  const auto inner = schemacpp::decode<Counts>(R"("{\"a\":\"x\"}")", options);
   REQUIRE_FALSE(inner);
   CHECK(inner.error().model_message == "$.a must be an integer");
 
-  const auto strict = scrydantic::decode<Counts>(R"("{\"a\":1}")");
+  const auto strict = schemacpp::decode<Counts>(R"("{\"a\":1}")");
   REQUIRE_FALSE(strict);
   CHECK(strict.error().model_message == "$ must be an object");
 }
@@ -862,35 +861,34 @@ TEST_CASE("duplicate rejection applies when a string becomes a structure") {
   using Counts = std::map<std::string, int>;
   using Alternative = std::variant<int, Counts>;
   const auto text = quoted(R"({"count":0,"\u0063ount":2})");
-  const auto accepted = scrydantic::decode<Counts>(text, structures);
+  const auto accepted = schemacpp::decode<Counts>(text, structures);
   REQUIRE(accepted);
   CHECK(accepted->at("count") == 2);
   const auto check = [](const auto& result) {
     REQUIRE_FALSE(result);
     CHECK_FALSE(result.error().location);
     REQUIRE(result.error().issues.size() == 1);
-    CHECK(result.error().issues.front().kind == scrydantic::IssueKind::invalid_json);
+    CHECK(result.error().issues.front().kind == schemacpp::IssueKind::invalid_json);
     CHECK(result.error().message.contains(R"(duplicate key "count")"));
   };
-  check(scrydantic::decode<Counts>(text, unique));
-  check(scrydantic::decode<Alternative>(text, unique));
-  check(scrydantic::decode<std::vector<Counts>>(quoted(R"([{"count":0,"count":1}])"),
-                                                unique));
-  CHECK(scrydantic::decode<std::string>(text, unique));
+  check(schemacpp::decode<Counts>(text, unique));
+  check(schemacpp::decode<Alternative>(text, unique));
+  check(schemacpp::decode<std::vector<Counts>>(quoted(R"([{"count":0,"count":1}])"),
+                                               unique));
+  CHECK(schemacpp::decode<std::string>(text, unique));
 
   struct Request {
-    [[= scrydantic::default_on_error]] Counts data{};
+    [[= schemacpp::default_on_error]] Counts data{};
   };
-  const auto recovered =
-      scrydantic::decode<Request>(R"({"data":)" + text + "}", unique);
+  const auto recovered = schemacpp::decode<Request>(R"({"data":)" + text + "}", unique);
   check(recovered);
-  CHECK(scrydantic::json_path(recovered.error().issues.front().path) == "$.data");
+  CHECK(schemacpp::json_path(recovered.error().issues.front().path) == "$.data");
 }
 
 TEST_CASE("a Json member inside a coerced structure keeps its source text") {
   constexpr std::string_view inner =
       R"({"raw": { "z" : 1.50 , "a" : 123456789012345678901234567890 } })";
-  const auto decoded = scrydantic::decode<Untouched>(quoted(inner), structures);
+  const auto decoded = schemacpp::decode<Untouched>(quoted(inner), structures);
   REQUIRE(decoded);
   CHECK(decoded->raw.text ==
         R"({ "z" : 1.50 , "a" : 123456789012345678901234567890 })");

@@ -1,5 +1,5 @@
-// EXPECT: scrydantic::literal requires a string, integer or bool
-#include <scrydantic/codec.hpp>
+// EXPECT: schemacpp::literal requires a string, integer or bool
+#include <schemacpp/codec.hpp>
 
-using Invalid = scrydantic::literal<1.5>;
-static_assert(!scrydantic::schema_v<Invalid>.empty());
+using Invalid = schemacpp::literal<1.5>;
+static_assert(!schemacpp::schema_v<Invalid>.empty());

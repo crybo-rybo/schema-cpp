@@ -10,11 +10,11 @@
 #include <expected>
 #include <memory>
 #include <optional>
-#include <scrydantic/annotations.hpp>
-#include <scrydantic/codec.hpp>
-#include <scrydantic/diagnostics.hpp>
-#include <scrydantic/error.hpp>
-#include <scrydantic/json.hpp>
+#include <schemacpp/annotations.hpp>
+#include <schemacpp/codec.hpp>
+#include <schemacpp/diagnostics.hpp>
+#include <schemacpp/error.hpp>
+#include <schemacpp/json.hpp>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -23,8 +23,8 @@
 
 namespace {
 
-using scrydantic::check;
-using scrydantic::Status;
+using schemacpp::check;
+using schemacpp::Status;
 
 // How many times each counting validator has run.
 struct Calls {
@@ -39,7 +39,7 @@ Calls calls{};
 
 [[nodiscard]] Status reject(std::string model_message, std::string host_message = {}) {
   return std::unexpected(
-      scrydantic::rejection(std::move(model_message), std::move(host_message)));
+      schemacpp::rejection(std::move(model_message), std::move(host_message)));
 }
 
 Status is_even(const std::int32_t& value) noexcept {
@@ -59,7 +59,7 @@ Status is_known_city(const std::string& city) {
 Status is_listed_city(const std::string& city) {
   return city == "Oslo" || city == "Lima"
              ? Status{}
-             : std::unexpected(scrydantic::tool_error(
+             : std::unexpected(schemacpp::tool_error(
                    "must be a known city",
                    "names " + city + ", which the gazetteer lacks"));
 }
@@ -67,20 +67,20 @@ Status is_listed_city(const std::string& city) {
 // A rejection with text for the host alone.
 Status is_not_banned(const std::string& name) {
   return name != "mallory" ? Status{}
-                           : std::unexpected(scrydantic::Error{
+                           : std::unexpected(schemacpp::Error{
                                  .message = "is on the internal ban list"});
 }
 
 // A rejection with no text at all.
 Status is_not_reserved(const std::string& name) {
-  return name != "root" ? Status{} : std::unexpected(scrydantic::Error{});
+  return name != "root" ? Status{} : std::unexpected(schemacpp::Error{});
 }
 
 // A rejection with text for the model alone, which the host is told too.
 Status is_not_shouted(const std::string& text) {
   return text.find('!') == std::string::npos
              ? Status{}
-             : std::unexpected(scrydantic::Error{.model_message = "must not shout"});
+             : std::unexpected(schemacpp::Error{.model_message = "must not shout"});
 }
 
 Status is_nonempty(const std::string& text) {
@@ -116,7 +116,7 @@ Status is_ordered(const Interval& interval) {
 
 struct Trip {
   [[= check<&is_known_city>]] std::string from;
-  [[ = scrydantic::length{.max = 4}, = check<&is_known_city> ]] std::string to;
+  [[ = schemacpp::length{.max = 4}, = check<&is_known_city> ]] std::string to;
   [[= check<&is_even>]] std::optional<std::int32_t> passengers;
 };
 
@@ -127,7 +127,7 @@ struct Route {
 
 // A renamed member's validator is reported under its wire name.
 struct Seating {
-  [[ = scrydantic::name{"seat_count"}, = check<&is_even> ]] std::int32_t seats{};
+  [[ = schemacpp::name{"seat_count"}, = check<&is_even> ]] std::int32_t seats{};
 };
 
 struct Account {
@@ -137,7 +137,7 @@ struct Account {
 
 struct Title {
   [[
-    = scrydantic::length{.max = 16}, = check<&is_nonempty>, = check<&is_capitalized>
+    = schemacpp::length{.max = 16}, = check<&is_nonempty>, = check<&is_capitalized>
   ]] std::string text;
 };
 
@@ -147,11 +147,11 @@ struct Schedule {
   [[= check<&is_even>]] std::int32_t slots = 3;
 };
 
-struct[[= scrydantic::tag{"span"}]] Span {
+struct[[= schemacpp::tag{"span"}]] Span {
   Interval interval;
 };
 
-struct[[= scrydantic::tag{"point"}]] Point {
+struct[[= schemacpp::tag{"point"}]] Point {
   [[= check<&is_even>]] std::int32_t at{};
 };
 
@@ -190,17 +190,17 @@ Status is_sorted(const Tree& tree) {
 }
 
 template <typename Type>
-[[nodiscard]] scrydantic::Result<Type> decode_text(const std::string_view text) {
-  return scrydantic::decode<Type>(scrydantic::Json{.text = std::string{text}});
+[[nodiscard]] schemacpp::Result<Type> decode_text(const std::string_view text) {
+  return schemacpp::decode<Type>(schemacpp::Json{.text = std::string{text}});
 }
 
 // Each issue as `kind path reason`, so a failed comparison shows all three.
-[[nodiscard]] std::vector<std::string> issue_lines(const scrydantic::Error& error) {
+[[nodiscard]] std::vector<std::string> issue_lines(const schemacpp::Error& error) {
   std::vector<std::string> lines{};
   for (const auto& issue : error.issues) {
-    const std::string_view kind = scrydantic::enumerator_name(issue.kind);
+    const std::string_view kind = schemacpp::enumerator_name(issue.kind);
     lines.push_back(std::string{kind.empty() ? "an undeclared enumerator" : kind} +
-                    " " + scrydantic::json_path(issue.path) + " " + issue.reason);
+                    " " + schemacpp::json_path(issue.path) + " " + issue.reason);
   }
   return lines;
 }
@@ -211,7 +211,7 @@ template <typename Type>
 // value's destructor then frees, and reports -Wfree-nonheap-object. Any
 // std::expected whose value owns memory draws it so.
 template <typename Type>
-[[nodiscard]] scrydantic::Error rejection(const std::string_view text) {
+[[nodiscard]] schemacpp::Error rejection(const std::string_view text) {
   const auto decoded = decode_text<Type>(text);
   REQUIRE_FALSE(decoded);
   return decoded.error();
@@ -220,7 +220,7 @@ template <typename Type>
 } // namespace
 
 // A validator adds nothing to the schema: it is no part of the contract.
-static_assert(scrydantic::schema_v<Trip> ==
+static_assert(schemacpp::schema_v<Trip> ==
               R"({"additionalProperties":false,"properties":{"from":{"type":"string"},)"
               R"("passengers":{"anyOf":[{"type":"integer"},{"type":"null"}]},)"
               R"("to":{"maxLength":4,"type":"string"}},)"
@@ -235,9 +235,9 @@ TEST_CASE("a field validator's rejection is an issue in the model's words") {
                                   "failed_check $.passengers must be even",
                               });
   CHECK(error.issues.front() ==
-        scrydantic::Issue{.kind = scrydantic::IssueKind::failed_check,
-                          .path = {"from"},
-                          .reason = "must be a known city"});
+        schemacpp::Issue{.kind = schemacpp::IssueKind::failed_check,
+                         .path = {"from"},
+                         .reason = "must be a known city"});
   // The host is told the validator's own text, and the model only its words.
   CHECK(error.model_message == "$.from must be a known city\n"
                                "$.passengers must be even");
@@ -325,8 +325,8 @@ TEST_CASE("a field validator sees only a decoded value from the input") {
   CHECK(calls.even == 0);
 
   // Encoding checks nothing, verbatim or canonical.
-  CHECK(scrydantic::encode(Trip{.from = "Atlantis", .to = "Mu", .passengers = 5}));
-  CHECK(scrydantic::encode_verbatim(
+  CHECK(schemacpp::encode(Trip{.from = "Atlantis", .to = "Mu", .passengers = 5}));
+  CHECK(schemacpp::encode_verbatim(
       Trip{.from = "Atlantis", .to = "Mu", .passengers = 5}));
   CHECK(calls.even == 0);
 }
@@ -387,27 +387,27 @@ TEST_CASE("validator issues sit among the others, and count toward max_issues") 
   text.append("]}");
   calls = {};
   const auto many = rejection<Evens>(text);
-  CHECK(many.issues.size() == scrydantic::max_issues);
-  CHECK(calls.even == scrydantic::max_issues + 1);
+  CHECK(many.issues.size() == schemacpp::max_issues);
+  CHECK(calls.even == schemacpp::max_issues + 1);
   CHECK(many.message.ends_with("$.points[63].at must be even\n"
                                "further issues past the first 64 were not reported"));
   CHECK(many.model_message == many.message);
 }
 
 // The wire names of validated types are the codec's own.
-static_assert(scrydantic::keys_v<Seating>.size() == 1 &&
-              scrydantic::keys_v<Seating>[0] == "seat_count");
-static_assert(scrydantic::tags_v<Moment>.size() == 2 &&
-              scrydantic::tags_v<Moment>[0] == "span" &&
-              scrydantic::tags_v<Moment>[1] == "point");
+static_assert(schemacpp::keys_v<Seating>.size() == 1 &&
+              schemacpp::keys_v<Seating>[0] == "seat_count");
+static_assert(schemacpp::tags_v<Moment>.size() == 2 &&
+              schemacpp::tags_v<Moment>[0] == "span" &&
+              schemacpp::tags_v<Moment>[1] == "point");
 
 TEST_CASE("a renamed member's validator issue is at its wire name") {
   calls = {};
   CHECK(decode_text<Seating>(R"({"seat_count":4})"));
   CHECK(rejection<Seating>(R"({"seat_count":3})").issues ==
-        std::vector<scrydantic::Issue>{{.kind = scrydantic::IssueKind::failed_check,
-                                        .path = {"seat_count"},
-                                        .reason = "must be even"}});
+        std::vector<schemacpp::Issue>{{.kind = schemacpp::IssueKind::failed_check,
+                                       .path = {"seat_count"},
+                                       .reason = "must be even"}});
   CHECK(calls.even == 2);
 }
 
@@ -502,61 +502,61 @@ struct HoldsTwice {
 } // namespace
 
 static_assert(
-    mentions(scrydantic::supported_value_diagnostic<ByValue>(),
-             "ByValue::value: carries scrydantic::check<&{anonymous}::by_value>, "
-             "whose validator is std::expected<void, scrydantic::Error>(int); "
-             "a validator here takes const int& and returns scrydantic::Status"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<ReturnsBool>(),
+    mentions(schemacpp::supported_value_diagnostic<ByValue>(),
+             "ByValue::value: carries schemacpp::check<&{anonymous}::by_value>, "
+             "whose validator is std::expected<void, schemacpp::Error>(int); "
+             "a validator here takes const int& and returns schemacpp::Status"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<ReturnsBool>(),
                        "ReturnsBool::value: carries "
-                       "scrydantic::check<&{anonymous}::returns_bool>, whose validator "
+                       "schemacpp::check<&{anonymous}::returns_bool>, whose validator "
                        "is bool(const int&)"));
 // An optional member's validator takes its value, as its constraints bound it.
-static_assert(mentions(scrydantic::supported_value_diagnostic<OfOptional>(),
+static_assert(mentions(schemacpp::supported_value_diagnostic<OfOptional>(),
                        "; a validator here takes const int& and returns "
-                       "scrydantic::Status"));
+                       "schemacpp::Status"));
 static_assert(
-    mentions(scrydantic::supported_value_diagnostic<WrongType>(),
-             "WrongType::value: carries scrydantic::check<&{anonymous}::of_text>"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<NotAFunction>(),
-                       "NotAFunction::value: carries scrydantic::check<42>, whose "
+    mentions(schemacpp::supported_value_diagnostic<WrongType>(),
+             "WrongType::value: carries schemacpp::check<&{anonymous}::of_text>"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<NotAFunction>(),
+                       "NotAFunction::value: carries schemacpp::check<42>, whose "
                        "argument is not a pointer to a function"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<NullValidator>(),
-                       "NullValidator::value: carries a scrydantic::check of a null "
+static_assert(mentions(schemacpp::supported_value_diagnostic<NullValidator>(),
+                       "NullValidator::value: carries a schemacpp::check of a null "
                        "function pointer"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<Twice>(),
-                       "Twice::value: carries scrydantic::check<&{anonymous}::is_even> "
+static_assert(mentions(schemacpp::supported_value_diagnostic<Twice>(),
+                       "Twice::value: carries schemacpp::check<&{anonymous}::is_even> "
                        "twice"));
 static_assert(
-    mentions(scrydantic::supported_value_diagnostic<ClassOfInt>(),
-             "ClassOfInt carries scrydantic::check<&{anonymous}::is_even>, whose "
-             "validator is std::expected<void, scrydantic::Error>(const int&) "
+    mentions(schemacpp::supported_value_diagnostic<ClassOfInt>(),
+             "ClassOfInt carries schemacpp::check<&{anonymous}::is_even>, whose "
+             "validator is std::expected<void, schemacpp::Error>(const int&) "
              "noexcept; a validator here takes const {anonymous}::ClassOfInt& "
-             "and returns scrydantic::Status"));
-static_assert(mentions(scrydantic::supported_value_diagnostic<HoldsTwice>(),
-                       "HoldsTwice::nested.value: carries scrydantic::check<"));
+             "and returns schemacpp::Status"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<HoldsTwice>(),
+                       "HoldsTwice::nested.value: carries schemacpp::check<"));
 // The validators these tests use are accepted, noexcept or not.
-static_assert(scrydantic::supported_value_diagnostic<Trip>().empty());
-static_assert(scrydantic::supported_value_diagnostic<Schedule>().empty());
+static_assert(schemacpp::supported_value_diagnostic<Trip>().empty());
+static_assert(schemacpp::supported_value_diagnostic<Schedule>().empty());
 // Each family's public diagnostic gives the validator's problem as its concept
 // rejects it, and none for the validated types these tests decode.
-static_assert(!scrydantic::Encodable<ByValue>);
+static_assert(!schemacpp::Encodable<ByValue>);
 static_assert(
-    mentions(scrydantic::encodable_diagnostic<ByValue>(),
-             "does not satisfy scrydantic::Encodable: {anonymous}::ByValue::value: "
-             "carries scrydantic::check<&{anonymous}::by_value>"));
-static_assert(!scrydantic::Decodable<ByValue>);
+    mentions(schemacpp::encodable_diagnostic<ByValue>(),
+             "does not satisfy schemacpp::Encodable: {anonymous}::ByValue::value: "
+             "carries schemacpp::check<&{anonymous}::by_value>"));
+static_assert(!schemacpp::Decodable<ByValue>);
 static_assert(
-    mentions(scrydantic::decodable_diagnostic<ByValue>(),
-             "does not satisfy scrydantic::Decodable: {anonymous}::ByValue::value: "
-             "carries scrydantic::check<&{anonymous}::by_value>"));
-static_assert(!scrydantic::ToolArguments<ByValue>);
+    mentions(schemacpp::decodable_diagnostic<ByValue>(),
+             "does not satisfy schemacpp::Decodable: {anonymous}::ByValue::value: "
+             "carries schemacpp::check<&{anonymous}::by_value>"));
+static_assert(!schemacpp::ToolArguments<ByValue>);
 static_assert(
-    mentions(scrydantic::tool_arguments_diagnostic<ByValue>(),
-             "does not satisfy scrydantic::ToolArguments: {anonymous}::ByValue::value: "
-             "carries scrydantic::check<&{anonymous}::by_value>"));
-static_assert(scrydantic::Encodable<Trip> &&
-              scrydantic::encodable_diagnostic<Trip>().empty());
-static_assert(scrydantic::Decodable<Trip> &&
-              scrydantic::decodable_diagnostic<Trip>().empty());
-static_assert(scrydantic::ToolArguments<Trip> &&
-              scrydantic::tool_arguments_diagnostic<Trip>().empty());
+    mentions(schemacpp::tool_arguments_diagnostic<ByValue>(),
+             "does not satisfy schemacpp::ToolArguments: {anonymous}::ByValue::value: "
+             "carries schemacpp::check<&{anonymous}::by_value>"));
+static_assert(schemacpp::Encodable<Trip> &&
+              schemacpp::encodable_diagnostic<Trip>().empty());
+static_assert(schemacpp::Decodable<Trip> &&
+              schemacpp::decodable_diagnostic<Trip>().empty());
+static_assert(schemacpp::ToolArguments<Trip> &&
+              schemacpp::tool_arguments_diagnostic<Trip>().empty());

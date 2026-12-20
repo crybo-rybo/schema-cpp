@@ -11,8 +11,8 @@
 #include <limits>
 #include <map>
 #include <memory>
-#include <scrydantic/detail/constraints.hpp>
-#include <scrydantic/scrydantic.hpp>
+#include <schemacpp/detail/constraints.hpp>
+#include <schemacpp/schemacpp.hpp>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -22,10 +22,10 @@
 namespace ranged_tools {
 
 struct Ranged {
-  [[= scrydantic::range{.min = 0, .max = 10}]] int v;
+  [[= schemacpp::range{.min = 0, .max = 10}]] int v;
 };
 
-[[= scrydantic::tool{"Out of range"}]] inline Ranged bad() { return Ranged{.v = 99}; }
+[[= schemacpp::tool{"Out of range"}]] inline Ranged bad() { return Ranged{.v = 99}; }
 
 } // namespace ranged_tools
 
@@ -33,26 +33,26 @@ namespace checked_results {
 
 using ranged_tools::Ranged;
 
-inline scrydantic::Status is_known_city(const std::string& city) {
+inline schemacpp::Status is_known_city(const std::string& city) {
   if (city == "Oslo" || city == "Lima") {
     return {};
   }
   return std::unexpected(
-      scrydantic::rejection("must be a known city", "has no row in cities"));
+      schemacpp::rejection("must be a known city", "has no row in cities"));
 }
 
 struct Booking;
-scrydantic::Status has_room(const Booking& booking);
+schemacpp::Status has_room(const Booking& booking);
 
-struct[[= scrydantic::check<&has_room>]] Booking {
-  [[= scrydantic::check<&is_known_city>]] std::string city;
-  [[= scrydantic::range{.min = 1, .max = 8}]] std::int32_t guests{};
-  [[= scrydantic::length{.max = 5}]] std::string note{};
+struct[[= schemacpp::check<&has_room>]] Booking {
+  [[= schemacpp::check<&is_known_city>]] std::string city;
+  [[= schemacpp::range{.min = 1, .max = 8}]] std::int32_t guests{};
+  [[= schemacpp::length{.max = 5}]] std::string note{};
 };
 
-inline scrydantic::Status has_room(const Booking& booking) {
+inline schemacpp::Status has_room(const Booking& booking) {
   if (booking.city == "Lima" && booking.guests > 4) {
-    return std::unexpected(scrydantic::Error{.message = "hotel 17 is full"});
+    return std::unexpected(schemacpp::Error{.message = "hotel 17 is full"});
   }
   return {};
 }
@@ -62,24 +62,24 @@ struct Query {
   std::int32_t guests{};
 };
 
-[[= scrydantic::tool{"Echo a value"}]] inline Ranged echo(int v) {
+[[= schemacpp::tool{"Echo a value"}]] inline Ranged echo(int v) {
   return Ranged{.v = v};
 }
 
-[[= scrydantic::tool{"Book a stay"}]] inline Booking book(Query query) {
+[[= schemacpp::tool{"Book a stay"}]] inline Booking book(Query query) {
   return Booking{.city = std::move(query.city), .guests = query.guests, .note = ""};
 }
 
 // A Result's value is checked as a plain return is; its error is the tool's own.
-[[= scrydantic::tool{"Find a stay"}]] inline scrydantic::Result<Booking>
+[[= schemacpp::tool{"Find a stay"}]] inline schemacpp::Result<Booking>
     find(std::string city, std::int32_t guests) {
   if (city.empty()) {
-    return std::unexpected(scrydantic::tool_error("name a city"));
+    return std::unexpected(schemacpp::tool_error("name a city"));
   }
   return Booking{.city = std::move(city), .guests = guests, .note = "found it"};
 }
 
-[[= scrydantic::tool{"List some values"}]] inline std::vector<Ranged>
+[[= schemacpp::tool{"List some values"}]] inline std::vector<Ranged>
     list(std::vector<int> values) {
   std::vector<Ranged> listed{};
   for (const int value : values) {
@@ -88,24 +88,24 @@ struct Query {
   return listed;
 }
 
-[[= scrydantic::tool{"File a value under a key"}]] inline std::map<std::string, Ranged>
+[[= schemacpp::tool{"File a value under a key"}]] inline std::map<std::string, Ranged>
     keyed(std::string key, int v) {
   return {{std::move(key), Ranged{.v = v}}};
 }
 
 // What neither a constraint nor encoding allows: the constraint is found first.
 struct Reading {
-  [[= scrydantic::range{.min = 0.0}]] double level{};
+  [[= schemacpp::range{.min = 0.0}]] double level{};
   double drift{};
 };
 
-[[= scrydantic::tool{"Take a reading"}]] inline Reading measure(double level) {
+[[= schemacpp::tool{"Take a reading"}]] inline Reading measure(double level) {
   return Reading{.level = level, .drift = std::numeric_limits<double>::quiet_NaN()};
 }
 
 class Desk {
 public:
-  [[= scrydantic::tool{"Count the stays booked"}]] Ranged booked() {
+  [[= schemacpp::tool{"Count the stays booked"}]] Ranged booked() {
     return Ranged{.v = ++count_};
   }
 
@@ -121,7 +121,7 @@ struct Caller {
   std::string user{};
 };
 
-[[= scrydantic::tool{"Echo a value to its caller"}]] inline ranged_tools::Ranged
+[[= schemacpp::tool{"Echo a value to its caller"}]] inline ranged_tools::Ranged
     echo_to(const Caller& caller, int v) {
   return ranged_tools::Ranged{.v = caller.user == "ada" ? v : -1};
 }
@@ -136,30 +136,30 @@ struct Point {
   std::int32_t y{};
 };
 
-[[= scrydantic::tool{"Mirror a point"}]] inline Point mirror(Point point) {
+[[= schemacpp::tool{"Mirror a point"}]] inline Point mirror(Point point) {
   return Point{.x = -point.x, .y = -point.y};
 }
 
 // A pattern is the schema's alone, here as everywhere.
 struct Code {
-  [[= scrydantic::pattern{"^[A-Z]+$"}]] std::string text;
+  [[= schemacpp::pattern{"^[A-Z]+$"}]] std::string text;
 };
 
-[[= scrydantic::tool{"Make a code"}]] inline Code code() { return Code{.text = "x1"}; }
+[[= schemacpp::tool{"Make a code"}]] inline Code code() { return Code{.text = "x1"}; }
 
 } // namespace unchecked_results
 
 namespace {
 
 using ranged_tools::Ranged;
-using scrydantic::Json;
+using schemacpp::Json;
 
 [[nodiscard]] Json json(const std::string_view text) {
   return Json{.text = std::string{text}};
 }
 
 // A result that failed its own type: the host's text and nothing else.
-void check_invalid(const scrydantic::Result<Json>& result,
+void check_invalid(const schemacpp::Result<Json>& result,
                    const std::string_view message) {
   REQUIRE_FALSE(result);
   CHECK(result.error().message == message);
@@ -167,8 +167,8 @@ void check_invalid(const scrydantic::Result<Json>& result,
   CHECK(result.error().issues.empty());
 }
 
-[[nodiscard]] const scrydantic::BoundTool<>&
-named(const std::vector<scrydantic::BoundTool<>>& tools, const std::string_view name) {
+[[nodiscard]] const schemacpp::BoundTool<>&
+named(const std::vector<schemacpp::BoundTool<>>& tools, const std::string_view name) {
   for (const auto& tool : tools) {
     if (tool.name == name) {
       return tool;
@@ -180,13 +180,13 @@ named(const std::vector<scrydantic::BoundTool<>>& tools, const std::string_view 
 
 } // namespace
 
-static_assert(scrydantic::detail::has_checks_v<Ranged>);
-static_assert(scrydantic::detail::has_checks_v<checked_results::Booking>);
-static_assert(!scrydantic::detail::has_checks_v<unchecked_results::Point>);
-static_assert(!scrydantic::detail::has_checks_v<unchecked_results::Code>);
+static_assert(schemacpp::detail::has_checks_v<Ranged>);
+static_assert(schemacpp::detail::has_checks_v<checked_results::Booking>);
+static_assert(!schemacpp::detail::has_checks_v<unchecked_results::Point>);
+static_assert(!schemacpp::detail::has_checks_v<unchecked_results::Code>);
 
 TEST_CASE("a tool whose result misses its constraint fails on the host's side") {
-  auto tools = scrydantic::bind<^^ranged_tools>();
+  auto tools = schemacpp::bind<^^ranged_tools>();
   REQUIRE(tools.size() == 1);
   // The schema that the result is held to is the one the tool publishes.
   REQUIRE(tools[0].output_schema);
@@ -198,7 +198,7 @@ TEST_CASE("a tool whose result misses its constraint fails on the host's side") 
 }
 
 TEST_CASE("a tool whose result meets its constraints answers as before") {
-  const auto tools = scrydantic::bind<^^checked_results>();
+  const auto tools = schemacpp::bind<^^checked_results>();
   const auto echoed = named(tools, "echo").invoke(json(R"({"v":10})"));
   REQUIRE(echoed);
   CHECK(echoed->text == R"({"v":10})");
@@ -214,7 +214,7 @@ TEST_CASE("a tool whose result meets its constraints answers as before") {
 }
 
 TEST_CASE("a result's validators run, and the host is given their own text") {
-  const auto tools = scrydantic::bind<^^checked_results>();
+  const auto tools = schemacpp::bind<^^checked_results>();
   const auto& book = named(tools, "book");
   // One line for each issue, each with the reason the host is given: a
   // validator's `message` where it has one.
@@ -227,7 +227,7 @@ TEST_CASE("a result's validators run, and the host is given their own text") {
 }
 
 TEST_CASE("the value of a Result is checked, and its error is passed on") {
-  const auto tools = scrydantic::bind<^^checked_results>();
+  const auto tools = schemacpp::bind<^^checked_results>();
   const auto& find = named(tools, "find");
   check_invalid(find.invoke(json(R"({"city":"Oslo","guests":2})")),
                 "result $.note must have at most 5 characters");
@@ -239,7 +239,7 @@ TEST_CASE("the value of a Result is checked, and its error is passed on") {
 }
 
 TEST_CASE("a result is checked wherever its type holds a constraint") {
-  const auto tools = scrydantic::bind<^^checked_results>();
+  const auto tools = schemacpp::bind<^^checked_results>();
   const auto listed = named(tools, "list").invoke(json(R"({"values":[1,2]})"));
   REQUIRE(listed);
   CHECK(listed->text == R"([{"v":1},{"v":2}])");
@@ -252,11 +252,11 @@ TEST_CASE("a result is checked wherever its type holds a constraint") {
 
 TEST_CASE("a result past max_issues says that the rest were not reported") {
   std::string values{"["};
-  for (std::size_t made = 0; made <= scrydantic::max_issues; ++made) {
+  for (std::size_t made = 0; made <= schemacpp::max_issues; ++made) {
     values.append(made == 0 ? "-1" : ",-1");
   }
   values.push_back(']');
-  const auto tools = scrydantic::bind<^^checked_results>();
+  const auto tools = schemacpp::bind<^^checked_results>();
   const auto listed = named(tools, "list").invoke(json(R"({"values":)" + values + "}"));
   REQUIRE_FALSE(listed);
   CHECK(listed.error().message.starts_with("result $[0].v must be at least 0\n"
@@ -266,11 +266,11 @@ TEST_CASE("a result past max_issues says that the rest were not reported") {
       "further issues past the first 64 were not reported"));
   CHECK(listed.error().issues.empty());
   CHECK(listed.error().truncated);
-  CHECK(listed.error().stage == scrydantic::ErrorStage::result_validation);
+  CHECK(listed.error().stage == schemacpp::ErrorStage::result_validation);
 }
 
 TEST_CASE("a result is checked before it is encoded") {
-  const auto tools = scrydantic::bind<^^checked_results>();
+  const auto tools = schemacpp::bind<^^checked_results>();
   const auto& measure = named(tools, "measure");
   check_invalid(measure.invoke(json(R"({"level":-1})")),
                 "result $.level must be at least 0");
@@ -282,7 +282,7 @@ TEST_CASE("every kind of handler checks its result") {
   using caller_results::Caller;
 
   SECTION("a tool that takes a context") {
-    const auto tools = scrydantic::bind<^^caller_results::echo_to, Caller>();
+    const auto tools = schemacpp::bind<^^caller_results::echo_to, Caller>();
     REQUIRE(tools.size() == 1);
     const auto echoed = tools[0].invoke(Caller{.user = "ada"}, json(R"({"v":3})"));
     REQUIRE(echoed);
@@ -291,7 +291,7 @@ TEST_CASE("every kind of handler checks its result") {
                   "result $.v must be at least 0");
   }
   SECTION("a toolbox's member function") {
-    const auto tools = scrydantic::bind(std::make_shared<checked_results::Desk>());
+    const auto tools = schemacpp::bind(std::make_shared<checked_results::Desk>());
     REQUIRE(tools.size() == 1);
     const auto tenth = tools[0].invoke(json("{}"));
     REQUIRE(tenth);
@@ -299,7 +299,7 @@ TEST_CASE("every kind of handler checks its result") {
     check_invalid(tools[0].invoke(json("{}")), "result $.v must be at most 10");
   }
   SECTION("a typed handler returning a value") {
-    const auto handler = scrydantic::bind_handler<Ranged>(
+    const auto handler = schemacpp::bind_handler<Ranged>(
         [](Ranged value) { return Ranged{value.v + 1}; });
     const auto raised = handler(json(R"({"v":9})"));
     REQUIRE(raised);
@@ -307,25 +307,25 @@ TEST_CASE("every kind of handler checks its result") {
     check_invalid(handler(json(R"({"v":10})")), "result $.v must be at most 10");
   }
   SECTION("a typed handler returning a Result") {
-    const auto handler = scrydantic::bind_handler<Ranged>(
-        [](Ranged value) -> scrydantic::Result<Ranged> { return Ranged{value.v + 1}; });
+    const auto handler = schemacpp::bind_handler<Ranged>(
+        [](Ranged value) -> schemacpp::Result<Ranged> { return Ranged{value.v + 1}; });
     check_invalid(handler(json(R"({"v":10})")), "result $.v must be at most 10");
   }
   SECTION("a typed handler with a context") {
-    const auto handler = scrydantic::bind_handler<Ranged, Caller>(
+    const auto handler = schemacpp::bind_handler<Ranged, Caller>(
         [](const Caller&, Ranged value) { return Ranged{value.v - 1}; });
     check_invalid(handler(Caller{}, json(R"({"v":0})")),
                   "result $.v must be at least 0");
   }
   SECTION("a tool set") {
-    const auto set = scrydantic::ToolSet<>::make(scrydantic::bind<^^ranged_tools>());
+    const auto set = schemacpp::ToolSet<>::make(schemacpp::bind<^^ranged_tools>());
     REQUIRE(set);
     check_invalid(set->invoke("bad", json("{}")), "result $.v must be at most 10");
   }
 }
 
 TEST_CASE("a result type with nothing to check is encoded as it is") {
-  const auto tools = scrydantic::bind<^^unchecked_results>();
+  const auto tools = schemacpp::bind<^^unchecked_results>();
   const auto mirrored = named(tools, "mirror").invoke(json(R"({"x":1,"y":-2})"));
   REQUIRE(mirrored);
   CHECK(mirrored->text == R"({"x":-1,"y":2})");
@@ -335,37 +335,37 @@ TEST_CASE("a result type with nothing to check is encoded as it is") {
 }
 
 TEST_CASE("a custom executor encodes results exactly like a bound tool") {
-  using scrydantic::encode_tool_result;
-  using scrydantic::ErrorStage;
+  using schemacpp::encode_tool_result;
+  using schemacpp::ErrorStage;
   const auto plain = encode_tool_result(ranged_tools::Ranged{.v = 4});
   REQUIRE(plain);
   CHECK(plain->text == R"({"v":4})");
-  const scrydantic::Result<scrydantic::Json> raw{scrydantic::Json{.text = " [ 1 ] "}};
+  const schemacpp::Result<schemacpp::Json> raw{schemacpp::Json{.text = " [ 1 ] "}};
   const auto verbatim = encode_tool_result(raw);
   REQUIRE(verbatim);
   CHECK(verbatim->text == raw->text);
   const auto ack = encode_tool_result();
-  const auto status = encode_tool_result(scrydantic::Status{});
+  const auto status = encode_tool_result(schemacpp::Status{});
   REQUIRE(ack);
   REQUIRE(status);
   CHECK(ack->text == "{}");
   CHECK(status->text == ack->text);
 
   const auto refused =
-      encode_tool_result(scrydantic::Status{scrydantic::fail("no", "private")});
+      encode_tool_result(schemacpp::Status{schemacpp::fail("no", "private")});
   REQUIRE_FALSE(refused);
   CHECK(refused.error().stage == ErrorStage::handler);
   CHECK(refused.error().model_message == "no");
   CHECK(refused.error().message == "private");
   const auto invalid =
-      encode_tool_result(scrydantic::Result<ranged_tools::Ranged>{ranged_tools::bad()});
-  const auto bound = scrydantic::bind<^^ranged_tools::bad>().front().invoke("{}");
+      encode_tool_result(schemacpp::Result<ranged_tools::Ranged>{ranged_tools::bad()});
+  const auto bound = schemacpp::bind<^^ranged_tools::bad>().front().invoke("{}");
   REQUIRE_FALSE(invalid);
   REQUIRE_FALSE(bound);
   CHECK(invalid.error().stage == ErrorStage::result_validation);
   CHECK(invalid.error().message == bound.error().message);
   CHECK(invalid.error().model_message.empty());
-  const auto malformed = encode_tool_result(scrydantic::Json{.text = "{"});
+  const auto malformed = encode_tool_result(schemacpp::Json{.text = "{"});
   REQUIRE_FALSE(malformed);
   CHECK(malformed.error().stage == ErrorStage::result_encoding);
   CHECK(malformed.error().model_message.empty());

@@ -1,9 +1,9 @@
-// EXPECT: scrydantic::format must not be empty
-#include <scrydantic/scrydantic.hpp>
+// EXPECT: schemacpp::format must not be empty
+#include <schemacpp/schemacpp.hpp>
 #include <string>
 
 struct Event {
-  [[= scrydantic::format{""}]] std::string when;
+  [[= schemacpp::format{""}]] std::string when;
 };
 
-constexpr auto schema = scrydantic::schema_v<Event>;
+constexpr auto schema = schemacpp::schema_v<Event>;

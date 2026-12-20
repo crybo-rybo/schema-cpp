@@ -4,7 +4,7 @@
 #include <string>
 #include <string_view>
 
-namespace scrydantic::detail::json {
+namespace schemacpp::detail::json {
 
 // Parses a scanner-validated number [first, last) to nearest double (ties to even);
 // returns empty on overflow to inf or nonzero underflow to zero.
@@ -15,4 +15,4 @@ namespace scrydantic::detail::json {
 // else scientific with 'E' and no '+'; -0.0 writes "-0".
 void append_double(std::string& output, double value);
 
-} // namespace scrydantic::detail::json
+} // namespace schemacpp::detail::json

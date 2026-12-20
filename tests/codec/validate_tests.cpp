@@ -19,13 +19,13 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <scrydantic/annotations.hpp>
-#include <scrydantic/codec.hpp>
-#include <scrydantic/detail/constraints.hpp>
-#include <scrydantic/diagnostics.hpp>
-#include <scrydantic/error.hpp>
-#include <scrydantic/json.hpp>
-#include <scrydantic/tools.hpp>
+#include <schemacpp/annotations.hpp>
+#include <schemacpp/codec.hpp>
+#include <schemacpp/detail/constraints.hpp>
+#include <schemacpp/diagnostics.hpp>
+#include <schemacpp/error.hpp>
+#include <schemacpp/json.hpp>
+#include <schemacpp/tools.hpp>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -35,16 +35,16 @@
 
 namespace {
 
-using scrydantic::check;
-using scrydantic::flatten;
-using scrydantic::IssueKind;
-using scrydantic::items;
-using scrydantic::length;
-using scrydantic::multiple_of;
-using scrydantic::pattern;
-using scrydantic::range;
-using scrydantic::Status;
-using scrydantic::validate;
+using schemacpp::check;
+using schemacpp::flatten;
+using schemacpp::IssueKind;
+using schemacpp::items;
+using schemacpp::length;
+using schemacpp::multiple_of;
+using schemacpp::pattern;
+using schemacpp::range;
+using schemacpp::Status;
+using schemacpp::validate;
 
 // ---- Constrained types -------------------------------------------------------
 
@@ -91,7 +91,7 @@ struct Many {
 
 // A renamed member is reported under its wire name.
 struct Budget {
-  [[ = scrydantic::name{"max_tokens"},
+  [[ = schemacpp::name{"max_tokens"},
      = range{.min = 1, .max = 4096} ]] std::uint32_t limit{1};
 };
 
@@ -115,7 +115,7 @@ Calls calls{};
 
 [[nodiscard]] Status reject(std::string model_message, std::string host_message = {}) {
   return std::unexpected(
-      scrydantic::rejection(std::move(model_message), std::move(host_message)));
+      schemacpp::rejection(std::move(model_message), std::move(host_message)));
 }
 
 Status is_known_city(const std::string& city) {
@@ -174,15 +174,15 @@ Status is_ordered(const Interval& interval) {
 
 // ---- Shapes ------------------------------------------------------------------
 
-struct[[= scrydantic::tag{"circle"}]] Disc {
+struct[[= schemacpp::tag{"circle"}]] Disc {
   [[= range{.exclusive_min = 0.0}]] double radius{1.0};
 };
 
-struct[[= scrydantic::tag{"label"}]] Label {
+struct[[= schemacpp::tag{"label"}]] Label {
   [[= length{.min = 1}]] std::string text{"x"};
 };
 
-struct[[= scrydantic::tag{"gap"}]] Gap {
+struct[[= schemacpp::tag{"gap"}]] Gap {
   std::int32_t width{};
 };
 
@@ -234,8 +234,8 @@ Status is_window(const Window& window);
 
 struct[[= check<&is_window>]] Window {
   [[= range{.min = 0}]] std::int32_t offset{};
-  [[ = scrydantic::name{"page_size"},
-     = range{.min = 1, .max = 100} ]] std::int32_t size{1};
+  [[ = schemacpp::name{"page_size"}, = range{.min = 1, .max = 100} ]] std::int32_t size{
+      1};
 };
 
 Status is_window(const Window& window) {
@@ -364,12 +364,12 @@ struct Digits {
 // ---- Helpers -----------------------------------------------------------------
 
 // Each issue as `kind path reason`, so a failed comparison shows all three.
-[[nodiscard]] std::vector<std::string> issue_lines(const scrydantic::Error& error) {
+[[nodiscard]] std::vector<std::string> issue_lines(const schemacpp::Error& error) {
   std::vector<std::string> lines{};
   for (const auto& issue : error.issues) {
-    const std::string_view kind = scrydantic::enumerator_name(issue.kind);
+    const std::string_view kind = schemacpp::enumerator_name(issue.kind);
     lines.push_back(std::string{kind.empty() ? "an undeclared enumerator" : kind} +
-                    " " + scrydantic::json_path(issue.path) + " " + issue.reason);
+                    " " + schemacpp::json_path(issue.path) + " " + issue.reason);
   }
   return lines;
 }
@@ -381,9 +381,9 @@ template <typename Type>
 [[nodiscard]] std::vector<std::string> violations(const Type& value) {
   const Status status = validate(value);
   REQUIRE_FALSE(status);
-  const auto encoded = scrydantic::encode(value);
+  const auto encoded = schemacpp::encode(value);
   REQUIRE(encoded);
-  const auto decoded = scrydantic::decode<Type>(*encoded);
+  const auto decoded = schemacpp::decode<Type>(*encoded);
   REQUIRE_FALSE(decoded);
   CHECK(status.error().issues == decoded.error().issues);
   CHECK(status.error().message == decoded.error().message);
@@ -393,9 +393,9 @@ template <typename Type>
 
 // Whether a value is valid, which its JSON then decodes to say as well.
 template <typename Type> [[nodiscard]] bool valid(const Type& value) {
-  const auto encoded = scrydantic::encode(value);
+  const auto encoded = schemacpp::encode(value);
   REQUIRE(encoded);
-  CHECK(scrydantic::decode<Type>(*encoded).has_value() == validate(value).has_value());
+  CHECK(schemacpp::decode<Type>(*encoded).has_value() == validate(value).has_value());
   return validate(value).has_value();
 }
 
@@ -405,89 +405,89 @@ using Lines = std::vector<std::string>;
 
 // ---- What is decided at compile time ------------------------------------------
 
-static_assert(scrydantic::detail::has_checks_v<Ranged>);
-static_assert(scrydantic::detail::has_checks_v<Interval>);
-static_assert(scrydantic::detail::has_checks_v<Nested>);
-static_assert(scrydantic::detail::has_checks_v<std::vector<Row>>);
-static_assert(scrydantic::detail::has_checks_v<Mark>);
-static_assert(scrydantic::detail::has_checks_v<Tree>);
-static_assert(scrydantic::detail::has_checks_v<Deep>);
-static_assert(scrydantic::detail::has_checks_v<Paged>);
-static_assert(scrydantic::detail::has_checks_v<Span>);
-static_assert(scrydantic::detail::has_checks_v<Noisy>);
-static_assert(scrydantic::detail::has_checks_v<Step>);
-static_assert(scrydantic::detail::has_checks_v<Borrowed>);
+static_assert(schemacpp::detail::has_checks_v<Ranged>);
+static_assert(schemacpp::detail::has_checks_v<Interval>);
+static_assert(schemacpp::detail::has_checks_v<Nested>);
+static_assert(schemacpp::detail::has_checks_v<std::vector<Row>>);
+static_assert(schemacpp::detail::has_checks_v<Mark>);
+static_assert(schemacpp::detail::has_checks_v<Tree>);
+static_assert(schemacpp::detail::has_checks_v<Deep>);
+static_assert(schemacpp::detail::has_checks_v<Paged>);
+static_assert(schemacpp::detail::has_checks_v<Span>);
+static_assert(schemacpp::detail::has_checks_v<Noisy>);
+static_assert(schemacpp::detail::has_checks_v<Step>);
+static_assert(schemacpp::detail::has_checks_v<Borrowed>);
 
-static_assert(!scrydantic::detail::has_checks_v<Plain>);
-static_assert(!scrydantic::detail::has_checks_v<Folder>);
-static_assert(!scrydantic::detail::has_checks_v<Gap>);
-static_assert(!scrydantic::detail::has_checks_v<std::variant<Gap>>);
-static_assert(!scrydantic::detail::has_checks_v<std::int32_t>);
-static_assert(!scrydantic::detail::has_checks_v<std::string>);
-static_assert(!scrydantic::detail::has_checks_v<scrydantic::Json>);
-static_assert(!scrydantic::detail::has_checks_v<std::map<std::string, Folder>>);
-static_assert(!scrydantic::detail::has_checks_v<Digits>);
+static_assert(!schemacpp::detail::has_checks_v<Plain>);
+static_assert(!schemacpp::detail::has_checks_v<Folder>);
+static_assert(!schemacpp::detail::has_checks_v<Gap>);
+static_assert(!schemacpp::detail::has_checks_v<std::variant<Gap>>);
+static_assert(!schemacpp::detail::has_checks_v<std::int32_t>);
+static_assert(!schemacpp::detail::has_checks_v<std::string>);
+static_assert(!schemacpp::detail::has_checks_v<schemacpp::Json>);
+static_assert(!schemacpp::detail::has_checks_v<std::map<std::string, Folder>>);
+static_assert(!schemacpp::detail::has_checks_v<Digits>);
 
 static_assert([] {
   Folder root{"old", {{"child", {}}}};
   const auto* children = root.folders.data();
-  scrydantic::patch_t<Folder> rename{};
+  schemacpp::patch_t<Folder> rename{};
   rename.name = "new";
-  return scrydantic::apply_patch(root, rename) && root.name == "new" &&
+  return schemacpp::apply_patch(root, rename) && root.name == "new" &&
          root.folders.data() == children;
 }());
 
 TEST_CASE("a patch distinguishes omission, replacement and explicit null") {
-  using Update = scrydantic::patch_t<Trip>;
-  static_assert(scrydantic::ToolArguments<Update>);
+  using Update = schemacpp::patch_t<Trip>;
+  static_assert(schemacpp::ToolArguments<Update>);
   static_assert(
-      scrydantic::schema_v<Update> ==
+      schemacpp::schema_v<Update> ==
       R"({"additionalProperties":false,"properties":{"from":{"type":"string"},)"
       R"("passengers":{"anyOf":[{"type":"integer"},{"type":"null"}]},)"
       R"("to":{"maxLength":4,"type":"string"}},"required":[],"type":"object"})");
   Trip trip{.from = "Lima", .to = "Oslo", .passengers = 4};
-  auto patch = scrydantic::decode<Update>(R"({"passengers":null})");
+  auto patch = schemacpp::decode<Update>(R"({"passengers":null})");
   REQUIRE(patch);
   CHECK_FALSE(patch->from);
   REQUIRE(patch->passengers.has_value());
   CHECK_FALSE(*patch->passengers);
   CHECK(validate(*patch));
-  CHECK(scrydantic::encode(*patch)->text == R"({"passengers":null})");
-  REQUIRE(scrydantic::apply_patch(trip, *patch));
+  CHECK(schemacpp::encode(*patch)->text == R"({"passengers":null})");
+  REQUIRE(schemacpp::apply_patch(trip, *patch));
   CHECK_FALSE(trip.passengers);
   CHECK(trip.from == "Lima");
   CHECK(trip.to == "Oslo");
-  CHECK_FALSE(scrydantic::decode<Update>(R"({"from":null})"));
-  CHECK_FALSE(scrydantic::decode<Update>(R"({"passengers":3})"));
-  CHECK_FALSE(scrydantic::decode<Update>(R"({"typo":2})"));
+  CHECK_FALSE(schemacpp::decode<Update>(R"({"from":null})"));
+  CHECK_FALSE(schemacpp::decode<Update>(R"({"passengers":3})"));
+  CHECK_FALSE(schemacpp::decode<Update>(R"({"typo":2})"));
   patch->passengers = 3;
   CHECK_FALSE(validate(*patch));
-  CHECK_FALSE(scrydantic::apply_patch(trip, *patch));
+  CHECK_FALSE(schemacpp::apply_patch(trip, *patch));
   CHECK_FALSE(trip.passengers);
   patch->passengers = 6;
-  REQUIRE(scrydantic::apply_patch(trip, *patch));
+  REQUIRE(schemacpp::apply_patch(trip, *patch));
   CHECK(trip.passengers == 6);
   patch->passengers = std::nullopt;
-  CHECK(scrydantic::encode(*patch)->text == "{}");
-  REQUIRE(scrydantic::apply_patch(trip, *patch));
+  CHECK(schemacpp::encode(*patch)->text == "{}");
+  REQUIRE(schemacpp::apply_patch(trip, *patch));
   CHECK(trip.passengers == 6);
   patch->passengers.emplace();
-  CHECK(scrydantic::encode(*patch)->text == R"({"passengers":null})");
+  CHECK(schemacpp::encode(*patch)->text == R"({"passengers":null})");
 }
 
 TEST_CASE("a patch checks the whole flattened model before changing it") {
-  using Update = scrydantic::patch_t<Listing>;
+  using Update = schemacpp::patch_t<Listing>;
   Listing listing{.query = "old", .window = {.offset = 6, .size = 2}};
-  CHECK_FALSE(scrydantic::decode<Update>(R"({"page_size":0})"));
-  auto change = scrydantic::decode<Update>(R"({"page_size":4,"query":"new"})");
+  CHECK_FALSE(schemacpp::decode<Update>(R"({"page_size":0})"));
+  auto change = schemacpp::decode<Update>(R"({"page_size":4,"query":"new"})");
   REQUIRE(change);
-  const auto status = scrydantic::apply_patch(listing, *change);
+  const auto status = schemacpp::apply_patch(listing, *change);
   REQUIRE_FALSE(status);
   CHECK(status.error().message == "$ must start on a page boundary");
   CHECK(listing.query == "old");
   CHECK(listing.window.size == 2);
   change->window.size = 3;
-  REQUIRE(scrydantic::apply_patch(listing, *change));
+  REQUIRE(schemacpp::apply_patch(listing, *change));
   CHECK(listing.query == "new");
   CHECK(listing.window.size == 3);
   CHECK(listing.window.offset == 6);
@@ -499,9 +499,9 @@ TEST_CASE("validate reports a value past its range as decoding does") {
   const Status status = validate(Ranged{.v = 99});
   REQUIRE_FALSE(status);
   CHECK(status.error().issues ==
-        std::vector<scrydantic::Issue>{{.kind = IssueKind::violated_constraint,
-                                        .path = {"v"},
-                                        .reason = "must be at most 10"}});
+        std::vector<schemacpp::Issue>{{.kind = IssueKind::violated_constraint,
+                                       .path = {"v"},
+                                       .reason = "must be at most 10"}});
   CHECK(status.error().message == "$.v must be at most 10");
   CHECK(status.error().model_message == "$.v must be at most 10");
 
@@ -538,7 +538,7 @@ TEST_CASE("validate checks a floating-point value once, as the value it is") {
   CHECK(issue_lines(on_bound.error()) ==
         Lines{"violated_constraint $.below must be less than 2.5"});
   const auto rounded =
-      scrydantic::decode<Shares>(R"({"below":2.4999999999,"positive":0,"share":0.5})");
+      schemacpp::decode<Shares>(R"({"below":2.4999999999,"positive":0,"share":0.5})");
   REQUIRE_FALSE(rounded);
   CHECK(rounded.error().model_message ==
         "$.below must be less than 2.5 even once rounded to single precision");
@@ -555,7 +555,7 @@ TEST_CASE("a NaN is within no range, and an infinity within those it is inside")
               "violated_constraint $.positive must be at least 0"});
   // An infinity above a lower bound meets it, and is encode()'s to refuse.
   CHECK(validate(Shares{.positive = infinity}));
-  CHECK_FALSE(scrydantic::encode(Shares{.positive = infinity}));
+  CHECK_FALSE(schemacpp::encode(Shares{.positive = infinity}));
   const Status below = validate(Shares{.positive = -infinity});
   REQUIRE_FALSE(below);
   CHECK(below.error().message == "$.positive must be at least 0");
@@ -604,7 +604,7 @@ TEST_CASE("validate reports a renamed member under its wire name") {
 TEST_CASE("validate checks a member that holds its default") {
   // Decoding leaves an absent member at its default without a check, since no
   // input set it. To validate(), the default is the value the member has.
-  REQUIRE(scrydantic::decode<Counter>("{}"));
+  REQUIRE(schemacpp::decode<Counter>("{}"));
   CHECK(violations(Counter{}) ==
         Lines{"violated_constraint $.count must be at least 1"});
   CHECK(validate(Counter{.count = 1}));
@@ -795,22 +795,21 @@ TEST_CASE("validate checks every level of a recursive value") {
 
 TEST_CASE("validate stops past max_issues, as decoding does") {
   Many many{};
-  many.rows.assign(scrydantic::max_issues + 1, Row{.age = -1});
+  many.rows.assign(schemacpp::max_issues + 1, Row{.age = -1});
   const Status status = validate(many);
   REQUIRE_FALSE(status);
-  CHECK(status.error().issues.size() == scrydantic::max_issues);
+  CHECK(status.error().issues.size() == schemacpp::max_issues);
   CHECK(status.error().truncated);
-  CHECK(
-      status.error().issues.back().path ==
-      std::vector<scrydantic::PathSegment>{"rows", scrydantic::max_issues - 1, "age"});
+  CHECK(status.error().issues.back().path ==
+        std::vector<schemacpp::PathSegment>{"rows", schemacpp::max_issues - 1, "age"});
   CHECK(status.error().message.ends_with(
       "$.rows[63].age must be at least 0\n"
       "further issues past the first 64 were not reported"));
-  CHECK(violations(many).size() == scrydantic::max_issues);
+  CHECK(violations(many).size() == schemacpp::max_issues);
 
   // Exactly max_issues are all reported, and nothing says that more were not.
   many.rows.pop_back();
-  CHECK(violations(many).size() == scrydantic::max_issues);
+  CHECK(violations(many).size() == schemacpp::max_issues);
   CHECK(validate(many).error().message.ends_with("$.rows[63].age must be at least 0"));
   CHECK_FALSE(validate(many).error().truncated);
   many.rows.pop_back();
@@ -831,39 +830,39 @@ TEST_CASE("validate stops walking once its report is full") {
     calls = {};
     const Status status = validate(crowd);
     REQUIRE_FALSE(status);
-    CHECK(status.error().issues.size() == scrydantic::max_issues);
-    CHECK(calls.never == scrydantic::max_issues + 1);
+    CHECK(status.error().issues.size() == schemacpp::max_issues);
+    CHECK(calls.never == schemacpp::max_issues + 1);
   }
 
   // One issue fewer is every issue, and every value is visited to find them.
   Crowd crowd{};
-  crowd.listed.assign(scrydantic::max_issues - 1, Noisy{});
+  crowd.listed.assign(schemacpp::max_issues - 1, Noisy{});
   calls = {};
   const Status status = validate(crowd);
   REQUIRE_FALSE(status);
-  CHECK(calls.never == scrydantic::max_issues);
+  CHECK(calls.never == schemacpp::max_issues);
   CHECK(status.error().message.ends_with("$.last.value is never valid"));
 }
 
 TEST_CASE("a scalar variant at the JSON depth limit still has its checks") {
-  struct[[= scrydantic::transparent]] Weight {
+  struct[[= schemacpp::transparent]] Weight {
     [[= range{.min = 1}]] int amount;
   };
   struct Branch {
-    [[= scrydantic::skip_null]] std::optional<std::indirect<Branch>> next{};
-    [[= scrydantic::extra]] std::map<std::string, std::variant<Weight>> values{};
+    [[= schemacpp::skip_null]] std::optional<std::indirect<Branch>> next{};
+    [[= schemacpp::extra]] std::map<std::string, std::variant<Weight>> values{};
   };
   Branch root{};
   auto* leaf = &root;
-  for (std::size_t i = 1; i < scrydantic::max_json_depth; ++i) {
+  for (std::size_t i = 1; i < schemacpp::max_json_depth; ++i) {
     leaf = &*leaf->next.emplace();
   }
   leaf->values.emplace("weight", Weight{0});
-  const auto json = scrydantic::encode(root);
+  const auto json = schemacpp::encode(root);
   REQUIRE(json);
-  const auto decoded = scrydantic::decode<Branch>(*json);
+  const auto decoded = schemacpp::decode<Branch>(*json);
   REQUIRE_FALSE(decoded);
-  const auto checked = scrydantic::encode_checked(root);
+  const auto checked = schemacpp::encode_checked(root);
   REQUIRE_FALSE(checked);
   CHECK(checked.error().issues == decoded.error().issues);
   leaf->values.at("weight") = Weight{1};
@@ -872,29 +871,29 @@ TEST_CASE("a scalar variant at the JSON depth limit still has its checks") {
 
 TEST_CASE("validate walks no deeper than JSON nests") {
   // max_json_depth objects nest in JSON, and the innermost is checked.
-  const Link deepest = chain(scrydantic::max_json_depth, -1);
-  REQUIRE(scrydantic::encode(deepest));
+  const Link deepest = chain(schemacpp::max_json_depth, -1);
+  REQUIRE(schemacpp::encode(deepest));
   const Status status = validate(deepest);
   REQUIRE_FALSE(status);
   REQUIRE(status.error().issues.size() == 1);
-  CHECK(status.error().issues[0].path.size() == scrydantic::max_json_depth);
+  CHECK(status.error().issues[0].path.size() == schemacpp::max_json_depth);
   CHECK(status.error().issues[0].reason == "must be at least 0");
 
   // One more is in no JSON: encode() refuses the value, and validate() leaves
   // it to, so that a value nested without bound does not recurse without one.
-  const Link too_deep = chain(scrydantic::max_json_depth + 1, -1);
+  const Link too_deep = chain(schemacpp::max_json_depth + 1, -1);
   CHECK(validate(too_deep));
-  const auto encoded = scrydantic::encode(too_deep);
+  const auto encoded = schemacpp::encode(too_deep);
   REQUIRE_FALSE(encoded);
   CHECK(encoded.error().message.ends_with(
       "is an array or object nested more than 256 deep, so the value cannot be JSON"));
 
   // A flattened member is no level of its own: max_json_depth steps nest too.
   Step step{.weight = -1, .hop = {.next = std::nullopt}};
-  for (std::size_t made = 1; made < scrydantic::max_json_depth; ++made) {
+  for (std::size_t made = 1; made < schemacpp::max_json_depth; ++made) {
     step = Step{.weight = 0, .hop = {.next = std::indirect<Step>(std::move(step))}};
   }
-  REQUIRE(scrydantic::encode(step));
+  REQUIRE(schemacpp::encode(step));
   CHECK(violations(step).size() == 1);
 }
 
@@ -907,7 +906,7 @@ TEST_CASE("validate leaves what encode() refuses to encode()") {
                         .ratio = std::numeric_limits<double>::quiet_NaN(),
                         .count = 1};
   CHECK(validate(refused));
-  CHECK_FALSE(scrydantic::encode(refused));
+  CHECK_FALSE(schemacpp::encode(refused));
 
   // The constraints of such a value are still checked.
   const Status status = validate(Refused{.color = undeclared, .count = -1});
@@ -922,7 +921,7 @@ TEST_CASE("validate passes over an indirect and a variant that hold no value") {
   REQUIRE(wrapped.boxed.valueless_after_move());
   REQUIRE(wrapped.both->valueless_after_move());
   CHECK(validate(wrapped));
-  CHECK_FALSE(scrydantic::encode(wrapped));
+  CHECK_FALSE(schemacpp::encode(wrapped));
   CHECK(*taken == 1);
   CHECK(*also_taken == 3);
 
@@ -945,7 +944,7 @@ TEST_CASE("validate passes over an indirect and a variant that hold no value") {
   }
   REQUIRE(mark.valueless_by_exception());
   CHECK(validate(mark));
-  CHECK_FALSE(scrydantic::encode(mark));
+  CHECK_FALSE(schemacpp::encode(mark));
 }
 
 // ---- Types -------------------------------------------------------------------
@@ -967,7 +966,7 @@ TEST_CASE("a type with no constraint and no validator is always valid") {
       Folder{.name = "/", .folders = {Folder{.name = "home", .folders = {}}}}));
   CHECK(validate(std::int32_t{-1}));
   CHECK(validate(std::string{"\xC3"}));
-  CHECK(validate(scrydantic::Json{.text = "not JSON"}));
+  CHECK(validate(schemacpp::Json{.text = "not JSON"}));
 
   // The one check in a type is found however deep it is.
   Deep deep{};
@@ -984,7 +983,7 @@ TEST_CASE("a type with no constraint and no validator is always valid") {
 namespace kind_union {
 
 struct Step {
-  [[= scrydantic::range{.min = 1, .max = 9}]] int size{1};
+  [[= schemacpp::range{.min = 1, .max = 9}]] int size{1};
 };
 
 struct Plan {
@@ -997,16 +996,16 @@ TEST_CASE("validate walks whichever alternative a variant told apart by kind hol
   using kind_union::Plan;
   using kind_union::Step;
 
-  CHECK(scrydantic::validate(Plan{}));
-  CHECK(scrydantic::validate(Plan{.steps = std::string{"none"}}));
-  CHECK(scrydantic::validate(Plan{.steps = Step{.size = 9}}));
+  CHECK(schemacpp::validate(Plan{}));
+  CHECK(schemacpp::validate(Plan{.steps = std::string{"none"}}));
+  CHECK(schemacpp::validate(Plan{.steps = Step{.size = 9}}));
 
-  const auto one = scrydantic::validate(Plan{.steps = Step{.size = 10}});
+  const auto one = schemacpp::validate(Plan{.steps = Step{.size = 10}});
   REQUIRE_FALSE(one);
   CHECK(one.error().message == "$.steps.size must be at most 9");
 
-  const auto many = scrydantic::validate(
-      Plan{.steps = std::vector{Step{.size = 2}, Step{.size = 0}}});
+  const auto many =
+      schemacpp::validate(Plan{.steps = std::vector{Step{.size = 2}, Step{.size = 0}}});
   REQUIRE_FALSE(many);
   CHECK(many.error().message == "$.steps[1].size must be at least 1");
 }
@@ -1014,10 +1013,10 @@ TEST_CASE("validate walks whichever alternative a variant told apart by kind hol
 namespace checked_defaults {
 
 struct BadDefault {
-  [[= scrydantic::range{.min = 1}]] int count{};
+  [[= schemacpp::range{.min = 1}]] int count{};
 };
 
-constexpr scrydantic::DecodeOptions check_defaults{.validate_defaults = true};
+constexpr schemacpp::DecodeOptions check_defaults{.validate_defaults = true};
 
 struct Counters {
   int member{};
@@ -1027,19 +1026,19 @@ struct Counters {
 inline Counters checks{};
 inline int initial{};
 int count_from_env() { return initial; }
-scrydantic::Status positive(const int& value) {
+schemacpp::Status positive(const int& value) {
   ++checks.member;
   return value > 0
-             ? scrydantic::Status{}
-             : scrydantic::fail("must be positive", "environment setting is invalid");
+             ? schemacpp::Status{}
+             : schemacpp::fail("must be positive", "environment setting is invalid");
 }
 
 struct Policy {
-  [[ = scrydantic::default_on_error, = scrydantic::check<&positive> ]] int count{
+  [[ = schemacpp::default_on_error, = schemacpp::check<&positive> ]] int count{
       count_from_env()};
-  [[ = scrydantic::skip_null, = scrydantic::check<&positive> ]] std::optional<int>
+  [[ = schemacpp::skip_null, = schemacpp::check<&positive> ]] std::optional<int>
       skipped{-1};
-  [[= scrydantic::validator]] scrydantic::Status valid() const {
+  [[= schemacpp::validator]] schemacpp::Status valid() const {
     ++checks.inner;
     return {};
   }
@@ -1047,25 +1046,25 @@ struct Policy {
 
 struct Request {
   Policy nested{};
-  [[= scrydantic::flatten]] Policy flat;
-  [[= scrydantic::validator]] scrydantic::Status valid() const {
+  [[= schemacpp::flatten]] Policy flat;
+  [[= schemacpp::validator]] schemacpp::Status valid() const {
     ++checks.outer;
     return {};
   }
 };
 
 inline int tool_calls{};
-[[= scrydantic::tool{"Inspect a batch"}]] inline int inspect(BadDefault batch) {
+[[= schemacpp::tool{"Inspect a batch"}]] inline int inspect(BadDefault batch) {
   ++tool_calls;
   return batch.count;
 }
-[[= scrydantic::tool{"Use a function default"}]] inline int
-    function_default([[= scrydantic::range{.min = 1}]] int count = 0) {
+[[= schemacpp::tool{"Use a function default"}]] inline int
+    function_default([[= schemacpp::range{.min = 1}]] int count = 0) {
   return count;
 }
 
 struct RecoveredDefault {
-  [[ = scrydantic::default_on_error, = scrydantic::range{.min = 1} ]] int zcount{};
+  [[ = schemacpp::default_on_error, = schemacpp::range{.min = 1} ]] int zcount{};
 };
 
 // Unknown keys that sort before every declared key fill the report first.
@@ -1083,9 +1082,9 @@ std::string with_unknown_keys(const std::size_t count, const std::string_view ta
 
 TEST_CASE("validate_defaults checks omitted and recovered initializers once") {
   using namespace checked_defaults;
-  const auto view = scrydantic::JsonView::parse("{}").value();
+  const auto view = schemacpp::JsonView::parse("{}").value();
   int calls = 0;
-  const auto handler = scrydantic::bind_handler<BadDefault>(
+  const auto handler = schemacpp::bind_handler<BadDefault>(
       [&calls](BadDefault value) {
         ++calls;
         return value.count;
@@ -1099,8 +1098,8 @@ TEST_CASE("validate_defaults checks omitted and recovered initializers once") {
     CHECK(result.error().message == "default $.count must be at least 1");
     CHECK(result.error().model_message.empty());
   };
-  expect_bad_default(scrydantic::decode<BadDefault>("{}", check_defaults));
-  expect_bad_default(scrydantic::decode<BadDefault>(view, check_defaults));
+  expect_bad_default(schemacpp::decode<BadDefault>("{}", check_defaults));
+  expect_bad_default(schemacpp::decode<BadDefault>(view, check_defaults));
   expect_bad_default(handler("{}"));
   expect_bad_default(handler(view));
   const auto supplied = handler(R"({"count":0})");
@@ -1117,7 +1116,7 @@ TEST_CASE("validate_defaults checks omitted and recovered initializers once") {
         R"({"nested":{},"count":"bad"})"}) {
     CAPTURE(text);
     checks = {};
-    const auto result = scrydantic::decode<Request>(text, check_defaults);
+    const auto result = schemacpp::decode<Request>(text, check_defaults);
     if (std::string_view{text} == "{}") {
       REQUIRE_FALSE(result);
       CHECK(result.error().message ==
@@ -1138,9 +1137,9 @@ TEST_CASE("failed recovery keeps client issues separate from invalid defaults") 
   initial = 0;
   checks = {};
   int notices = 0;
-  const auto result = scrydantic::decode<Request>(
+  const auto result = schemacpp::decode<Request>(
       R"({"nested":{"count":1},"count":"bad","extra":false})", check_defaults,
-      [&](const scrydantic::Error& error) {
+      [&](const schemacpp::Error& error) {
         ++notices;
         test_helpers::expect_one_issue(error, IssueKind::wrong_type, "$.count");
         CHECK_FALSE(error.issues.front().from_default);
@@ -1159,12 +1158,12 @@ TEST_CASE("failed recovery keeps client issues separate from invalid defaults") 
   CHECK(checks.inner == 1);
   CHECK(checks.outer == 0);
 
-  const auto tools = scrydantic::bind<^^checked_defaults>(check_defaults);
+  const auto tools = schemacpp::bind<^^checked_defaults>(check_defaults);
   REQUIRE(tools.size() == 2);
   tool_calls = 0;
   const auto rejected = tools[0].invoke("{}");
   REQUIRE_FALSE(rejected);
-  CHECK(rejected.error().stage == scrydantic::ErrorStage::invalid_default);
+  CHECK(rejected.error().stage == schemacpp::ErrorStage::invalid_default);
   CHECK(tool_calls == 0);
   CHECK(tools[0].invoke(R"({"count":2})"));
   CHECK(tool_calls == 1);
@@ -1174,37 +1173,37 @@ TEST_CASE("failed recovery keeps client issues separate from invalid defaults") 
 
 TEST_CASE("encode_checked validates once and preserves either JSON spelling") {
   using namespace checked_defaults;
-  const auto bad = scrydantic::encode_checked(BadDefault{});
+  const auto bad = schemacpp::encode_checked(BadDefault{});
   REQUIRE_FALSE(bad);
   test_helpers::expect_one_issue(bad.error(), IssueKind::violated_constraint,
                                  "$.count");
-  CHECK(scrydantic::encode_checked(BadDefault{.count = 1}));
+  CHECK(schemacpp::encode_checked(BadDefault{.count = 1}));
 
   struct Reply {
     Policy policy;
-    scrydantic::Json raw;
+    schemacpp::Json raw;
   };
   Reply reply{.policy = {.count = 2, .skipped = {}}, .raw = {.text = "[ 1.0 ]"}};
   checks = {};
-  const auto canonical = scrydantic::encode_checked(reply);
-  const auto verbatim = scrydantic::encode_verbatim_checked(reply);
+  const auto canonical = schemacpp::encode_checked(reply);
+  const auto verbatim = schemacpp::encode_verbatim_checked(reply);
   REQUIRE(canonical);
   REQUIRE(verbatim);
   CHECK(checks.member == 2);
   CHECK(checks.inner == 2);
-  CHECK(canonical->text == scrydantic::encode(reply).value().text);
-  CHECK(verbatim->text == scrydantic::encode_verbatim(reply).value().text);
+  CHECK(canonical->text == schemacpp::encode(reply).value().text);
+  CHECK(verbatim->text == schemacpp::encode_verbatim(reply).value().text);
   CHECK(canonical->text != verbatim->text);
   reply.policy.count = -1;
-  const auto rejected = scrydantic::encode_checked(reply);
+  const auto rejected = schemacpp::encode_checked(reply);
   REQUIRE_FALSE(rejected);
   CHECK(rejected.error().message == "$.policy.count environment setting is invalid");
   CHECK(rejected.error().model_message == "$.policy.count must be positive");
 
   for (const auto& result :
-       {scrydantic::encode_checked(std::numeric_limits<double>::quiet_NaN()),
-        scrydantic::encode_checked(std::string{"\xFF"}),
-        scrydantic::encode_checked(scrydantic::Json{.text = "["})}) {
+       {schemacpp::encode_checked(std::numeric_limits<double>::quiet_NaN()),
+        schemacpp::encode_checked(std::string{"\xFF"}),
+        schemacpp::encode_checked(schemacpp::Json{.text = "["})}) {
     REQUIRE_FALSE(result);
     CHECK(result.error().issues.empty());
     CHECK(result.error().model_message.empty());
@@ -1219,37 +1218,37 @@ TEST_CASE("a failed default keeps its provenance in a full issue report") {
     CAPTURE(preceding);
     REQUIRE_FALSE(result);
     const auto& error = result.error();
-    const bool full = preceding + 1 > scrydantic::max_issues;
-    CHECK(error.issues.size() == (full ? scrydantic::max_issues : preceding + 1));
+    const bool full = preceding + 1 > schemacpp::max_issues;
+    CHECK(error.issues.size() == (full ? schemacpp::max_issues : preceding + 1));
     CHECK(error.truncated == full);
     CHECK(error.model_message.empty());
     REQUIRE_FALSE(error.issues.empty());
     const auto& last = error.issues.back();
     CHECK(last.from_default);
-    CHECK(scrydantic::json_path(last.path) == path);
-    CHECK(std::ranges::count_if(error.issues, &scrydantic::Issue::from_default) == 1);
+    CHECK(schemacpp::json_path(last.path) == path);
+    CHECK(std::ranges::count_if(error.issues, &schemacpp::Issue::from_default) == 1);
     CHECK(error.message.contains("default " + std::string{path}));
   };
   int calls = 0;
-  const auto omitted = scrydantic::bind_handler<BadDefault>(
+  const auto omitted = schemacpp::bind_handler<BadDefault>(
       [&calls](BadDefault) { return ++calls; }, check_defaults);
-  const auto recovered = scrydantic::bind_handler<RecoveredDefault>(
+  const auto recovered = schemacpp::bind_handler<RecoveredDefault>(
       [&calls](RecoveredDefault) { return ++calls; }, check_defaults);
   for (const std::size_t preceding : {std::size_t{63}, std::size_t{64}}) {
     const auto missing = with_unknown_keys(preceding, "");
     const auto omitted_input = missing.substr(0, missing.size() - 2) + "}";
-    expect(scrydantic::decode<BadDefault>(omitted_input, check_defaults), preceding,
+    expect(schemacpp::decode<BadDefault>(omitted_input, check_defaults), preceding,
            "$.count");
     const auto tool = omitted(omitted_input);
     expect(tool, preceding, "$.count");
-    CHECK(tool.error().stage == scrydantic::ErrorStage::invalid_default);
+    CHECK(tool.error().stage == schemacpp::ErrorStage::invalid_default);
 
     const auto bad = with_unknown_keys(preceding, R"("zcount":"x")");
-    expect(scrydantic::decode<RecoveredDefault>(bad, check_defaults), preceding,
+    expect(schemacpp::decode<RecoveredDefault>(bad, check_defaults), preceding,
            "$.zcount");
     const auto recovered_tool = recovered(bad);
     expect(recovered_tool, preceding, "$.zcount");
-    CHECK(recovered_tool.error().stage == scrydantic::ErrorStage::invalid_default);
+    CHECK(recovered_tool.error().stage == schemacpp::ErrorStage::invalid_default);
   }
   CHECK(calls == 0);
 
@@ -1257,16 +1256,16 @@ TEST_CASE("a failed default keeps its provenance in a full issue report") {
   const auto stopped = with_unknown_keys(70, "");
   const auto early = omitted(stopped.substr(0, stopped.size() - 2) + "}");
   REQUIRE_FALSE(early);
-  CHECK(early.error().stage == scrydantic::ErrorStage::arguments);
+  CHECK(early.error().stage == schemacpp::ErrorStage::arguments);
   CHECK(early.error().truncated);
   CHECK_FALSE(
-      std::ranges::any_of(early.error().issues, &scrydantic::Issue::from_default));
+      std::ranges::any_of(early.error().issues, &schemacpp::Issue::from_default));
 
   // Without the failed default, a full report of input issues stays model-safe.
   const auto ordinary =
-      scrydantic::decode<RecoveredDefault>(with_unknown_keys(70, R"("zcount":2)"));
+      schemacpp::decode<RecoveredDefault>(with_unknown_keys(70, R"("zcount":2)"));
   REQUIRE_FALSE(ordinary);
-  CHECK(ordinary.error().issues.size() == scrydantic::max_issues);
+  CHECK(ordinary.error().issues.size() == schemacpp::max_issues);
   CHECK(ordinary.error().truncated);
   CHECK_FALSE(ordinary.error().model_message.empty());
 }
@@ -1277,11 +1276,11 @@ TEST_CASE("a strict duplicate past a full issue report stays visible") {
     std::map<std::string, int> zvalues;
   };
   const auto input = with_unknown_keys(64, R"("zvalues":"{\"k\":1,\"k\":2}")");
-  const auto decoded = scrydantic::decode<Nested>(
+  const auto decoded = schemacpp::decode<Nested>(
       input, {.coerce_structures = true, .reject_duplicate_keys = true});
   REQUIRE_FALSE(decoded);
-  CHECK(decoded.error().issues.size() == scrydantic::max_issues);
+  CHECK(decoded.error().issues.size() == schemacpp::max_issues);
   CHECK(decoded.error().truncated);
   CHECK(decoded.error().issues.back().kind == IssueKind::invalid_json);
-  CHECK(scrydantic::json_path(decoded.error().issues.back().path) == "$.zvalues");
+  CHECK(schemacpp::json_path(decoded.error().issues.back().path) == "$.zvalues");
 }

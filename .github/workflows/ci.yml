@@ -31,7 +31,7 @@ jobs:
       - run: ./scripts/format.sh --check
       - run: ./scripts/lint.sh
 
-  # The jobs that compile Scrydantic run in the official GCC image, pinned by
+  # The jobs that compile schemacpp run in the official GCC image, pinned by
   # digest, so CI builds with the released compiler that users have. Ubuntu
   # and its toolchain PPA package only development snapshots of GCC 16. To
   # update GCC, change the tag and the digest here; the other jobs reuse it.
@@ -99,16 +99,16 @@ jobs:
         if: matrix.mode == 'install'
         run: |
           cmake -S . -B build/package -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DSCRYDANTIC_BUILD_TESTS=OFF -DSCRYDANTIC_BUILD_EXAMPLES=OFF
+            -DSCHEMACPP_BUILD_TESTS=OFF -DSCHEMACPP_BUILD_EXAMPLES=OFF
           cmake --build build/package
           cmake --install build/package --prefix "${RUNNER_TEMP}/stage"
           echo "CONSUMER_ARGS=-DCMAKE_PREFIX_PATH=${RUNNER_TEMP}/stage" >> "${GITHUB_ENV}"
       - name: Use the source tree
         if: matrix.mode == 'subdirectory'
-        run: echo "CONSUMER_ARGS=-DSCRYDANTIC_SOURCE_DIR=${GITHUB_WORKSPACE}" >> "${GITHUB_ENV}"
+        run: echo "CONSUMER_ARGS=-DSCHEMACPP_SOURCE_DIR=${GITHUB_WORKSPACE}" >> "${GITHUB_ENV}"
       - name: Build and run both consumers
         run: |
           cmake -S tests/package -B build/consumer -G Ninja "${CONSUMER_ARGS}"
           cmake --build build/consumer
-          build/consumer/scrydantic_package_consumer
-          build/consumer/scrydantic_json_consumer
+          build/consumer/schemacpp_package_consumer
+          build/consumer/schemacpp_json_consumer
