@@ -37,12 +37,14 @@ std::string dispatch(const scrydantic::ToolSet<>& tools, std::string_view text) 
   }
   const auto& error = answer.error();
   std::clog << error.message << '\n';
+  // The same routing as the guide's stage table: only these stages carry a
+  // model message, and an empty one means the caller cannot fix the failure.
   using scrydantic::ErrorStage;
   switch (error.stage) {
-  case ErrorStage::unknown_tool:
-    return "unknown tool";
   case ErrorStage::arguments:
     return "check arguments: " + error.model_message;
+  case ErrorStage::unknown_tool:
+  case ErrorStage::supplier:
   case ErrorStage::handler:
     if (!error.model_message.empty()) {
       return "refused: " + error.model_message;
@@ -71,7 +73,8 @@ int main() {
       {R"({"name":1,"arguments":{}})", "invalid envelope"},
       {R"({"name":"lookup"})", "invalid envelope"},
       {R"({"name":"lookup","arguments":[]})", "invalid envelope"},
-      {R"({"name":"other","arguments":{}})", "unknown tool"},
+      {R"({"name":"other","arguments":{}})",
+       R"(refused: unknown tool "other"; known tools: lookup)"},
       {R"({"name":"lookup","arguments":{"id":"x"}})",
        "check arguments: $.id must be an integer"},
       {R"({"name":"lookup","arguments":{"id":0}})", "refused: choose a positive id"},

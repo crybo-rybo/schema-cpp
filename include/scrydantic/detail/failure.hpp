@@ -417,10 +417,18 @@ decode_cursor::recover(const std::size_t first) const {
 }
 
 // A handler can itself run a decoder or another tool. Its error still
-// belongs to the outer invocation stage, with all inner details intact.
+// belongs to the outer invocation stage, with its issues and host message
+// intact. Issues from a supplier or handler describe data the host chose, with
+// paths and keys the caller never sent, so they never reach the model. A
+// refusal built with fail() or tool_error() carries no issues and keeps its
+// model message.
 [[nodiscard]] inline std::unexpected<Error> tool_failure(Error error,
                                                          ErrorStage stage) {
   error.stage = stage;
+  if ((stage == ErrorStage::supplier || stage == ErrorStage::handler) &&
+      !error.issues.empty()) {
+    error.model_message.clear();
+  }
   return std::unexpected(std::move(error));
 }
 

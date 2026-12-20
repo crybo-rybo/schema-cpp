@@ -984,6 +984,9 @@ TEST_CASE("invocation stages distinguish nested failures from invalid arguments"
         REQUIRE(error.issues.size() == 1);
         CHECK(scrydantic::json_pointer(error.issues[0].path) == "/count");
         CHECK(error.issues[0].kind == scrydantic::IssueKind::wrong_type);
+        // The handler's own decode describes host data the caller never sent.
+        CHECK(error.model_message.empty());
+        CHECK(error.message == "$.count must be an integer");
       }
       if (stage == ErrorStage::result_validation ||
           stage == ErrorStage::result_encoding) {

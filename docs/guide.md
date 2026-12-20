@@ -1789,9 +1789,18 @@ constraints and no validators is not checked, and costs nothing.
 
 **Failures.** Route a bound call by `error.stage` (an `ErrorStage`).
 A handler may itself return a decode error with a full set of issues.
-The outer stage is still `handler`. Its issues, messages and truncation flag
-remain available, so a host can inspect them without asking the caller to
-change valid arguments.
+The outer stage is still `handler`. Its issues, host message and truncation
+flag remain available, so a host can inspect them without asking the caller to
+change valid arguments. The issues describe data the host chose, such as
+private keys and paths, so a `handler` or `supplier` error that has issues has
+an empty `model_message`. A refusal built with `fail` or `tool_error` has no
+issues and keeps its model message.
+
+Every stage leaves `model_message` empty when the caller cannot act on it. A
+host can therefore use one rule: send `model_message` for `arguments`, and for
+`unknown_tool`, `supplier` and `handler` when it is not empty. Report anything
+else as a host failure. Both bundled examples, `tool_host.cpp` and
+`tool_envelope.cpp`, route failures this way.
 
 | Stage | What failed |
 |---|---|
