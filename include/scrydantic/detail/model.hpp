@@ -622,6 +622,15 @@ consteval std::vector<field_layout> fields_of(const std::meta::info type) {
 template <typename Type>
 inline constexpr auto field_layouts_v = std::define_static_array(fields_of(^^Type));
 
+template <typename Type, std::meta::info Member>
+inline constexpr std::size_t field_position_v = [] {
+  std::size_t position = 0;
+  while (field_layouts_v<Type>[position].member != Member) {
+    ++position;
+  }
+  return position;
+}();
+
 template <const std::meta::info* Path, std::size_t Depth, std::size_t At = 0>
 [[nodiscard]] constexpr auto& declaring_object(auto& object) noexcept {
   if constexpr (At == Depth) {

@@ -4,8 +4,8 @@
 #include <cstddef>
 #include <expected>
 #include <meta>
+#include <scrydantic/detail/checks.hpp>
 #include <scrydantic/detail/constraints.hpp>
-#include <scrydantic/detail/decode.hpp>
 #include <scrydantic/detail/failure.hpp>
 #include <scrydantic/detail/model.hpp>
 #include <scrydantic/error.hpp>
