@@ -271,6 +271,13 @@ replacement clears an optional ID. If the representation already uses
 `std::optional` or a variant with `std::monostate`, another optional around
 the domain value would make JSON null ambiguous and is rejected.
 
+Since `to_wire` and `from_wire` can refuse a value, an adapted field makes its
+model checked, like a constraint does. `apply_patch` then checks a copy of the
+model before committing it, so the model must be copy-constructible, and each
+patch converts its adapted fields again. A move-only domain type can still be
+decoded and patch-decoded. Applying the patch to it fails to compile with a
+diagnostic.
+
 ## Annotations
 
 Annotations are C++26 attributes of the form `[[= value]]`. A member or a

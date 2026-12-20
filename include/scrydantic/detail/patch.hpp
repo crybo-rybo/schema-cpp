@@ -116,12 +116,20 @@ constexpr void replace_members(Model& candidate, Patch&& changes) {
 template <typename Model, typename Patch>
 [[nodiscard]] constexpr Status apply_changes(Model& value, Patch&& changes) {
   if constexpr (has_checks_v<Model>) {
-    Model candidate = value;
-    detail::replace_members(candidate, std::forward<Patch>(changes));
-    if (auto status = detail::validate_root(candidate); !status) {
-      return status;
+    // An adapter's conversion can reject a value, so an adapted field makes a
+    // model checked even when it declares no constraints.
+    static_assert(std::is_copy_constructible_v<Model>,
+                  "scrydantic::apply_patch checks a copy of the model before "
+                  "committing it, so applying a patch to a model with checks, "
+                  "including any adapted field, requires copy construction");
+    if constexpr (std::is_copy_constructible_v<Model>) {
+      Model candidate = value;
+      detail::replace_members(candidate, std::forward<Patch>(changes));
+      if (auto status = detail::validate_root(candidate); !status) {
+        return status;
+      }
+      value = std::move(candidate);
     }
-    value = std::move(candidate);
   } else {
     detail::replace_members(value, std::forward<Patch>(changes));
   }
