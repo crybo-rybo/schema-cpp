@@ -152,6 +152,7 @@ add_executable(
   codec/kind_variant_tests.cpp
   codec/map_tests.cpp
   codec/member_validator_tests.cpp
+  codec/model_contract_tests.cpp
   codec/number_spelling_tests.cpp
   codec/rename_all_tests.cpp
   codec/schema_annotation_tests.cpp
