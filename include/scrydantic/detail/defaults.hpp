@@ -101,6 +101,23 @@ consteval bool append_default_sequence(std::string& output, const Sequence& valu
   return true;
 }
 
+template <typename Map>
+consteval bool append_default_map(std::string& output, const Map& value,
+                                  const std::size_t depth) {
+  if (depth == max_json_depth) {
+    return false;
+  }
+  return append_map_entries(output, value,
+                            [&output, depth](const auto& key, const auto& mapped) {
+                              if (!is_utf8(key)) {
+                                return false;
+                              }
+                              append_json_string(output, key);
+                              output.push_back(':');
+                              return append_default(output, mapped, depth + 1);
+                            });
+}
+
 template <typename Type, bool Tagged>
 consteval bool append_default_object(std::string& output, const Type& value,
                                      const std::size_t depth) {
@@ -213,6 +230,8 @@ consteval bool append_default(std::string& output, const Type& value,
     return !value.valueless_after_move() && append_default(output, *value, depth);
   } else if constexpr (kind == value_kind::sequence) {
     return append_default_sequence(output, value, depth);
+  } else if constexpr (kind == value_kind::map) {
+    return append_default_map(output, value, depth);
   } else if constexpr (kind == value_kind::variant) {
     return append_default_variant(output, value, depth);
   } else if constexpr (kind == value_kind::transparent) {

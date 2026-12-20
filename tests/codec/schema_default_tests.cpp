@@ -6,6 +6,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <flat_map>
+#include <functional>
 #include <inplace_vector>
 #include <limits>
 #include <memory>
@@ -13,6 +15,7 @@
 #include <optional>
 #include <scrydantic/annotations.hpp>
 #include <scrydantic/codec.hpp>
+#include <scrydantic/detail/defaults.hpp>
 #include <scrydantic/detail/json_number.hpp>
 #include <scrydantic/json.hpp>
 #include <string>
@@ -21,6 +24,19 @@
 #include <vector>
 
 namespace {
+
+// The map writer can run at compile time even on libraries where std::map itself
+// cannot be constructed in a constant expression yet.
+#ifdef __cpp_lib_constexpr_flat_map
+static_assert([] consteval {
+  std::flat_map<std::string, std::vector<int>, std::greater<>> values{};
+  values["z"] = {2, 3};
+  values["a"] = {1};
+  std::string output{};
+  return scrydantic::detail::append_default_map(output, values, 0) &&
+         output == R"({"a":[1],"z":[2,3]})";
+}());
+#endif
 
 // ---- Reading a schema ---------------------------------------------------------
 

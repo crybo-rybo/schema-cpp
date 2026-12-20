@@ -183,6 +183,43 @@ consteval bool iterates_in_key_order(const std::meta::info map) {
   return comparator == (^^std::less<std::string>) || comparator == (^^std::less<>);
 }
 
+// The runtime writer and schema defaults use the same canonical key order.
+// Sort iterators for unordered maps or custom comparators, leaving values in place.
+template <typename Map, typename Write>
+constexpr bool append_map_entries(std::string& output, const Map& value, Write write) {
+  output.push_back('{');
+  bool first = true;
+  const auto visit = [&](const auto& entry) {
+    if (!first) {
+      output.push_back(',');
+    }
+    first = false;
+    return write(entry.first, entry.second);
+  };
+  if constexpr (iterates_in_key_order(^^Map)) {
+    for (const auto& entry : value) {
+      if (!visit(entry)) {
+        return false;
+      }
+    }
+  } else {
+    std::vector<typename Map::const_iterator> entries{};
+    entries.reserve(value.size());
+    for (auto it = value.begin(); it != value.end(); ++it) {
+      entries.push_back(it);
+    }
+    std::ranges::sort(entries, {},
+                      [](const auto& it) { return std::string_view{(*it).first}; });
+    for (const auto& it : entries) {
+      if (!visit(*it)) {
+        return false;
+      }
+    }
+  }
+  output.push_back('}');
+  return true;
+}
+
 // Unwraps any std::indirect layers to the underlying value type.
 consteval std::meta::info owned_type(const std::meta::info type) {
   auto owned = plain_type(type);

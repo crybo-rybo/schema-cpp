@@ -208,54 +208,24 @@ template <spelling Spelling, typename Sequence>
   return true;
 }
 
-// Emits keys in canonical order directly if iterates_in_key_order, else sorts ptrs.
 template <spelling Spelling, typename Map>
 [[nodiscard]] bool write_map(encode_sink& sink, const Map& value,
                              const std::size_t depth) {
   if (depth == max_json_depth) [[unlikely]] {
     return nested_too_deep(sink);
   }
-  using Entry = typename Map::value_type;
-  bool first = true;
-  const auto write_entry = [&sink, &first, depth](const Entry& entry) -> bool {
-    if (!first) {
-      sink.output.push_back(',');
-    }
-    first = false;
-    if (!write_string(sink, entry.first)) [[unlikely]] {
-      return false;
-    }
-    sink.output.push_back(':');
-    if (!write_value<typename Map::mapped_type, Spelling>(sink, entry.second,
-                                                          depth + 1)) [[unlikely]] {
-      return sink.at_member(entry.first);
-    }
-    return true;
-  };
-  sink.output.push_back('{');
-  if constexpr (iterates_in_key_order(^^Map)) {
-    for (const Entry& entry : value) {
-      if (!write_entry(entry)) [[unlikely]] {
-        return false;
-      }
-    }
-  } else {
-    std::vector<const Entry*> entries{};
-    entries.reserve(value.size());
-    for (const Entry& entry : value) {
-      entries.push_back(&entry);
-    }
-    std::ranges::sort(entries, {}, [](const Entry* const entry) {
-      return std::string_view{entry->first};
-    });
-    for (const Entry* const entry : entries) {
-      if (!write_entry(*entry)) [[unlikely]] {
-        return false;
-      }
-    }
-  }
-  sink.output.push_back('}');
-  return true;
+  return append_map_entries(
+      sink.output, value, [&sink, depth](const auto& key, const auto& mapped) {
+        if (!write_string(sink, key)) [[unlikely]] {
+          return false;
+        }
+        sink.output.push_back(':');
+        if (!write_value<typename Map::mapped_type, Spelling>(sink, mapped, depth + 1))
+            [[unlikely]] {
+          return sink.at_member(key);
+        }
+        return true;
+      });
 }
 
 template <typename Type, bool Tagged>
