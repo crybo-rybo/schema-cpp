@@ -148,6 +148,7 @@ set(
   include/schemacpp/detail/json_bytes.hpp
   include/schemacpp/detail/json_compact.hpp
   include/schemacpp/detail/json_number.hpp
+  include/schemacpp/detail/json_scanner.hpp
   include/schemacpp/detail/json_text.hpp
   include/schemacpp/detail/json_utf.hpp
   include/schemacpp/detail/json_value.hpp
