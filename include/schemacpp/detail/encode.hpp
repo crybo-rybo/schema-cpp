@@ -68,6 +68,105 @@ template <typename Type>
   return error == std::errc{} && end == last;
 }
 
+// True when `text` (from std::to_chars) has no exponent and exponent in [-4, 15].
+[[nodiscard]] inline bool
+is_canonical_positional(const std::string_view text) noexcept {
+  const std::size_t start = text.front() == '-' ? 1U : 0U;
+  const auto dot = text.find('.', start);
+  if (dot == std::string_view::npos) {
+    return text.size() - start <= 16U;
+  }
+  if (dot - start > 16U) {
+    return false;
+  }
+  if (dot - start == 1U && text[start] == '0') {
+    std::size_t zeros = 0;
+    for (std::size_t i = dot + 1U; i < text.size() && text[i] == '0'; ++i) {
+      ++zeros;
+    }
+    return zeros < 4U;
+  }
+  return true;
+}
+
+inline std::size_t write_digits(char* dest, const char* src,
+                                const std::size_t count) noexcept {
+  for (std::size_t i = 0; i < count; ++i) {
+    dest[i] = src[i];
+  }
+  return count;
+}
+
+inline std::size_t spell_scientific_positional(char* buf, const char* digits,
+                                               const std::size_t count,
+                                               const int exponent) noexcept {
+  std::size_t out = 0;
+  if (exponent < 0) {
+    buf[out++] = '0';
+    buf[out++] = '.';
+    for (int z = -exponent - 1; z > 0; --z) {
+      buf[out++] = '0';
+    }
+    return out + write_digits(buf + out, digits, count);
+  }
+  const auto whole = static_cast<std::size_t>(exponent) + 1U;
+  if (count <= whole) {
+    out += write_digits(buf + out, digits, count);
+    for (std::size_t z = whole - count; z > 0; --z) {
+      buf[out++] = '0';
+    }
+    return out;
+  }
+  out += write_digits(buf + out, digits, whole);
+  buf[out++] = '.';
+  return out + write_digits(buf + out, digits + whole, count - whole);
+}
+
+// Re-spells scientific `std::to_chars` output (`[-]d[.ddd]e[+-]ee`) in canonical form.
+inline void append_canonical_from_scientific(std::string& output,
+                                             const std::string_view text,
+                                             const std::size_t exp_pos) {
+  std::array<char, 32> buf;
+  std::size_t out = 0;
+  std::size_t pos = 0;
+  if (text[0] == '-') {
+    buf[out++] = '-';
+    pos = 1U;
+  }
+  std::array<char, 20> digits;
+  std::size_t count = 0;
+  for (; pos < exp_pos; ++pos) {
+    if (text[pos] != '.') {
+      digits[count++] = text[pos];
+    }
+  }
+  int exponent = 0;
+  for (std::size_t i = exp_pos + 2U; i < text.size(); ++i) {
+    exponent = (exponent * 10) + (text[i] - '0');
+  }
+  if (text[exp_pos + 1U] == '-') {
+    exponent = -exponent;
+  }
+  if (exponent >= -4 && exponent <= 15) {
+    out +=
+        spell_scientific_positional(buf.data() + out, digits.data(), count, exponent);
+  } else {
+    buf[out++] = digits[0];
+    if (count > 1U) {
+      buf[out++] = '.';
+      out += write_digits(buf.data() + out, digits.data() + 1U, count - 1U);
+    }
+    buf[out++] = 'E';
+    if (exponent < 0) {
+      buf[out++] = '-';
+      exponent = -exponent;
+    }
+    const auto end = std::to_chars(buf.data() + out, buf.data() + buf.size(), exponent);
+    out = static_cast<std::size_t>(end.ptr - buf.data());
+  }
+  output.append(buf.data(), out);
+}
+
 template <std::floating_point Float>
 void append_canonical_float(std::string& output, const Float value,
                             const std::string_view text) {
@@ -75,14 +174,22 @@ void append_canonical_float(std::string& output, const Float value,
     output.append(text);
     return;
   }
-  double number{};
-  if constexpr (std::same_as<Float, double>) {
-    number = value;
-  } else {
-    // Cannot fail: `text` is std::to_chars' output for a finite float.
+  if constexpr (std::same_as<Float, float>) {
+    const auto exp_pos = text.find('e');
+    if (exp_pos == std::string_view::npos && is_canonical_positional(text)) {
+      output.append(text);
+      return;
+    }
+    if (exp_pos != std::string_view::npos) {
+      append_canonical_from_scientific(output, text, exp_pos);
+      return;
+    }
+    double number{};
     static_cast<void>(std::from_chars(text.data(), text.data() + text.size(), number));
+    append_canonical_json_number(output, number);
+  } else {
+    append_canonical_json_number(output, value);
   }
-  append_canonical_json_number(output, number);
 }
 
 template <typename Number>
@@ -101,7 +208,7 @@ template <typename Number>
     }
   }
   // 32 bytes fits any 64-bit integer or shortest round-trip double (<= 24 chars).
-  std::array<char, 32> buffer{};
+  std::array<char, 32> buffer;
   const auto written =
       std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
   const std::string_view text{buffer.data(), written.ptr};
@@ -141,11 +248,10 @@ template <typename Enum>
   if constexpr (!utf8_names_v<Enum>) {
     return not_utf8(sink);
   }
-  template for (constexpr std::meta::info enumerator : declared_enumerators_v<Enum>) {
-    if (value == [:enumerator:]) {
-      sink.output.append(quoted(json_name_of(enumerator)));
-      return true;
-    }
+  if (const std::string_view name = lookup_enumerator_name<Enum, true>(value);
+      !name.empty()) [[likely]] {
+    sink.output.append(name);
+    return true;
   }
   return sink.fail("is not a declared enumerator value");
 }
@@ -234,6 +340,68 @@ template <typename Set, typename Write>
   return true;
 }
 
+inline void reserve_extra(std::string& output, const std::size_t extra) {
+  const std::size_t current = output.size();
+  if (extra <= output.max_size() - current && current + extra > output.capacity()) {
+    output.reserve(current + extra);
+  }
+}
+
+template <typename Type> consteval std::size_t minimum_value_size() {
+  constexpr auto kind = kind_of(^^Type);
+  if constexpr (kind == value_kind::aggregate) {
+    return minimum_object_size<Type>();
+  } else if constexpr (kind == value_kind::floating) {
+    return 8;
+  } else if constexpr (kind == value_kind::boolean) {
+    return 4;
+  } else if constexpr (kind == value_kind::string || kind == value_kind::string_view ||
+                       kind == value_kind::enumeration) {
+    return 4;
+  } else if constexpr (kind == value_kind::variant) {
+    return 4;
+  } else {
+    return 2;
+  }
+}
+
+template <typename Enum, typename Set>
+[[nodiscard]] bool write_enum_set(encode_sink& sink, const Set& values) {
+  if constexpr (!utf8_names_v<Enum>) {
+    return not_utf8(sink);
+  }
+  std::array<std::string_view, 16> small{};
+  std::vector<std::string_view> large{};
+  std::string_view* dest = nullptr;
+  const std::size_t n = values.size();
+  if (n <= small.size()) {
+    dest = small.data();
+  } else {
+    large.resize(n);
+    dest = large.data();
+  }
+  std::size_t count = 0;
+  for (const auto& item : values) {
+    const std::string_view name = lookup_enumerator_name<Enum, true>(item);
+    if (name.empty()) {
+      static_cast<void>(sink.fail("is not a declared enumerator value"));
+      return sink.at_element(count);
+    }
+    dest[count++] = name;
+  }
+  std::ranges::sort(dest, dest + count);
+  for (std::size_t index = 0; index < count; ++index) {
+    if (index != 0) {
+      if (dest[index] == dest[index - 1]) {
+        return duplicate_set_item(sink, index);
+      }
+      sink.output.push_back(',');
+    }
+    sink.output.append(dest[index]);
+  }
+  return true;
+}
+
 template <typename Set, typename Write>
 [[nodiscard]] bool write_set_items(encode_sink& sink, const Set& values,
                                    const std::size_t depth, Write write) {
@@ -241,27 +409,39 @@ template <typename Set, typename Write>
   if constexpr (std::is_arithmetic_v<Item> || std::same_as<Item, std::string> ||
                 std::same_as<Item, std::string_view>) {
     return write_scalar_set(sink, values, write);
+  } else if constexpr (kind_of(^^Item) == value_kind::enumeration) {
+    return write_enum_set<Item>(sink, values);
   } else {
-    // Arbitrary elements can lack operator<, or two distinct C++ values
-    // can serialize identically. Encode just once, then order by JSON bytes.
-    std::vector<std::string> encoded;
-    encoded.reserve(values.size());
+    // Encode into one contiguous arena and sort slice ranges (2 allocs vs N+1).
+    std::string arena{};
+    std::vector<std::pair<std::size_t, std::size_t>> slices{};
+    slices.reserve(values.size());
+    if (values.size() <= arena.max_size() / minimum_value_size<Item>()) {
+      arena.reserve(values.size() * minimum_value_size<Item>());
+    }
+    encode_sink part{.output = arena, .spelling = sink.spelling};
     for (const auto& item : values) {
-      encode_sink part{.output = encoded.emplace_back(), .spelling = sink.spelling};
+      const std::size_t start = arena.size();
       if (!write_value<Item>(part, item, depth)) {
         sink.failure = std::move(part.failure);
-        return sink.at_element(encoded.size() - 1);
+        return sink.at_element(slices.size());
       }
+      slices.emplace_back(start, arena.size() - start);
     }
-    std::ranges::sort(encoded);
-    for (std::size_t index = 0; index < encoded.size(); ++index) {
+    const auto view_of = [&](const std::pair<std::size_t, std::size_t>& slice) {
+      return std::string_view{arena.data() + slice.first, slice.second};
+    };
+    std::ranges::sort(slices, {}, view_of);
+    reserve_extra(sink.output, arena.size() + slices.size());
+    for (std::size_t index = 0; index < slices.size(); ++index) {
+      const std::string_view current = view_of(slices[index]);
       if (index != 0) {
-        if (encoded[index] == encoded[index - 1]) {
+        if (current == view_of(slices[index - 1])) {
           return duplicate_set_item(sink, index);
         }
         sink.output.push_back(',');
       }
-      sink.output.append(encoded[index]);
+      sink.output.append(current);
     }
     return true;
   }
@@ -273,15 +453,12 @@ template <typename Sequence>
   if (depth == max_json_depth) [[unlikely]] {
     return nested_too_deep(sink);
   }
-  // Every item except the first also needs a comma. Count the opening
-  // bracket in place of that first comma and avoid overflowing size_t.
   if constexpr (kind_of(^^Sequence) == value_kind::sequence) {
     using Item = typename Sequence::value_type;
-    if constexpr (kind_of(^^Item) == value_kind::aggregate) {
-      constexpr auto stride = minimum_object_size<Item>() + 1;
-      if (value.size() <= (sink.output.max_size() - sink.output.size()) / stride) {
-        sink.output.reserve(sink.output.size() + value.size() * stride);
-      }
+    constexpr std::size_t stride = minimum_value_size<Item>() + 1U;
+    const std::size_t n = value.size();
+    if (n > 0 && n <= (sink.output.max_size() - sink.output.size() - 1U) / stride) {
+      reserve_extra(sink.output, n * stride + 1U);
     }
   }
   sink.output.push_back('[');
@@ -323,6 +500,11 @@ template <typename Map>
                              const std::size_t depth) {
   if (depth == max_json_depth) [[unlikely]] {
     return nested_too_deep(sink);
+  }
+  constexpr std::size_t stride = minimum_value_size<typename Map::mapped_type>() + 6U;
+  const std::size_t n = value.size();
+  if (n > 0 && n <= (sink.output.max_size() - sink.output.size() - 2U) / stride) {
+    reserve_extra(sink.output, n * stride + 2U);
   }
   return append_map_entries(sink.output, value, write_entry(sink, depth));
 }
@@ -534,20 +716,161 @@ bool write_value(encode_sink& sink, const Type& value, const std::size_t depth) 
   }
 }
 
+template <typename Type>
+[[nodiscard]] std::size_t initial_reserve_hint(const Type& value) noexcept {
+  constexpr auto kind = kind_of(^^Type);
+  if constexpr (kind == value_kind::aggregate) {
+    std::size_t bytes = minimum_object_size<Type>();
+    template for (constexpr field_layout field : field_layouts_v<Type>) {
+      const auto& owner = declaring_object<field.path, field.depth>(value);
+      const auto& member = owner.[:field.member:];
+      using Member = std::remove_cvref_t<decltype(member)>;
+      if constexpr (kind_of(^^Member) == value_kind::string ||
+                    kind_of(^^Member) == value_kind::string_view) {
+        bytes += member.size();
+      } else if constexpr (kind_of(^^Member) == value_kind::json) {
+        bytes += member.text.size();
+      }
+    }
+    return bytes;
+  } else if constexpr (kind == value_kind::string || kind == value_kind::string_view) {
+    return value.size() + 2U;
+  } else if constexpr (kind == value_kind::json) {
+    return value.text.size();
+  } else {
+    return 0;
+  }
+}
+
 // `Type` is cv/ref-stripped for value writers; failures are host-only.
 template <typename Type>
 [[nodiscard]] Result<Json> encode_value(const Type& value,
                                         const encode_spelling spelling = {}) {
   using Value = std::remove_cvref_t<Type>;
   std::string output{};
-  if constexpr (kind_of(^^Value) == value_kind::aggregate) {
-    output.reserve(minimum_object_size<Value>());
+  if (const std::size_t hint = initial_reserve_hint(value); hint > 0) {
+    reserve_extra(output, hint);
   }
   encode_sink sink{.output = output, .spelling = spelling};
   if (!write_value<Value>(sink, value, 0)) [[unlikely]] {
     return std::unexpected(std::move(sink).error());
   }
   return Json{.text = std::move(output)};
+}
+
+// Compile-time alias classification for `encode_into` output-aliasing checks.
+enum class alias_kind : std::uint8_t {
+  none,
+  inline_only,
+  indirect_or_view,
+};
+
+consteval alias_kind combine_alias(const alias_kind a, const alias_kind b) {
+  return static_cast<alias_kind>(
+      std::max(static_cast<std::uint8_t>(a), static_cast<std::uint8_t>(b)));
+}
+
+consteval alias_kind alias_kind_of(std::meta::info reflected,
+                                   std::vector<std::meta::info>& visited);
+
+consteval alias_kind aggregate_alias_kind(const std::meta::info type,
+                                          std::vector<std::meta::info>& visited) {
+  if (std::ranges::contains(visited, type)) {
+    return alias_kind::indirect_or_view;
+  }
+  visited.push_back(type);
+  alias_kind result = alias_kind::none;
+  for (const auto member : data_members_of(type, true)) {
+    if (std::meta::is_reference_type(std::meta::type_of(member))) {
+      result = alias_kind::indirect_or_view;
+      break;
+    }
+    result = combine_alias(result, alias_kind_of(std::meta::type_of(member), visited));
+    if (result == alias_kind::indirect_or_view) {
+      break;
+    }
+  }
+  visited.pop_back();
+  return result;
+}
+
+consteval alias_kind composite_alias_kind(const value_kind kind,
+                                          const std::meta::info type,
+                                          std::vector<std::meta::info>& visited) {
+  if (kind == value_kind::sequence) {
+    const auto elem = alias_kind_of(element_of(type), visited);
+    const auto seq = sequence_kind_of(type);
+    return elem == alias_kind::none
+               ? alias_kind::none
+               : (seq == sequence_kind::exact || seq == sequence_kind::bounded
+                      ? elem
+                      : alias_kind::indirect_or_view);
+  }
+  if (kind == value_kind::tuple) {
+    alias_kind result = alias_kind::none;
+    for (const auto item : std::meta::template_arguments_of(type)) {
+      result = combine_alias(result, alias_kind_of(item, visited));
+    }
+    return result;
+  }
+  if (kind == value_kind::variant) {
+    alias_kind result = alias_kind::none;
+    for (const auto alt : alternatives_of(type)) {
+      if (alternative_kind_of(alt) != alternative_kind::null) {
+        result = combine_alias(result, alias_kind_of(alt, visited));
+      }
+    }
+    return result;
+  }
+  const auto member = transparent_member_of(type);
+  return std::meta::is_reference_type(std::meta::type_of(member))
+             ? alias_kind::indirect_or_view
+             : alias_kind_of(std::meta::type_of(member), visited);
+}
+
+consteval alias_kind alias_kind_of(const std::meta::info reflected,
+                                   std::vector<std::meta::info>& visited) {
+  const auto type = plain_type(reflected);
+  const auto kind = kind_of(type);
+  switch (kind) {
+  case value_kind::string:
+  case value_kind::json:
+  case value_kind::json_object:
+  case value_kind::json_array:
+    return alias_kind::inline_only;
+  case value_kind::string_view:
+  case value_kind::bytes_view:
+  case value_kind::adapted:
+  case value_kind::map:
+    return alias_kind::indirect_or_view;
+  case value_kind::optional:
+    return alias_kind_of(element_of(type), visited);
+  case value_kind::indirect:
+    return alias_kind_of(element_of(type), visited) == alias_kind::none
+               ? alias_kind::none
+               : alias_kind::indirect_or_view;
+  case value_kind::sequence:
+  case value_kind::tuple:
+  case value_kind::variant:
+  case value_kind::transparent:
+    return composite_alias_kind(kind, type, visited);
+  case value_kind::aggregate:
+    return aggregate_alias_kind(type, visited);
+  default:
+    return alias_kind::none;
+  }
+}
+
+template <typename Type>
+inline constexpr alias_kind alias_kind_v = [] consteval {
+  std::vector<std::meta::info> visited{};
+  return alias_kind_of(^^Type, visited);
+}();
+
+[[nodiscard]] inline bool pointer_in_range(const void* needle, const void* first,
+                                           const void* last) noexcept {
+  const std::less<const void*> less{};
+  return !less(needle, first) && less(needle, last);
 }
 
 // A later member can refer to the buffer or view its old storage. Check
@@ -582,6 +905,16 @@ template <typename Type>
       return references_output(entry.first, output, depth + 1) ||
              references_output(entry.second, output, depth + 1);
     });
+  } else if constexpr (kind_of(^^Type) == value_kind::sequence &&
+                       sequence_kind_of(^^Type) != sequence_kind::set) {
+    if constexpr (alias_kind_v<typename Type::value_type> == alias_kind::inline_only) {
+      return pointer_in_range(std::addressof(output), value.data(),
+                              value.data() + value.size());
+    } else {
+      return !visit_positions(value, [&](const auto& item, std::size_t) {
+        return !references_output(item, output, depth + 1);
+      });
+    }
   } else {
     return !visit_positions(value, [&](const auto& item, std::size_t) {
       return !references_output(item, output, depth + 1);
@@ -598,32 +931,35 @@ template <typename Type>
 template <typename Type>
 [[nodiscard]] bool references_output(const Type& value, const std::string& output,
                                      const std::size_t depth) {
-  constexpr auto kind = kind_of(^^Type);
-  if constexpr (kind == value_kind::string) {
-    return std::addressof(value) == std::addressof(output);
-  } else if constexpr (kind == value_kind::string_view ||
-                       kind == value_kind::bytes_view) {
-    return views_output(value.data(), output);
-  } else if constexpr (is_raw_json(kind)) {
-    return std::addressof(value.text) == std::addressof(output);
-  } else if constexpr (kind <= value_kind::enumeration) {
+  constexpr auto alias = alias_kind_v<std::remove_cvref_t<Type>>;
+  if constexpr (alias == alias_kind::none) {
     return false;
-  } else if constexpr (kind == value_kind::optional) {
-    return value.has_value() && references_output(*value, output, depth);
-  } else if constexpr (kind == value_kind::indirect) {
-    return !value.valueless_after_move() && references_output(*value, output, depth);
-  } else if constexpr (kind == value_kind::variant) {
-    return !value.valueless_by_exception() &&
-           std::visit(
-               [&](const auto& item) { return references_output(item, output, depth); },
-               value);
-  } else if constexpr (kind == value_kind::adapted) {
-    // A converter can read private state that aliases the destination.
-    return true;
-  } else if constexpr (kind == value_kind::transparent) {
-    return references_output(value.[:transparent_member_of(^^Type):], output, depth);
+  } else if constexpr (alias == alias_kind::inline_only) {
+    return pointer_in_range(std::addressof(output), std::addressof(value),
+                            std::addressof(value) + 1);
   } else {
-    return container_references_output(value, output, depth);
+    constexpr auto kind = kind_of(^^Type);
+    if constexpr (kind == value_kind::string_view || kind == value_kind::bytes_view) {
+      return views_output(value.data(), output);
+    } else if constexpr (kind == value_kind::optional) {
+      return value.has_value() && references_output(*value, output, depth);
+    } else if constexpr (kind == value_kind::indirect) {
+      return !value.valueless_after_move() && references_output(*value, output, depth);
+    } else if constexpr (kind == value_kind::variant) {
+      return !value.valueless_by_exception() &&
+             std::visit(
+                 [&](const auto& item) {
+                   return references_output(item, output, depth);
+                 },
+                 value);
+    } else if constexpr (kind == value_kind::adapted) {
+      // A converter can read private state that aliases the destination.
+      return true;
+    } else if constexpr (kind == value_kind::transparent) {
+      return references_output(value.[:transparent_member_of(^^Type):], output, depth);
+    } else {
+      return container_references_output(value, output, depth);
+    }
   }
 }
 
@@ -641,6 +977,9 @@ template <typename Type>
   }
 
   const auto start = output.size();
+  if (const std::size_t hint = initial_reserve_hint(value); hint > 0) {
+    reserve_extra(output, hint);
+  }
   encode_sink sink{.output = output, .spelling = spelling};
   try {
     if (write_value<Value>(sink, value, 0)) [[likely]] {

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <limits>
 #include <random>
+#include <schemacpp/codec.hpp>
 #include <schemacpp/detail/json_number.hpp>
 #include <schemacpp/json.hpp>
 #include <string>
@@ -88,6 +89,48 @@ TEST_CASE("doubles are spelled at compile time as the canonical writer spells th
     const auto canonical = schemacpp::format_json_number(value);
     if (spelled(value) != canonical && ++mismatches <= 5) {
       UNSCOPED_INFO(canonical << " was spelled " << spelled(value));
+    }
+  }
+  CHECK(mismatches == 0);
+}
+
+TEST_CASE("canonical float encoding matches reference round-trip spelling") {
+  std::vector<float> values{0.0F, -0.0F, std::numeric_limits<float>::denorm_min(),
+                            std::numeric_limits<float>::min(),
+                            std::numeric_limits<float>::max()};
+  for (int exponent = -149; exponent < 128; ++exponent) {
+    const float power = std::ldexp(1.0F, exponent);
+    values.insert(values.end(),
+                  {power, std::nextafter(power, 0.0F),
+                   std::nextafter(power, std::numeric_limits<float>::max())});
+  }
+  std::mt19937 generator{20261220U};
+  for (int sample = 0; sample < 8000; ++sample) {
+    const auto value = std::bit_cast<float>(static_cast<std::uint32_t>(generator()));
+    if (std::isfinite(value)) {
+      values.push_back(value);
+    }
+  }
+  for (const float value : std::vector<float>{values}) {
+    values.push_back(-value);
+  }
+  std::size_t mismatches = 0;
+  for (const float value : values) {
+    std::array<char, 32> buf{};
+    const auto end = std::to_chars(buf.data(), buf.data() + buf.size(), value);
+    const std::string_view text{buf.data(), end.ptr};
+    std::string expected;
+    if (schemacpp::detail::reads_as_integer(text)) {
+      expected = std::string{text};
+    } else {
+      double parsed{};
+      std::from_chars(text.data(), text.data() + text.size(), parsed);
+      expected = schemacpp::format_json_number(parsed);
+    }
+    const auto encoded = schemacpp::encode(value);
+    REQUIRE(encoded);
+    if (encoded->text != expected && ++mismatches <= 5) {
+      UNSCOPED_INFO(value << " expected " << expected << " got " << encoded->text);
     }
   }
   CHECK(mismatches == 0);

@@ -9,6 +9,7 @@
 #include <flat_map>
 #include <functional>
 #include <inplace_vector>
+#include <limits>
 #include <map>
 #include <memory>
 #include <meta>
@@ -336,21 +337,81 @@ consteval bool iterates_in_key_order(const std::meta::info map) {
   return comparator == (^^std::less<std::string>) || comparator == (^^std::less<>);
 }
 
+// Lightweight sorted view for unordered or custom-comparator maps.
+// Keeps up to 16 entries on the stack (zero heap allocs) and caches keys beside
+// value pointers to avoid chasing hash-node pointers during std::ranges::sort.
+template <typename Map> class ordered_map_entries {
+public:
+  using mapped_type = typename Map::mapped_type;
+
+  struct entry {
+    std::string_view key{};
+    const mapped_type* mapped{};
+  };
+
+  class iterator {
+  public:
+    using difference_type = std::ptrdiff_t;
+    using value_type = std::pair<std::string_view, const mapped_type&>;
+
+    constexpr iterator() noexcept = default;
+    constexpr explicit iterator(const entry* ptr) noexcept : ptr_{ptr} {}
+
+    [[nodiscard]] constexpr value_type operator*() const noexcept {
+      return {ptr_->key, *ptr_->mapped};
+    }
+    constexpr iterator& operator++() noexcept {
+      ++ptr_;
+      return *this;
+    }
+    constexpr void operator++(int) noexcept { ++ptr_; }
+    constexpr bool operator==(const iterator& other) const noexcept = default;
+
+  private:
+    const entry* ptr_{};
+  };
+
+  constexpr explicit ordered_map_entries(const Map& value) {
+    const std::size_t n = value.size();
+    entry* dest = nullptr;
+    if (n <= inline_capacity) {
+      dest = small_.data();
+    } else {
+      large_.resize(n);
+      dest = large_.data();
+    }
+    std::size_t i = 0;
+    for (const auto& [k, v] : value) {
+      dest[i++] = {std::string_view{k}, std::addressof(v)};
+    }
+    count_ = n;
+    if (n > 1) {
+      std::ranges::sort(dest, dest + n, {}, &entry::key);
+    }
+  }
+
+  [[nodiscard]] constexpr iterator begin() const noexcept {
+    return iterator{count_ <= inline_capacity ? small_.data() : large_.data()};
+  }
+  [[nodiscard]] constexpr iterator end() const noexcept {
+    const entry* base = count_ <= inline_capacity ? small_.data() : large_.data();
+    return iterator{base + count_};
+  }
+
+private:
+  static constexpr std::size_t inline_capacity = 16;
+  std::array<entry, inline_capacity> small_{};
+  std::vector<entry> large_{};
+  std::size_t count_{};
+};
+
 // The runtime writer and schema defaults use the same canonical key order.
-// Sort iterators for unordered maps or custom comparators, leaving values in place.
+// Sort cached key/value pairs for unordered maps or custom comparators.
 template <typename Map> constexpr auto ordered_entries(const Map& value) {
   if constexpr (iterates_in_key_order(^^Map)) {
     return std::views::all(value);
   } else {
-    std::vector<typename Map::const_iterator> entries{};
-    entries.reserve(value.size());
-    for (auto it = value.begin(); it != value.end(); ++it) {
-      entries.push_back(it);
-    }
-    std::ranges::sort(entries, {},
-                      [](const auto& it) { return std::string_view{(*it).first}; });
-    return std::move(entries) |
-           std::views::transform([](const auto& it) -> decltype(auto) { return *it; });
+    return ordered_map_entries<Map>{value};
   }
 }
 
@@ -1067,17 +1128,96 @@ find_enumerator(const std::string_view name) noexcept {
   return names.find(name);
 }
 
-// write_enum() keeps its own loop to splice compile-time quoted strings.
+consteval std::string_view quoted(std::string_view text);
+
+// Dense contiguous enum lookup table when values span a small range.
+template <typename Enum> struct enum_range {
+  using underlying = std::underlying_type_t<Enum>;
+  using unsigned_t = std::make_unsigned_t<underlying>;
+  underlying min_value{};
+  std::size_t span{};
+  bool dense{};
+};
+
+template <typename Enum>
+inline constexpr enum_range<Enum> enum_range_v = [] consteval {
+  using underlying = std::underlying_type_t<Enum>;
+  using unsigned_t = std::make_unsigned_t<underlying>;
+  if constexpr (declared_enumerators_v<Enum>.empty()) {
+    return enum_range<Enum>{};
+  } else {
+    underlying low = std::numeric_limits<underlying>::max();
+    underlying high = std::numeric_limits<underlying>::lowest();
+    template for (constexpr std::meta::info enumerator : declared_enumerators_v<Enum>) {
+      constexpr auto v = std::to_underlying([:enumerator:]);
+      if (v < low) {
+        low = v;
+      }
+      if (v > high) {
+        high = v;
+      }
+    }
+    const auto diff = static_cast<std::size_t>(static_cast<unsigned_t>(
+        static_cast<unsigned_t>(high) - static_cast<unsigned_t>(low)));
+    const bool ok = diff < 256U && diff <= declared_enumerators_v<Enum>.size() * 2U;
+    return enum_range<Enum>{
+        .min_value = low,
+        .span = ok ? diff + 1U : 0U,
+        .dense = ok,
+    };
+  }
+}();
+
+template <typename Enum, bool Quoted>
+inline constexpr auto dense_enum_names_v = [] consteval {
+  using unsigned_t = std::make_unsigned_t<std::underlying_type_t<Enum>>;
+  constexpr auto info = enum_range_v<Enum>;
+  std::array<std::string_view, info.span> table{};
+  template for (constexpr std::meta::info enumerator : declared_enumerators_v<Enum>) {
+    constexpr auto raw = std::to_underlying([:enumerator:]);
+    constexpr auto idx = static_cast<std::size_t>(static_cast<unsigned_t>(
+        static_cast<unsigned_t>(raw) - static_cast<unsigned_t>(info.min_value)));
+    constexpr std::string_view name = json_name_of(enumerator);
+    if constexpr (Quoted) {
+      table[idx] = quoted(name);
+    } else {
+      table[idx] = name;
+    }
+  }
+  return table;
+}();
+
+template <typename Enum, bool Quoted = false>
+[[nodiscard]] constexpr std::string_view
+lookup_enumerator_name(const Enum value) noexcept {
+  constexpr auto info = enum_range_v<Enum>;
+  if constexpr (info.dense) {
+    using unsigned_t = std::make_unsigned_t<std::underlying_type_t<Enum>>;
+    const auto offset = static_cast<std::size_t>(
+        static_cast<unsigned_t>(static_cast<unsigned_t>(std::to_underlying(value)) -
+                                static_cast<unsigned_t>(info.min_value)));
+    if (offset < info.span) {
+      return dense_enum_names_v<Enum, Quoted>[offset];
+    }
+    return {};
+  } else {
+    template for (constexpr std::meta::info enumerator : declared_enumerators_v<Enum>) {
+      if (value == [:enumerator:]) {
+        if constexpr (Quoted) {
+          return quoted(json_name_of(enumerator));
+        } else {
+          return json_name_of(enumerator);
+        }
+      }
+    }
+    return {};
+  }
+}
+
 template <typename Enum>
 [[nodiscard]] constexpr std::string_view
 find_enumerator_name(const Enum value) noexcept {
-  template for (constexpr std::meta::info enumerator : declared_enumerators_v<Enum>) {
-    constexpr std::string_view json_name = json_name_of(enumerator);
-    if (value == [:enumerator:]) {
-      return json_name;
-    }
-  }
-  return {};
+  return lookup_enumerator_name<Enum, false>(value);
 }
 
 // The range constructor avoids GCC 16's ASan null checks on reflected strings.
