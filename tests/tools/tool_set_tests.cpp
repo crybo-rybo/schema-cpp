@@ -425,3 +425,61 @@ TEST_CASE("several threads call one const tool set at once") {
   CHECK(calls->load() == static_cast<std::int64_t>(threads) * rounds);
   CHECK(std::ranges::max(highest) == calls->load());
 }
+
+TEST_CASE("a set checks single tools and groups together in listing order") {
+  const auto set = scrydantic::ToolSet<>::make(
+      named("start"), scrydantic::bind<^^room_tools>(),
+      scrydantic::make_tool<NoArguments>("finish", "Finish",
+                                         [](NoArguments) { return 1; }));
+  REQUIRE(set);
+  CHECK(names_of(*set) ==
+        std::vector<std::string>{"start", "look", "walk", "eat", "finish"});
+  const auto answer = set->invoke("finish", "{}");
+  REQUIRE(answer);
+  CHECK(answer->text == "1");
+  const auto one = scrydantic::ToolSet<>::make(named("one"));
+  REQUIRE(one);
+  CHECK(one->find("one") != nullptr);
+  const auto duplicate =
+      scrydantic::ToolSet<>::make(scrydantic::bind<^^room_tools>(), named("walk"));
+  REQUIRE_FALSE(duplicate);
+  CHECK(duplicate.error().message == R"(two tools are named "walk")");
+  const auto missing =
+      scrydantic::ToolSet<>::make(named("ok"), scrydantic::BoundTool<>{.name = "none"});
+  REQUIRE_FALSE(missing);
+  CHECK(missing.error().message == R"(tool "none" has no handler)");
+  const auto contextual = scrydantic::ToolSet<Session>::make(
+      {},
+      scrydantic::make_tool<NoArguments, Session>(
+          "id", "Current ID",
+          [](const Session& session, NoArguments) { return session.user; }),
+      scrydantic::bind<^^guest_tools, Session>());
+  REQUIRE(contextual);
+  CHECK(names_of(*contextual) == std::vector<std::string>{"id", "greet"});
+}
+
+namespace catalog_metadata {
+[[
+  = scrydantic::tool{"Count something"}, = scrydantic::title{"Old counter"},
+  = scrydantic::deprecated
+]] inline int count(int n) {
+  return n;
+}
+[[= scrydantic::tool{"Read something"}]] inline void read() {}
+} // namespace catalog_metadata
+
+TEST_CASE("tool catalog metadata travels with the binding and its descriptor") {
+  constexpr auto catalog = scrydantic::describe<^^catalog_metadata>();
+  static_assert(catalog[0].title == "Old counter" && catalog[0].deprecated);
+  static_assert(catalog[1].title.empty() && !catalog[1].deprecated);
+  const auto tools = scrydantic::bind<^^catalog_metadata>();
+  REQUIRE(tools.size() == catalog.size());
+  for (std::size_t i = 0; i < catalog.size(); ++i) {
+    CHECK(tools[i].title == catalog[i].title);
+    CHECK(tools[i].deprecated == catalog[i].deprecated);
+    CHECK(tools[i].input_schema.text == catalog[i].input_schema);
+    CHECK_FALSE(tools[i].input_schema.text.contains("Old counter"));
+  }
+  CHECK(tools[0].name == "count");
+  CHECK(tools[0].description == "Count something");
+}

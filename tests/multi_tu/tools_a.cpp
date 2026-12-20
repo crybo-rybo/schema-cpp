@@ -12,6 +12,10 @@ namespace inventory_tools {
 } // namespace inventory_tools
 
 namespace echo_tools {
+[[
+  = scrydantic::tool{"Count"}, = scrydantic::title{"Legacy count"},
+  = scrydantic::deprecated
+]] void count();
 [[= scrydantic::tool{"Echo a count"}]] std::int32_t echo(std::int32_t count);
 std::int32_t twice(std::int32_t count);
 [[= scrydantic::tool{"Echo a capped count"}]] std::int32_t
@@ -59,4 +63,8 @@ HandBound wrapped_capped_from_a(const std::string_view arguments) {
 
 HandBound wrapped_padded_from_a(const std::string_view arguments) {
   return bind_by_hand<^^echo_tools::padded>(arguments);
+}
+
+std::vector<scrydantic::BoundTool<>> bind_catalog_from_a() {
+  return scrydantic::bind<^^echo_tools::count>();
 }

@@ -48,9 +48,9 @@ inline constexpr auto schema_targets = field_targets | class_targets | on_enum;
 inline constexpr annotation_rule annotation_rules[]{
     {^^name, field_targets | on_enumerator | on_tool},
     {^^description, schema_targets},
-    {^^title, schema_targets | on_enumerator},
+    {^^title, schema_targets | on_enumerator | on_tool},
     {^^format, schema_targets},
-    {^^deprecated_t, schema_targets},
+    {^^deprecated_t, schema_targets | on_tool},
     {^^keyword, schema_targets},
     {^^keyword_string, schema_targets},
     {^^rename_all, on_object | on_enum},

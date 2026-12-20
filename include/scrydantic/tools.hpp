@@ -166,6 +166,19 @@ consteval std::meta::info toolbox_tools_of(const std::meta::info type,
                              context);
 }
 
+/// Validate and encode a completed tool return exactly as a bound handler does.
+/// Pass the function's own result after checking try_apply() for supplier failure.
+template <typename Return>
+  requires(detail::result_type_problem(^^std::remove_cvref_t<Return>).empty())
+[[nodiscard]] Result<Json> encode_tool_result(Return&& result) {
+  return detail::encode_handler_result(std::forward<Return>(result));
+}
+
+/// Acknowledge a successful void call.
+[[nodiscard]] inline Result<Json> encode_tool_result() {
+  return detail::acknowledgment();
+}
+
 /// Wraps a const-callable `handler` taking `Args` into a type-erased ToolFunction.
 template <typename Args, typename Context = void, typename Handler>
 [[nodiscard]] ToolFunction<Context> bind_handler(Handler&& handler,
@@ -291,6 +304,10 @@ template <typename Toolbox, typename Context = void,
 
 /// Move-only registry of uniquely named BoundTools with O(log N) lookup and dispatch.
 template <typename Context = void> class ToolSet {
+  template <typename Group>
+  static constexpr bool is_group = std::same_as<Group, BoundTool<Context>> ||
+                                   std::same_as<Group, std::vector<BoundTool<Context>>>;
+
 public:
   ToolSet() = default;
   /// Deleted so std::is_copy_constructible stays false (vector of move-only
@@ -319,15 +336,29 @@ public:
     return set;
   }
 
-  /// Combines bindings in order, checking names across all groups.
+  /// Combine individual tools and groups in order, checking across all names.
   template <typename... Groups>
-    requires(sizeof...(Groups) > 0 &&
-             (std::same_as<Groups, std::vector<BoundTool<Context>>> && ...))
+    requires(sizeof...(Groups) > 0 && (is_group<Groups> && ...))
   [[nodiscard]] static Result<ToolSet> make(std::vector<BoundTool<Context>> first,
                                             Groups... rest) {
-    first.reserve(first.size() + (rest.size() + ...));
-    (first.append_range(std::views::as_rvalue(rest)), ...);
+    const auto as_span =
+        []<typename Group>(Group& group) -> std::span<BoundTool<Context>> {
+      if constexpr (std::same_as<Group, BoundTool<Context>>) {
+        return {&group, 1};
+      } else {
+        return group;
+      }
+    };
+    first.reserve(first.size() + (as_span(rest).size() + ...));
+    (first.append_range(std::views::as_rvalue(as_span(rest))), ...);
     return make(std::move(first));
+  }
+
+  template <std::same_as<BoundTool<Context>> First, typename... Groups>
+    requires(is_group<Groups> && ...)
+  [[nodiscard]] static Result<ToolSet> make(First first, Groups... rest) {
+    return make(std::vector<BoundTool<Context>>{}, std::move(first),
+                std::move(rest)...);
   }
 
   /// Looks up a tool by exact name, or returns nullptr.

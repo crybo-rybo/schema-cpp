@@ -1320,7 +1320,18 @@ std::vector<scrydantic::BoundTool<>> tools = scrydantic::bind<^^weather>();
 ```
 
 Each `BoundTool` has a `name`, a `description`, an `input_schema`, an
-`output_schema`, and an `invoke` handler. The handler takes the arguments as
+`output_schema`, and an `invoke` handler. Two optional function annotations
+give the host a display `title` and a `deprecated` flag for its catalog.
+They default to an empty string and `false`. They leave the tool name,
+schemas and invocation unchanged.
+
+```cpp
+[[= scrydantic::tool{"Read a record"}, = scrydantic::title{"Legacy lookup"},
+  = scrydantic::deprecated]]
+std::string lookup(int id);
+```
+
+The handler takes the arguments as
 JSON text (a `std::string_view`, string literal, `std::string`, or `Json`), or
 as a `JsonView` that is already parsed (see **Parsed arguments**), and returns
 a `Result<Json>`:
@@ -1686,8 +1697,11 @@ that some uses see and others do not, and a compiler does not have to report
 it.
 
 **Dispatching by name.** `ToolSet<Context>::make(first, ...)` accepts one or more
-vectors of bound tools, in order, so a host can call each tool by name.
-It fails if two tools share a name or if one has no handler.
+bound tools, vectors of tools, or a mix. For example, a host can combine a
+single `make_tool` result with a namespace by calling
+`ToolSet<>::make(std::move(single), scrydantic::bind<^^weather>())`.
+The set preserves listing order and checks every name and handler across
+all groups. It fails if two tools share a name or if one has no handler.
 A name the set does not hold gets a refusal that lists the names it does, which
 `unknown_tool_error(name, known)` builds for a host that keeps its own table:
 
@@ -1786,8 +1800,8 @@ tool.invoke(R"({"title":"Fix the lamp"})")->text; // 1
 ```
 
 **Without handlers.** `describe<^^ns>()`, or `describe<Toolbox>()` for a
-class, returns the name, description, input schema, and output schema of each
-tool as compile-time constants, for a manifest that needs no handlers. A
+class, returns each tool's name, description, title, deprecation flag and
+two schemas as compile-time constants for a manifest that needs no handlers. A
 descriptor's `output_schema` is a `std::string_view`, empty for a tool that
 returns no value:
 
@@ -2078,6 +2092,22 @@ A function that returns `void` gives a `Status`. A function that returns a
 `Result` gives a `Result` of that `Result`, which keeps the function's failure
 apart from the supplier's. A function that returns an lvalue reference gives a
 `Result` of a `std::reference_wrapper`.
+
+**Encoding a completed call.** A custom executor can use
+`encode_tool_result(value)` on a returned value, `Result<T>` or `Status`.
+For a successful `void` call, use `encode_tool_result()`. The result is a
+`Result<Json>` with the same validation, verbatim JSON handling and failure
+stages as a bound tool. Acknowledgments are `{}`. Keep argument and supplier
+failures separate. With `try_apply`, check the outer result first.
+
+```cpp
+// A function returning T or Result<T>.
+auto applied = scrydantic::try_apply<Function, Context>(context, std::move(args));
+if (!applied) {
+  return std::unexpected(std::move(applied.error())); // supplier
+}
+return scrydantic::encode_tool_result(std::move(*applied));
+```
 
 **Finding your functions.** `annotated_functions_of` is the walk that `bind`
 finds tools with. It skips the templates and namespace aliases in a namespace,

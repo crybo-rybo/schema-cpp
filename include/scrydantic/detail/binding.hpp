@@ -54,33 +54,30 @@ template <typename Value>
   return encoded;
 }
 
+[[nodiscard]] inline Json acknowledgment() { return Json{.text = "{}"}; }
+
 template <typename Return>
-  requires(result_type_problem(^^std::remove_cvref_t<Return>).empty() &&
-           !is_acknowledgment(^^Return))
+  requires(result_type_problem(^^std::remove_cvref_t<Return>).empty())
 [[nodiscard]] Result<Json> encode_handler_result(Return&& result) {
   using ResultType = std::remove_cvref_t<Return>;
   if constexpr (expected_traits<ResultType>::recognized) {
     if (!result) {
       return tool_failure(std::forward<Return>(result).error(), ErrorStage::handler);
     }
-    return encode_tool_value(*result);
+    if constexpr (is_acknowledgment(^^ResultType)) {
+      return acknowledgment();
+    } else {
+      return encode_tool_value(*result);
+    }
   } else {
     return encode_tool_value(result);
   }
 }
 
-[[nodiscard]] inline Json acknowledgment() { return Json{.text = "{}"}; }
-
 template <typename Body> [[nodiscard]] Result<Json> run_tool(Body&& body) {
   using Return = decltype(std::forward<Body>(body)());
   if constexpr (std::is_void_v<Return>) {
     std::forward<Body>(body)();
-    return acknowledgment();
-  } else if constexpr (is_acknowledgment(^^Return)) {
-    auto status = std::forward<Body>(body)();
-    if (!status) {
-      return tool_failure(std::move(status).error(), ErrorStage::handler);
-    }
     return acknowledgment();
   } else {
     return encode_handler_result(std::forward<Body>(body)());
@@ -392,6 +389,8 @@ template <typename Tool, SchemaMode Mode>
           input_schema_v<function_arguments_t<typename Tool::binding>, Mode>,
       .output_schema =
           output_schema_of<std::meta::return_type_of(Tool::binding::function), Mode>(),
+      .title = Tool::title,
+      .deprecated = Tool::deprecated,
   };
 }
 
@@ -407,6 +406,8 @@ template <typename Context>
               ? std::nullopt
               : std::optional{Json{.text = std::string{descriptor.output_schema}}},
       .invoke = std::move(handler),
+      .title = std::string{descriptor.title},
+      .deprecated = descriptor.deprecated,
   };
 }
 

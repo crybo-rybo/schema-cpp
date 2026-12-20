@@ -284,12 +284,16 @@ template <typename Binding> inline constexpr bool is_bound_v = true;
 template <std::meta::info Diagnostic>
 inline constexpr bool is_bound_v<unbound_function<Diagnostic>> = false;
 
-// Records TU-accumulated tool name/description in mangling.
-template <typename Binding, std::meta::info Name, std::meta::info Description>
+// Capture the catalog metadata in the type. Declarations visible in another
+// translation unit may carry different annotations on this same function.
+template <typename Binding, std::meta::info Name, std::meta::info Description,
+          std::meta::info Title, bool Deprecated>
 struct bound_tool {
   using binding = Binding;
   static constexpr std::string_view name = constant_text_v<Name>;
   static constexpr std::string_view description = constant_text_v<Description>;
+  static constexpr std::string_view title = constant_text_v<Title>;
+  static constexpr bool deprecated = Deprecated;
 };
 
 // Records ordered bound_tool set in mangling as TU-visible declarations can differ.
@@ -415,7 +419,7 @@ tool_misplaced_annotation_problem(const annotation_set& annotations) {
     return "carries " + own_annotation_name(annotation) +
            ", which does not apply to functions";
   }
-  return {};
+  return extra_keywords_problem(annotations);
 }
 
 consteval std::string tool_annotation_problem(const std::meta::info function) {
@@ -942,11 +946,13 @@ consteval std::meta::info bound_function_of(const std::meta::info declared,
 
 consteval std::meta::info bound_tool_of(const std::meta::info function,
                                         const std::meta::info context) {
-  return std::meta::substitute(^^bound_tool,
-                               {
-                                   bound_function_of(function, context),
-                                   constant_text(tool_name_of(function)),
-                                   constant_text(tool_description_of(function))});
+  return std::meta::substitute(
+      ^^bound_tool,
+      {
+          bound_function_of(function, context), constant_text(tool_name_of(function)),
+          constant_text(tool_description_of(function)),
+          constant_text(annotated_text(function, ^^title).value_or("")),
+          std::meta::reflect_constant(has_annotation(function, ^^deprecated_t))});
 }
 
 consteval std::meta::info tool_set_of(const std::vector<std::meta::info>& functions,

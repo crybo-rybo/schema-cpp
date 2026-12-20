@@ -26,6 +26,8 @@ template <typename Context = void> struct BoundTool {
   /// Generated output schema, or empty when the tool returns void or Status.
   std::optional<Json> output_schema{};
   ToolFunction<Context> invoke{};
+  std::string title{};
+  bool deprecated{};
 };
 
 /// One tool's contract without a handler; all views point at static storage.
@@ -35,6 +37,8 @@ struct ToolDescriptor {
   std::string_view input_schema{};
   /// Generated output schema, or empty when the tool returns void or Status.
   std::string_view output_schema{};
+  std::string_view title{};
+  bool deprecated{};
 };
 
 } // namespace scrydantic

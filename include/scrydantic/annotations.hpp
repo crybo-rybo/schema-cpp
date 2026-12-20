@@ -113,7 +113,7 @@ template <const std::string_view& View> [[nodiscard]] consteval auto description
   return annotation{typename annotation::view_tag{}, View};
 }
 
-/// Sets the JSON Schema `title`. Schema-only: encoding and decoding do not check it.
+/// Sets a schema title or a tool catalog title. It has no effect on validation.
 template <std::size_t Size> struct title : detail::fixed_text<Size> {
   static_assert(Size > 1, "scrydantic::title must not be empty");
 
@@ -154,7 +154,7 @@ template <std::size_t Size> format(const char (&value)[Size]) -> format<Size>;
 
 struct deprecated_t {};
 
-/// Sets `"deprecated":true` in JSON Schema. Schema-only: not checked on encode/decode.
+/// Marks a schema or tool catalog entry as deprecated. The value remains usable.
 inline constexpr deprecated_t deprecated{};
 
 /// Overrides the JSON key of a member, JSON string of an enumerator, or tool name.

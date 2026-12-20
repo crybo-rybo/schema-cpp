@@ -233,8 +233,10 @@ namespace misplaced {
   return quantity;
 }
 [[ = scrydantic::tool{"Order"}, = scrydantic::validator ]] inline void validated() {}
-[[ = scrydantic::tool{"Volume"},
-   = scrydantic::title{"Volume"} ]] inline std::int32_t titled(std::int32_t level) {
+[[
+  = scrydantic::tool{"Volume"}, = scrydantic::title{"Volume"},
+  = scrydantic::title{"Level"}
+]] inline std::int32_t titled(std::int32_t level) {
   return level;
 }
 [[
@@ -245,8 +247,9 @@ namespace misplaced {
 }
 [[ = scrydantic::tool{"Volume"},
    = scrydantic::format{"uri"} ]] inline void formatted() {}
-[[ = scrydantic::tool{"Volume"},
-   = scrydantic::deprecated ]] inline void deprecated_tool() {}
+[[
+  = scrydantic::tool{"Volume"}, = scrydantic::deprecated, = scrydantic::deprecated
+]] inline void deprecated_tool() {}
 [[ = scrydantic::tool{"Open"},
    = scrydantic::transparent ]] inline void transparent_tool() {}
 [[= scrydantic::tool{"Greet"}]] inline std::string
@@ -405,17 +408,16 @@ static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::validated>(
                        "carries scrydantic::validator, which applies to validator "
                        "member functions"));
 static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::titled>(),
-                       "carries scrydantic::title, which applies to data members and "
-                       "classes"));
+                       "has more than one scrydantic::title annotation"));
 static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::keyworded>(),
                        "carries scrydantic::keyword, which applies to data members "
                        "and classes"));
 static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::formatted>(),
                        "carries scrydantic::format, which applies to data members and "
                        "classes"));
-static_assert(mentions(scrydantic::tools_diagnostic<^^invalid_tools::deprecated_tool>(),
-                       "carries scrydantic::deprecated, which applies to data members "
-                       "and classes"));
+static_assert(
+    mentions(scrydantic::tools_diagnostic<^^invalid_tools::deprecated_tool>(),
+             R"(has more than one keyword annotation with the key "deprecated")"));
 static_assert(
     mentions(scrydantic::tools_diagnostic<^^invalid_tools::transparent_tool>(),
              "carries scrydantic::transparent, which applies to class types"));
