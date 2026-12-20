@@ -21,7 +21,7 @@
 // value so an inexact conversion cannot make a constraint appear to pass.
 namespace scrydantic::detail {
 
-[[nodiscard]] inline std::size_t code_points(const std::string_view text) noexcept {
+[[nodiscard]] constexpr std::size_t code_points(const std::string_view text) noexcept {
   return static_cast<std::size_t>(std::ranges::count_if(text, [](const char byte) {
     return (static_cast<unsigned char>(byte) & 0xC0U) != 0x80U;
   }));
@@ -72,9 +72,9 @@ struct no_json {};
 // Floats from json_node check parsed value (schema parity) then converted value
 // (rounding); `[[maybe_unused]]` Source splits decode/validate specializations.
 template <typename Number, typename Source>
-[[nodiscard]] bool meets_end(const Number value, const Number limit,
-                             const checked_end& end, [[maybe_unused]] const Source view,
-                             const decode_cursor& here) {
+[[nodiscard]] constexpr bool
+meets_end(const Number value, const Number limit, const checked_end& end,
+          [[maybe_unused]] const Source view, const auto& here) {
   if constexpr (std::floating_point<Number> && std::same_as<Source, json_node>) {
     if (!within(compare_parsed(view, static_cast<double>(limit)), end)) {
       here.report(IssueKind::violated_constraint, end.reason);
@@ -92,8 +92,8 @@ template <typename Number, typename Source>
 }
 
 template <std::meta::info Constraint, typename Number, typename Source>
-[[nodiscard]] bool meets_range(const Number value, const Source view,
-                               const decode_cursor& here) {
+[[nodiscard]] constexpr bool meets_range(const Number value, const Source view,
+                                         const auto& here) {
   constexpr checked_range limits = checked_range_of(Constraint, ^^Number);
   if constexpr (limits.lower.present) {
     if (!meets_end(value, bound_value<Number>(limits.lower.value), limits.lower, view,
@@ -140,9 +140,9 @@ template <std::meta::info Constraint, typename Number, typename Source>
 // Floats from json_node check parsed then converted; `[[maybe_unused]]` Source splits
 // decode/validate specializations (see meets_size).
 template <std::meta::info Constraint, typename Number, typename Source>
-[[nodiscard]] bool meets_multiple(const Number value,
-                                  [[maybe_unused]] const Source view,
-                                  const decode_cursor& here) {
+[[nodiscard]] constexpr bool meets_multiple(const Number value,
+                                            [[maybe_unused]] const Source view,
+                                            const auto& here) {
   constexpr checked_multiple multiple = checked_multiple_of(Constraint, ^^Number);
   constexpr auto factor = bound_value<Number>(multiple.value);
   if constexpr (std::floating_point<Number> && std::same_as<Source, json_node>) {
@@ -170,7 +170,7 @@ template <std::meta::info Constraint, typename Number, typename Source>
 // duplicate symbols if one annotation-keyed specialization is reached from two
 // non-inlined instantiations.
 template <std::meta::info Constraint, typename Source>
-[[nodiscard]] bool meets_size(const std::size_t size, const decode_cursor& here) {
+[[nodiscard]] constexpr bool meets_size(const std::size_t size, const auto& here) {
   constexpr checked_size limits = checked_size_of(Constraint);
   if constexpr (limits.min != 0U) {
     if (size < limits.min) {
@@ -188,8 +188,8 @@ template <std::meta::info Constraint, typename Source>
 }
 
 template <std::meta::info Constraint, typename Value, typename Source>
-[[nodiscard]] bool meets(const Value& value, const Source view,
-                         const decode_cursor& here) {
+[[nodiscard]] constexpr bool meets(const Value& value, const Source view,
+                                   const auto& here) {
   if constexpr (annotation_matches(Constraint, ^^range)) {
     return meets_range<Constraint>(value, view, here);
   } else if constexpr (annotation_matches(Constraint, ^^multiple_of)) {

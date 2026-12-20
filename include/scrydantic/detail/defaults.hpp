@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <limits>
 #include <meta>
+#include <scrydantic/detail/checks.hpp>
 #include <scrydantic/detail/constraints.hpp>
 #include <scrydantic/detail/json_number.hpp>
 #include <scrydantic/detail/json_string.hpp>
@@ -279,6 +280,69 @@ consteval std::string_view default_of(const std::meta::info member) {
   const auto text = std::meta::extract<static_text>(
       std::meta::substitute(variable, {owner, std::meta::reflect_constant(index)}));
   return {text.data, text.size};
+}
+
+// An audit only asks for a built-in constraint's first reason. Keep the
+// tests identical to typed validation without calling user validators.
+struct default_check {
+  std::string_view& reason;
+
+  constexpr void report(IssueKind, std::string_view text) const { reason = text; }
+};
+
+template <std::meta::info Member, typename Value>
+consteval std::string_view default_reason(const Value& value) {
+  if constexpr (kind_of(^^Value) == value_kind::optional) {
+    return value ? default_reason<Member>(*value) : std::string_view{};
+  } else if constexpr (kind_of(^^Value) == value_kind::indirect) {
+    return value.valueless_after_move() ? std::string_view{}
+                                        : default_reason<Member>(*value);
+  } else {
+    if constexpr (std::floating_point<Value>) {
+      // Non-finite values have no JSON default, and fmod(infinity, n) is
+      // not a constant expression.
+      if (!is_finite(static_cast<double>(value))) {
+        return {};
+      }
+    }
+    std::string_view reason{};
+    template for (constexpr auto constraint : checked_constraints_v<Member>) {
+      if (!meets<constraint>(value, no_json{}, default_check{reason})) {
+        return reason;
+      }
+    }
+    return {};
+  }
+}
+
+template <typename Owner> consteval std::string_view object_default_problem() {
+  if constexpr (constant_defaults<Owner>) {
+    // Read the actual outer initializer, including overrides of flattened defaults.
+    Owner object = Owner();
+    template for (constexpr auto field : field_layouts_v<Owner>) {
+      if constexpr (!field.required && !field.omit_null &&
+                    !checked_constraints_v<field.member>.empty()) {
+        const auto& owner = declaring_object<field.path, field.depth>(object);
+        const auto reason = default_reason<field.member>(owner.[:field.member:]);
+        if (!reason.empty()) {
+          return static_string(display(std::meta::parent_of(field.member)) + "::" +
+                               owned_text(std::meta::identifier_of(field.member)) +
+                               " default " + owned_text(reason));
+        }
+      }
+    }
+  }
+  return {};
+}
+
+consteval auto default_owners(std::meta::info type) {
+  std::vector<schema_node> start{};
+  append_held_nodes(start, type);
+  std::vector<std::meta::info> owners{};
+  for (const auto node : reachable_from(std::move(start))) {
+    owners.push_back(node.type);
+  }
+  return std::define_static_array(owners);
 }
 
 } // namespace scrydantic::detail

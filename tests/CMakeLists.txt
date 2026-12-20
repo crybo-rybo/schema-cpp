@@ -143,6 +143,7 @@ add_executable(
   codec/codec_tests.cpp
   codec/coercion_tests.cpp
   codec/constraint_tests.cpp
+  codec/default_diagnostic_tests.cpp
   codec/default_on_error_tests.cpp
   codec/enumerator_name_tests.cpp
   codec/enumerator_title_tests.cpp

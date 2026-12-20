@@ -550,6 +550,28 @@ member's constraints, as decoding does not check an absent member:
 `"minimum":1`. Give such a member an initializer within its range, or none,
 which makes it required.
 
+To catch known conflicts while compiling, ask for a diagnostic explicitly.
+This also works with the umbrella header.
+
+```cpp
+#include <scrydantic/diagnostics.hpp>
+
+struct Batch {
+  [[= scrydantic::range{.min = 1}]] int count{1};
+};
+constexpr auto problem = scrydantic::default_diagnostic<Batch>();
+static_assert(problem.empty(), problem);
+```
+
+Changing the initializer to `{}` reports `Batch::count default must be at
+least 1`. The audit checks built-in numeric and size constraints, including
+Unicode code-point counts. It follows nested model types and reads the
+actual overrides on flattened fields. Empty optionals and fields cleared
+by `skip_null` have no value to check. It never runs user validators. As
+with schema defaults, if the declaring object cannot be constructed in a
+constant expression, the audit skips that object's values. An empty result
+means it found no contradiction in the defaults it could inspect.
+
 **Descriptions.** `description{"..."}` gives a member's schema, a class's, or
 an enum's a `description`: what the value means, for a model or a person to
 read.
