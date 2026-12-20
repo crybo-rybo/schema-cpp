@@ -183,6 +183,14 @@ constexpr void clear_field(std::optional<std::variant<Types...>>& field) {
   field.emplace(std::in_place_type<std::monostate>);
 }
 
+/// Copies the fields that differ into a patch, expanding only flattened members.
+template <typename Type>
+[[nodiscard]] constexpr patch_t<Type> diff(const Type& before, const Type& after) {
+  patch_t<Type> changes{};
+  detail::copy_differences(before, after, changes);
+  return changes;
+}
+
 /// Validation failures leave the model unchanged. Models without checks update
 /// in place, so a throwing assignment can leave earlier changes applied.
 template <typename Type>

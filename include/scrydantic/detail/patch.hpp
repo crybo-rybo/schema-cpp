@@ -1,5 +1,6 @@
 #pragma once
 
+#include <concepts>
 #include <meta>
 #include <optional>
 #include <scrydantic/annotations.hpp>
@@ -7,6 +8,7 @@
 #include <scrydantic/detail/model.hpp>
 #include <scrydantic/detail/validate.hpp>
 #include <scrydantic/error.hpp>
+#include <scrydantic/json.hpp>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -63,6 +65,39 @@ template <typename Model> struct synthesized_patch {
     std::meta::define_aggregate(^^type, members);
   }
 };
+
+template <typename Value>
+constexpr bool same_patch_value(const Value& before, const Value& after) {
+  if constexpr (std::same_as<Value, Json>) {
+    return before.text == after.text;
+  } else if constexpr (std::equality_comparable<Value>) {
+    return before == after;
+  } else {
+    static_assert(false,
+                  "scrydantic::diff requires equality-comparable replacement values");
+  }
+}
+
+template <typename Model>
+constexpr void copy_differences(const Model& before, const Model& after,
+                                patch_type<Model>& changes) {
+  template for (constexpr std::meta::info member :
+                declared_members_v<patch_type<Model>>) {
+    constexpr auto original = patch_source(member);
+    const auto& previous = before.[:original:];
+    const auto& next = after.[:original:];
+    using Value = std::remove_cvref_t<decltype(next)>;
+    auto& field = changes.[:member:];
+    if constexpr (is_flattened(member)) {
+      detail::copy_differences(previous, next, field);
+    } else if constexpr (!std::is_copy_constructible_v<Value>) {
+      static_assert(false,
+                    "scrydantic::diff requires copy-constructible replacement values");
+    } else if (!detail::same_patch_value(previous, next)) {
+      field.emplace(next);
+    }
+  }
+}
 
 template <typename Model, typename Patch>
 constexpr void replace_members(Model& candidate, Patch&& changes) {

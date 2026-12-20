@@ -185,4 +185,78 @@ TEST_CASE("a consumed patch cannot commit an invalid candidate") {
   CHECK(target.count == 1);
 }
 
+struct Point {
+  int x;
+  int y;
+  bool operator==(const Point&) const = default;
+};
+
+struct Record {
+  [[= scrydantic::flatten]] User user;
+  std::array<int, 2> bounds;
+  Point position;
+  bool visible;
+};
+
+std::string encoded_text(const auto& value) {
+  const auto json = scrydantic::encode(value);
+  REQUIRE(json);
+  return json->text;
+}
+
+TEST_CASE("diff compares each JSON field and replaces a nested object as a unit") {
+  const Record before{
+      .user = {"Ada", {"A", 4}}, .bounds = {1, 3}, .position = {4, 7}, .visible = true};
+  CHECK(encoded_text(scrydantic::diff(before, before)) == "{}");
+
+  Record after = before;
+  after.user.name = "Eve";
+  after.user.labels.nick_name.reset();
+  after.user.labels.rank = std::monostate{};
+  after.bounds[1] = 5;
+  after.position.y = 8;
+
+  const auto change = scrydantic::diff(before, after);
+  CHECK_FALSE(change.visible);
+  const auto json = encoded_text(change);
+  CHECK(json == R"({"bounds":[1,5],"nickName":null,"position":{"x":4,"y":8},)"
+                R"("rank":null,"userName":"Eve"})");
+  auto decoded = scrydantic::decode<scrydantic::patch_t<Record>>(json);
+  REQUIRE(decoded);
+  Record copy = before;
+  REQUIRE(scrydantic::apply_patch(copy, std::move(*decoded)));
+  CHECK(encoded_text(copy) == encoded_text(after));
+  REQUIRE(scrydantic::apply_patch(copy, scrydantic::diff(after, before)));
+  CHECK(encoded_text(copy) == encoded_text(before));
+}
+
+TEST_CASE("a generated patch goes through normal application checks") {
+  Checked target{};
+  Checked invalid{};
+  invalid.count = 0;
+  invalid.data.text = "rejected";
+  CHECK_FALSE(scrydantic::apply_patch(target, scrydantic::diff(target, invalid)));
+  CHECK(target.data.text.empty());
+  CHECK(target.count == 1);
+}
+
+TEST_CASE("diff compares raw JSON by text and floating values by C++ equality") {
+  struct Reading {
+    double value;
+    scrydantic::Json raw;
+  };
+  const Reading before{0.0, {"[1]"}};
+  const Reading after{-0.0, {"[ 1 ]"}};
+  const auto change = scrydantic::diff(before, after);
+  CHECK_FALSE(change.value);
+  REQUIRE(change.raw);
+  CHECK(change.raw->text == "[ 1 ]");
+
+  const Reading nan{std::numeric_limits<double>::quiet_NaN(), {"null"}};
+  const auto nonreflexive = scrydantic::diff(nan, nan);
+  CHECK(nonreflexive.value.has_value());
+  CHECK_FALSE(nonreflexive.raw);
+  CHECK_FALSE(scrydantic::encode(nonreflexive));
+}
+
 } // namespace patch_workflows

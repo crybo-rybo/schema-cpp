@@ -1150,6 +1150,36 @@ edit. Assignment exceptions propagate. If an assignment throws during an
 in-place update or the final move into the original, earlier assignments
 may already have taken effect.
 
+`diff(before, after)` builds a typed patch from two models. It compares
+flattened fields independently and copies each changed field from `after`.
+An array or nested object is a single replacement. For example, clearing a
+nickname in a copy of the original produces an explicit null.
+
+```cpp
+User original{"Ada", 31, "A"};
+User edited = original;
+edited.nickname.reset();
+auto changes = scrydantic::diff(original, edited);
+auto applied = scrydantic::apply_patch(original, std::move(changes));
+```
+
+The model itself needs no equality operator. Each replacement type must be
+copy-constructible and equality-comparable, including any nested object.
+A direct `Json` member compares its exact text. Floating-point equality
+treats both signs of zero as equal and NaN as changed even against itself.
+Encoding still rejects non-finite values. `diff` performs no validation.
+`apply_patch` checks the candidate as usual.
+
+[Run the partial update example](../examples/partial_update.cpp) to see
+supplied keys, a reusable edit and a rejected change that leaves the
+booking intact.
+
+```sh
+cmake --preset dev
+cmake --build --preset dev --target scrydantic_partial_update_example
+build/dev/examples/scrydantic_partial_update_example
+```
+
 The same patch type also works as the argument to `make_tool<UpdateUser>`.
 
 ## Tools

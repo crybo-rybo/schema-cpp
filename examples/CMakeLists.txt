@@ -15,4 +15,5 @@ function(scrydantic_example NAME)
 endfunction()
 
 scrydantic_example(configuration)
+scrydantic_example(partial_update)
 scrydantic_example(tool_host)
