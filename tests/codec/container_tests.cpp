@@ -1,4 +1,6 @@
 // Unique arrays, positional arrays and borrowed array views.
+#include "mentions.hpp"
+
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <compare>
@@ -139,7 +141,7 @@ TEST_CASE("flat maps need addressable bool storage") {
   static_assert(!scrydantic::Decodable<Packed>);
   static_assert(!scrydantic::SupportedValue<Invalid>);
   static_assert(
-      scrydantic::supported_value_diagnostic<Invalid>().contains("std::vector<bool>"));
+      mentions(scrydantic::supported_value_diagnostic<Invalid>(), "std::vector<bool>"));
 
   using Flags = std::flat_map<std::string, bool, std::greater<>,
                               std::vector<std::string>, std::deque<bool>>;
