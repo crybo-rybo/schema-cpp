@@ -1,4 +1,9 @@
-# schemacpp
+# ![schemacpp](docs/schemacpp.webp)
+
+<p align="center">
+  <a href="https://github.com/crybo-rybo/schemacpp/actions/workflows/ci.yml"><img src="https://github.com/crybo-rybo/schemacpp/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI on main"></a>
+  <a href="https://github.com/crybo-rybo/schemacpp/releases/latest"><img src="https://img.shields.io/github/v/release/crybo-rybo/schemacpp?color=ff914d" alt="Latest release"></a>
+</p>
 
 Pydantic-style JSON serialization, strict data validation, compile-time JSON
 Schema generation, and LLM / MCP (Model Context Protocol) tool calling for
