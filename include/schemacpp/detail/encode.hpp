@@ -203,9 +203,13 @@ template <typename Number>
       return sink.fail("must be finite");
     }
     if constexpr (std::same_as<Number, double>) {
+      if (!sink.spelling.canonical_numbers) {
+        append_shortest_json_number(sink.output, value);
+        return true;
+      }
       // Fast path below 2^53: format once without to_chars + respell.
       constexpr double max_exact_whole = 0x1p53;
-      if (sink.spelling.canonical_numbers && std::fabs(value) < max_exact_whole) {
+      if (std::fabs(value) < max_exact_whole) {
         append_canonical_json_number(sink.output, value);
         return true;
       }
