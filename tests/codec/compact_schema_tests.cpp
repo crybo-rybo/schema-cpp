@@ -92,9 +92,6 @@ struct Defaults {
   Leaf preferred{.text = "Ann", .id = 3};
 };
 
-static_assert(scrydantic::schema_v<Defaults, compact>.contains(
-    R"("default":{"id":3,"text":"Ann"})"));
-
 struct Tree {
   std::vector<Tree> children;
   Leaf first;
@@ -188,6 +185,8 @@ TEST_CASE("compact schemas share repeated aggregates and preserve their meaning"
   SECTION("flattened, renamed, constrained and defaulted uses") {
     check_equivalent<Team>();
     check_equivalent<Defaults>();
+    CHECK(scrydantic::schema_v<Defaults, compact>.contains(
+        R"("default":{"id":3,"text":"Ann"})"));
   }
   SECTION("tagged and plain uses are distinct") { check_equivalent<Paint>(); }
   SECTION("same-width integer template arguments never collide") {
