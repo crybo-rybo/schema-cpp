@@ -66,3 +66,16 @@ A failed build, failed runtime check or failed compilation returns a nonzero
 exit code and records the stage. Missing cases and incomplete samples are
 marked `missing`. A compiler budget limit is a measurement in its own right.
 No timing threshold decides whether the tests pass.
+
+## CI results
+
+After the release tests pass, the CI job runs the same command and adds the
+tables to its summary. Download the `benchmarks-<sha>` artifact from the run,
+extract `measurements.json` and compare it with a second report using
+`--compare`. For pull requests the revision is GitHub's tested merge commit.
+Check the CPU and compiler in both reports before comparing different runners.
+
+A release build or test failure skips measurement and leaves a note in the
+summary. The performance steps are informational, so a failure there leaves
+the test outcome intact. The report checks can also run on their own with
+`python3 -B -m unittest discover -s tests/benchmarks`.
