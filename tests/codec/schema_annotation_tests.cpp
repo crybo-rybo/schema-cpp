@@ -196,7 +196,42 @@ TEST_CASE("format and deprecated work on tool parameters") {
   CHECK(reply->text == R"("2026-11-28T15:00:00Z")");
 }
 
+namespace unqualified_annotations {
+
+using namespace schemacpp::annotations;
+
+struct[[ = skip_null, = rename_all{camel_case} ]] Profile {
+  [[ = description{"Display name"}, = length{.min = 1} ]] std::string user_name;
+  [[= range{.min = 1, .max = 120}]] std::int32_t max_age{30};
+  std::optional<std::string> bio{};
+};
+
+struct[[= tool{"misplaced"}]] MisplacedToolAnnotation {
+  std::int32_t value{};
+};
+
+} // namespace unqualified_annotations
+
+TEST_CASE("using namespace schemacpp::annotations brings only annotations into scope") {
+  using unqualified_annotations::Profile;
+
+  CHECK(schemacpp::schema_v<Profile> ==
+        R"({"additionalProperties":false,"properties":{)"
+        R"("bio":{"anyOf":[{"type":"string"},{"type":"null"}]},)"
+        R"("maxAge":{"default":30,"maximum":120,"minimum":1,"type":"integer"},)"
+        R"("userName":{"description":"Display name","minLength":1,"type":"string"}},)"
+        R"("required":["userName"],"type":"object"})");
+
+  const auto encoded = schemacpp::encode(Profile{.user_name = "Ada"});
+  REQUIRE(encoded);
+  CHECK(encoded->text == R"({"maxAge":30,"userName":"Ada"})");
+}
+
 } // namespace
+
+static_assert(mentions(schemacpp::supported_value_diagnostic<
+                           unqualified_annotations::MisplacedToolAnnotation>(),
+                       "carries schemacpp::tool"));
 
 static_assert(mentions(schemacpp::supported_value_diagnostic<DoubleDescribedMember>(),
                        "a reflected member may have at most one "

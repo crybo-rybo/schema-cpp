@@ -11,10 +11,19 @@
 
 namespace schemacpp::detail {
 
-// Matches schemacpp namespace membership so new annotations are checked automatically.
+// Matches schemacpp (and inline schemacpp::annotations) membership so new
+// annotations are checked automatically.
+consteval bool is_own_annotation_type(const std::meta::info type) {
+  if (!std::meta::has_parent(type)) {
+    return false;
+  }
+  const auto parent = std::meta::parent_of(type);
+  return parent == (^^::schemacpp) || parent == (^^::schemacpp::annotations);
+}
+
 consteval std::string own_annotation_name(const std::meta::info annotation) {
   const auto type = plain_type(std::meta::type_of(annotation));
-  if (!std::meta::has_parent(type) || std::meta::parent_of(type) != (^^::schemacpp)) {
+  if (!is_own_annotation_type(type)) {
     return {};
   }
   return "schemacpp::" +
@@ -113,8 +122,7 @@ struct annotation_set {
       : entity{subject}, values{std::meta::annotations_of(subject)} {
     for (const auto annotation : values) {
       const auto type = plain_type(std::meta::type_of(annotation));
-      if (!std::meta::has_parent(type) ||
-          std::meta::parent_of(type) != (^^::schemacpp)) {
+      if (!is_own_annotation_type(type)) {
         continue;
       }
       const auto what =

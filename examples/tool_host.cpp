@@ -15,6 +15,8 @@
 #include <utility>
 #include <vector>
 
+namespace sc = schemacpp;
+
 namespace unit_tools {
 
 enum class Scale : std::uint8_t {
@@ -22,13 +24,16 @@ enum class Scale : std::uint8_t {
   fahrenheit,
 };
 
+// clang-format off
 struct Reading {
-  [[= schemacpp::description{"Temperature in degrees"}]] double degrees{};
+  [[= sc::description{"Temperature in degrees"}]]
+  double degrees{};
+
   Scale scale{Scale::celsius};
 };
 
-[[= schemacpp::tool{"Convert a temperature to the other scale"}]] inline Reading
-    convert(Reading reading) {
+[[= sc::tool{"Convert a temperature to the other scale"}]]
+inline Reading convert(Reading reading) {
   if (reading.scale == Scale::celsius) {
     return Reading{.degrees = reading.degrees * 9.0 / 5.0 + 32.0,
                    .scale = Scale::fahrenheit};
@@ -39,22 +44,24 @@ struct Reading {
 
 // A tool with a bug: the mean of no values is 0/0, which is not a number, and
 // JSON cannot hold one. The host finds out when the result does not encode.
-[[= schemacpp::tool{"Average some numbers"}]] inline double
-    mean(std::vector<double> values) {
+[[= sc::tool{"Average some numbers"}]]
+inline double mean(std::vector<double> values) {
   double sum = 0.0;
   for (const double value : values) {
     sum += value;
   }
   return sum / static_cast<double>(values.size());
 }
+// clang-format on
 
 } // namespace unit_tools
 
 // A toolbox: its annotated member functions become tools bound to one object.
 class Notebook {
 public:
-  [[ = schemacpp::tool{"Write a note"},
-     = schemacpp::name{"write_note"} ]] schemacpp::Status write(std::string text) {
+  // clang-format off
+  [[= sc::tool{"Write a note"}, = sc::name{"write_note"}]]
+  schemacpp::Status write(std::string text) {
     if (text.empty()) {
       return schemacpp::fail("a note needs text");
     }
@@ -63,10 +70,11 @@ public:
   }
 
   // Throws std::out_of_range for a note that was never written.
-  [[= schemacpp::tool{"Read the note at a position"}]] std::string
-      read_note(std::size_t position) const {
+  [[= sc::tool{"Read the note at a position"}]]
+  std::string read_note(std::size_t position) const {
     return notes_.at(position);
   }
+  // clang-format on
 
 private:
   std::vector<std::string> notes_{};
