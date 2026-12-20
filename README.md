@@ -211,28 +211,29 @@ include(FetchContent)
 FetchContent_Declare(
   schemacpp
   GIT_REPOSITORY https://github.com/crybo-rybo/schemacpp.git
-  GIT_TAG v0.10.0
+  GIT_TAG v0.11.0
 )
 FetchContent_MakeAvailable(schemacpp)
 target_link_libraries(my_app PRIVATE schemacpp::schemacpp)
 ```
 
 Or install it (`cmake --install build/dev --prefix <prefix>`) and use
-`find_package(schemacpp 0.10 CONFIG REQUIRED)`.
+`find_package(schemacpp 0.11 CONFIG REQUIRED)`.
 
 The `schemacpp::schemacpp` target turns on C++26 and `-freflection` for you.
 For a C++23 target that only needs JSON, link `schemacpp::json` instead. It
 still needs GCC 16.2 or newer, like the rest of the package.
 schemacpp is pre-1.0, so minor releases may change the API.
 
-**Upgrading from v0.9.x.** The new codec options preserve the existing defaults.
-Rebuild consumers with the matching JSON library. If you use structured
-bindings for `Error` or `DecodeOptions`, include the new trailing fields.
-When taking the address of [an overloaded encoder](docs/guide.md#encoding),
-specify the function pointer type.
+**Upgrading from v0.10.x.** The installed package requires a matching minor
+version. Update your CMake version request to `0.11` and rebuild consumers
+with the matching JSON library. Existing qualified annotations such as
+`schemacpp::range` still work. You can now import just the annotations with
+`using namespace schemacpp::annotations;`.
 
-For versions before the v0.9.0 rename, see the
-[migration table](https://github.com/crybo-rybo/schemacpp/releases/tag/v0.9.0).
+For earlier releases, see the
+[v0.10.0 upgrade notes](https://github.com/crybo-rybo/schemacpp/releases/tag/v0.10.0)
+and the [v0.9.0 migration table](https://github.com/crybo-rybo/schemacpp/releases/tag/v0.9.0).
 
 ## Build and test
 
