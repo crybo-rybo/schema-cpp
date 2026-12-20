@@ -89,6 +89,29 @@ template <typename Type> [[nodiscard]] Result<Json> encode_verbatim(const Type& 
   }
 }
 
+/// Appends canonical JSON without running validators. On failure the original
+/// contents of `output` are restored. Clear it first to reuse its capacity.
+template <typename Type>
+[[nodiscard]] Status encode_into(const Type& value, std::string& output) {
+  constexpr std::string_view problem = detail::encodable_diagnostic<Type>();
+  static_assert(problem.empty(), problem);
+  if constexpr (problem.empty()) {
+    return detail::append_value<detail::spelling::canonical>(value, output);
+  }
+  return {};
+}
+
+/// Like encode_into(), preserving the original spelling of embedded `Json`.
+template <typename Type>
+[[nodiscard]] Status encode_verbatim_into(const Type& value, std::string& output) {
+  constexpr std::string_view problem = detail::encodable_diagnostic<Type>();
+  static_assert(problem.empty(), problem);
+  if constexpr (problem.empty()) {
+    return detail::append_value<detail::spelling::verbatim>(value, output);
+  }
+  return {};
+}
+
 namespace detail {
 
 // Diagnose invalid targets before std::expected tries to store a reference.

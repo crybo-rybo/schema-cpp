@@ -146,6 +146,7 @@ add_executable(
   codec/constraint_tests.cpp
   codec/default_diagnostic_tests.cpp
   codec/default_on_error_tests.cpp
+  codec/encode_into_tests.cpp
   codec/enumerator_name_tests.cpp
   codec/enumerator_title_tests.cpp
   codec/field_metadata_tests.cpp

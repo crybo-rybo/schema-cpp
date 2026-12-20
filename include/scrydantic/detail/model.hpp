@@ -699,21 +699,6 @@ consteval std::string_view quoted(const std::string_view text) {
   return static_string(literal);
 }
 
-consteval std::string_view member_prefix(const std::string_view key) {
-  std::string text{};
-  append_json_string(text, key);
-  text.push_back(':');
-  return static_string(text);
-}
-
-consteval std::string_view tag_member(const std::meta::info alternative) {
-  std::string text{};
-  append_json_string(text, tag_key_of(alternative));
-  text.push_back(':');
-  append_json_string(text, *tag_of(alternative));
-  return static_string(text);
-}
-
 consteval std::string_view joined_names(const std::vector<std::string_view>& names) {
   std::string text{};
   for (const auto entry : names) {

@@ -794,6 +794,30 @@ exactly loses digits. `encode_verbatim(value)` is the same, except that a
 `Json` member is copied byte for byte, preserving payloads built by your
 program or decoded from input. Tool results are encoded this way.
 
+To reuse a string, pass it to `encode_into(value, output)` or
+`encode_verbatim_into(value, output)`. Both return a `Status` and append one
+value in the corresponding spelling. They leave separators to the caller.
+
+```cpp
+std::string output;
+output.reserve(4096);
+for (const auto& reading : readings) {
+  output.clear(); // Keep the capacity for the next message.
+  if (auto status = scrydantic::encode_into(reading, output)) {
+    std::println("{}", output);
+  } else {
+    std::println("{}", status.error().message);
+  }
+}
+```
+
+On failure, including a thrown exception, the string retains its original
+contents. Its capacity can grow. An input string or view into the output is
+read before appending, using temporary storage when necessary. Refresh any
+views into the buffer after a call that may grow it. Reserving enough space
+avoids reallocating the output. Canonicalizing a `Json` member and sorting
+unordered map keys can still allocate.
+
 ## Decoding and errors
 
 `decode<T>(text)` parses JSON text and returns a `Result<T>`. The text can be

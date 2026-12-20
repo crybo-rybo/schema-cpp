@@ -34,36 +34,38 @@ struct encode_failure {
   bool whole{};
 };
 
-template <typename Type> using encode_result = std::expected<Type, encode_failure>;
+// Writers share one error record and return a boolean on the hot path.
+struct encode_sink {
+  std::string& output;
+  std::optional<encode_failure> failure{};
 
-[[nodiscard]] inline std::unexpected<encode_failure> encode_fail(std::string reason) {
-  return std::unexpected(encode_failure{.reason = std::move(reason)});
-}
-
-[[nodiscard]] inline std::unexpected<encode_failure>
-encode_fail_whole(std::string message) {
-  return std::unexpected(encode_failure{.reason = std::move(message), .whole = true});
-}
-
-[[nodiscard]] inline encode_failure at_member(encode_failure failure,
-                                              const std::string_view key) {
-  failure.path.emplace_back(std::in_place_type<std::string>, key);
-  return failure;
-}
-
-[[nodiscard]] inline encode_failure at_element(encode_failure failure,
-                                               const std::size_t index) {
-  failure.path.emplace_back(index);
-  return failure;
-}
-
-[[nodiscard]] inline Error encode_failure_error(encode_failure failure) {
-  if (failure.whole) {
-    return Error{.message = std::move(failure.reason)};
+  [[nodiscard]] bool fail(std::string reason, const bool whole = false) {
+    failure.emplace(encode_failure{.reason = std::move(reason), .whole = whole});
+    return false;
   }
-  std::ranges::reverse(failure.path);
-  return Error{.message = located(json_path(failure.path), failure.reason)};
-}
+
+  [[nodiscard]] bool at_member(const std::string_view key) {
+    if (!failure->whole) {
+      failure->path.emplace_back(std::in_place_type<std::string>, key);
+    }
+    return false;
+  }
+
+  [[nodiscard]] bool at_element(const std::size_t index) {
+    if (!failure->whole) {
+      failure->path.emplace_back(index);
+    }
+    return false;
+  }
+
+  [[nodiscard]] Error error() && {
+    if (failure->whole) {
+      return Error{.message = std::move(failure->reason)};
+    }
+    std::ranges::reverse(failure->path);
+    return Error{.message = located(json_path(failure->path), failure->reason)};
+  }
+};
 
 struct spelled_value {
   std::size_t depth{};
