@@ -285,7 +285,25 @@ struct Duplicate {
      = scrydantic::properties{.min = 1} ]] Flat values;
 };
 
+struct OptionalOverride {
+  [[= scrydantic::keyword{"minProperties", "1"}]] std::optional<Ordered> values;
+};
+
+// A class keeps its schema-only property counts from earlier releases.
+struct[[= scrydantic::keyword{"maxProperties", "1"}]] Single {
+  int x{};
+};
+struct Holder {
+  [[= scrydantic::keyword{"minProperties", "1"}]] Single single;
+};
+
 static_assert(!scrydantic::SupportedValue<Override>);
+static_assert(!scrydantic::SupportedValue<OptionalOverride>);
+static_assert(scrydantic::SupportedValue<Single>);
+static_assert(scrydantic::SupportedValue<Holder>);
+static_assert(
+    scrydantic::schema_v<Single> ==
+    R"({"additionalProperties":false,"maxProperties":1,"properties":{"x":{"default":0,"type":"integer"}},"required":[],"type":"object"})");
 static_assert(!scrydantic::Decodable<WrongKind>);
 static_assert(!scrydantic::SupportedValue<Duplicate>);
 
@@ -296,6 +314,18 @@ static_assert(!scrydantic::SupportedValue<Duplicate>);
 }
 
 } // namespace protocol
+
+TEST_CASE("a class-level property count stays a schema-only keyword") {
+  using namespace protocol;
+  const auto encoded = scrydantic::encode(Single{});
+  REQUIRE(encoded);
+  CHECK(encoded->text == R"({"x":0})");
+  CHECK(scrydantic::decode<Single>("{}"));
+  const auto holder = scrydantic::decode<Holder>(R"({"single":{}})");
+  REQUIRE(holder);
+  CHECK(scrydantic::encode(*holder)->text == R"({"single":{"x":0}})");
+  CHECK(scrydantic::schema_v<Holder>.contains(R"("minProperties":1)"));
+}
 
 TEST_CASE("a map parameter states and enforces maxProperties") {
   const auto tools = scrydantic::bind<^^protocol::assign>();

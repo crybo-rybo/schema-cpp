@@ -73,7 +73,7 @@ consteval std::optional<std::string> keyword_value(const std::meta::info annotat
 }
 
 // Keywords emitted by schema.hpp; custom keyword annotations cannot shadow them.
-inline constexpr std::array<std::string_view, 26> reserved_keywords{
+inline constexpr std::array<std::string_view, 24> reserved_keywords{
     "$defs",
     "$ref",
     "additionalProperties",
@@ -87,11 +87,9 @@ inline constexpr std::array<std::string_view, 26> reserved_keywords{
     "items",
     "maxItems",
     "maxLength",
-    "maxProperties",
     "maximum",
     "minItems",
     "minLength",
-    "minProperties",
     "minimum",
     "multipleOf",
     "oneOf",
@@ -112,11 +110,15 @@ consteval std::string_view extra_annotation_key(const std::meta::info annotation
   return keyword_key(annotation);
 }
 
-// Earlier models use uniqueItems as a schema-only keyword on vectors. Reserve
-// these two array keywords only where the codec supplies them itself.
-consteval bool generated_array_keyword(const std::meta::info entity,
+// Earlier models use uniqueItems as a schema-only keyword on vectors, and
+// minProperties or maxProperties on classes. Reserve these keywords only where
+// the codec supplies them itself: on sets, tuples and maps.
+consteval bool generated_shape_keyword(const std::meta::info entity,
                                        const std::string_view key) {
-  if (key != "uniqueItems" && key != "prefixItems") {
+  const bool unique = key == "uniqueItems";
+  const bool positions = key == "prefixItems";
+  const bool count = key == "minProperties" || key == "maxProperties";
+  if (!unique && !positions && !count) {
     return false;
   }
   const auto declared = std::meta::is_type(entity) ? entity : value_type_of(entity);
@@ -124,8 +126,10 @@ consteval bool generated_array_keyword(const std::meta::info entity,
   if (kind_of(type) == value_kind::optional) {
     type = unwrap_transparent(element_of(type), true);
   }
-  return key == "uniqueItems" ? sequence_kind_of(type) == sequence_kind::set
-                              : kind_of(type) == value_kind::tuple;
+  if (unique) {
+    return sequence_kind_of(type) == sequence_kind::set;
+  }
+  return kind_of(type) == (positions ? value_kind::tuple : value_kind::map);
 }
 
 consteval std::string custom_keyword_problem(const std::meta::info entity,
@@ -140,7 +144,7 @@ consteval std::string custom_keyword_problem(const std::meta::info entity,
            " whose value is not one JSON value";
   }
   if (std::ranges::contains(reserved_keywords, key) ||
-      generated_array_keyword(entity, key)) {
+      generated_shape_keyword(entity, key)) {
     return "carries a keyword annotation with " + shown +
            ", which Scrydantic writes itself; an annotation cannot replace a "
            "generated keyword";

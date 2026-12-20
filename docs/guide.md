@@ -923,8 +923,10 @@ A member, a class, or an enum can carry several keywords, each with a key of
 its own. A key that Scrydantic writes itself is a compile error on any of them:
 `type`, `enum`, `const`, `oneOf`, `anyOf`, `items`, `properties`, `required`,
 `additionalProperties`, `$ref`, `$defs`, `description`, `title`, `default`, and
-the constraint keywords. A set also reserves `uniqueItems`, and a tuple or
-pair reserves `prefixItems`. A custom keyword goes where a title goes. A class's
+the constraint keywords other than the property counts. A set also reserves
+`uniqueItems`, a tuple or pair reserves `prefixItems`, and a map reserves
+`minProperties` and `maxProperties`. On a class, those two remain schema-only
+keywords that decoding does not check. A custom keyword goes where a title goes. A class's
 keyword is on its schema wherever the class appears, unless a member of that
 type sets the same key.
 
