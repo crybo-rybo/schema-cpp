@@ -387,7 +387,14 @@ public:
     return call(name, std::string_view{arguments});
   }
 
-  [[nodiscard]] Result<Json> invoke(const std::string_view name, Json arguments) const
+  [[nodiscard]] Result<Json> invoke(const std::string_view name,
+                                    const Json& arguments) const
+    requires std::is_void_v<Context>
+  {
+    return call(name, arguments);
+  }
+
+  [[nodiscard]] Result<Json> invoke(const std::string_view name, Json&& arguments) const
     requires std::is_void_v<Context>
   {
     return call(name, std::move(arguments));
@@ -411,7 +418,15 @@ public:
 
   [[nodiscard]] Result<Json> invoke(const std::string_view name,
                                     const detail::context_argument_t<Context>& context,
-                                    Json arguments) const
+                                    const Json& arguments) const
+    requires(!std::is_void_v<Context>)
+  {
+    return call(name, context, arguments);
+  }
+
+  [[nodiscard]] Result<Json> invoke(const std::string_view name,
+                                    const detail::context_argument_t<Context>& context,
+                                    Json&& arguments) const
     requires(!std::is_void_v<Context>)
   {
     return call(name, context, std::move(arguments));

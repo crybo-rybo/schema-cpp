@@ -23,6 +23,7 @@ namespace schemacpp::detail {
 // Typed bindings borrow nodes synchronously. Custom view handlers may retain a
 // JsonView, so their text calls always build a shared, owning document.
 template <typename... Leading> class tool_handler {
+  using node_fn_ptr = Result<Json> (*)(Leading..., json_node);
   using node_function =
       std::move_only_function<Result<Json>(Leading..., json_node) const>;
   using view_function =
@@ -32,8 +33,22 @@ template <typename... Leading> class tool_handler {
 public:
   tool_handler() noexcept = default;
   tool_handler(std::nullptr_t) noexcept {}
+  tool_handler(const tool_handler&) = delete;
+  tool_handler& operator=(const tool_handler&) = delete;
+  tool_handler(tool_handler&& other) noexcept
+      : function_{std::exchange(other.function_, std::monostate{})} {}
+  tool_handler& operator=(tool_handler&& other) noexcept {
+    if (this != &other) {
+      function_ = std::exchange(other.function_, std::monostate{});
+    }
+    return *this;
+  }
+
+  tool_handler(std::in_place_type_t<json_node>, const node_fn_ptr handler) noexcept
+      : function_{std::in_place_type<node_fn_ptr>, handler} {}
 
   template <typename Handler>
+    requires(!std::same_as<std::remove_cvref_t<Handler>, node_fn_ptr>)
   tool_handler(std::in_place_type_t<json_node>, Handler&& handler)
       : function_{std::in_place_type<node_function>, std::forward<Handler>(handler)} {}
 
@@ -71,6 +86,9 @@ public:
 
   [[nodiscard]] Result<Json> operator()(Leading... leading,
                                         const JsonView& arguments) const {
+    if (const auto* fast = std::get_if<node_fn_ptr>(&function_)) [[likely]] {
+      return (*fast)(leading..., json_node{arguments});
+    }
     if (const auto* typed = std::get_if<node_function>(&function_)) {
       return (*typed)(leading..., json_node{arguments});
     }
@@ -85,38 +103,57 @@ public:
   template <std::convertible_to<std::string_view> Text>
   [[nodiscard]] Result<Json> operator()(Leading... leading,
                                         const Text& arguments) const {
-    const std::string_view text{arguments};
-    if (const auto* raw = std::get_if<text_function>(&function_)) {
-      return (*raw)(leading..., Json{.text = std::string{text}});
-    }
-    return call_text_on_view(leading..., text);
+    return call_text(leading..., std::string_view{arguments});
   }
 
-  [[nodiscard]] Result<Json> operator()(Leading... leading, Json arguments) const {
-    if (const auto* raw = std::get_if<text_function>(&function_)) {
+  [[nodiscard]] Result<Json> operator()(Leading... leading,
+                                        const Json& arguments) const {
+    return call_text(leading..., std::string_view{arguments.text});
+  }
+
+  [[nodiscard]] Result<Json> operator()(Leading... leading, Json&& arguments) const {
+    if (const auto* raw = std::get_if<text_function>(&function_)) [[unlikely]] {
       return (*raw)(leading..., std::move(arguments));
     }
-    return call_text_on_view(leading..., std::string_view{arguments.text});
+    return call_text(leading..., std::string_view{arguments.text});
   }
 
 private:
-  [[nodiscard]] Result<Json> call_text_on_view(Leading... leading,
-                                               const std::string_view arguments) const {
-    const auto call = [&](const auto& handler, const auto& parsed) -> Result<Json> {
-      if (!parsed) {
+  template <typename Handler>
+  [[nodiscard]] static Result<Json>
+  call_text_on_node(const Handler& handler, Leading... leading,
+                    const std::string_view arguments) {
+    json_input input;
+    const auto parsed = input.parse(arguments);
+    if (!parsed) [[unlikely]] {
+      return argument_failure(
+          invalid_json_error("tool arguments are not valid JSON", parsed.error()));
+    }
+    return handler(leading..., *parsed);
+  }
+
+  [[nodiscard]] Result<Json> call_text(Leading... leading,
+                                       const std::string_view arguments) const {
+    if (const auto* fast = std::get_if<node_fn_ptr>(&function_)) [[likely]] {
+      return call_text_on_node(*fast, leading..., arguments);
+    }
+    if (const auto* typed = std::get_if<node_function>(&function_)) {
+      return call_text_on_node(*typed, leading..., arguments);
+    }
+    if (const auto* view = std::get_if<view_function>(&function_)) {
+      const auto parsed = json_node::parse(arguments);
+      if (!parsed) [[unlikely]] {
         return argument_failure(
             invalid_json_error("tool arguments are not valid JSON", parsed.error()));
       }
-      return handler(leading..., *parsed);
-    };
-    if (const auto* typed = std::get_if<node_function>(&function_)) {
-      json_input input;
-      return call(*typed, input.parse(arguments));
+      return (*view)(leading..., *parsed);
     }
-    return call(std::get<view_function>(function_), json_node::parse(arguments));
+    return std::get<text_function>(function_)(leading...,
+                                              Json{.text = std::string{arguments}});
   }
 
-  std::variant<std::monostate, node_function, view_function, text_function> function_{};
+  std::variant<std::monostate, node_fn_ptr, node_function, view_function, text_function>
+      function_{};
 };
 
 // Trait instead of conditional_t so `const void&` is never formed.
