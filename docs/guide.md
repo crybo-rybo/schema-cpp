@@ -1079,7 +1079,9 @@ keep their exact source slices (`JsonView::source()`). Set
 or `bind_handler`) to write decoded `Json` values directly from the parsed
 document in canonical form instead, matching `JsonView::to_json()` for key
 order, string escaping, numbers, and whitespace without reparsing or changing
-how typed fields decode.
+how typed fields decode. It applies to root `Json` values, nested `Json`
+members, containers, optionals, variants, and `extra` extension maps of `Json`,
+while leaving omitted C++ default initializers untouched.
 
 `reject_duplicate_keys = true` still runs before canonical text is written,
 including inside coerced structures; when `reject_duplicate_keys` is `false`,
