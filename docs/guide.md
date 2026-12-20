@@ -206,6 +206,7 @@ Annotation text used in schemas and tool descriptions must be valid UTF-8.
 | `tag{"..."}` | class | The class's tag when it is a variant alternative: the value its object carries under `"type"`. |
 | `tag_key{"..."}` | class with a `tag` | Names the key that the tag is carried under, in place of `"type"`. |
 | `default_tag` | class with a `tag` | Makes the class the alternative that an object without the tag is read as. |
+| `skip` | defaulted data member | Keeps internal state out of the JSON contract. |
 | `skip_null` | class, optional member | Leaves out an empty optional instead of writing `null`, and lets the input leave it out. On a class, it applies to every optional member. |
 | `emit_null` | optional member | Writes `null` again for one member of a `skip_null` class. |
 | `ignore_unknown` | class | Decoding ignores members the class does not declare, instead of rejecting them. |
@@ -234,6 +235,22 @@ struct [[= scrydantic::skip_null]] Profile {
 scrydantic::encode(Profile{.name = "Ada"})->text;
 // {"display_name":"Ada","phone":null}
 ```
+
+**Internal state.** Use `skip` for a cache, resource handle or other local
+state. Its type need not support JSON. Give the member an initializer and
+keep other Scrydantic annotations off that member.
+
+```cpp
+struct Session {
+  std::string user;
+  [[= scrydantic::skip]] std::chrono::steady_clock::time_point last_seen{};
+};
+```
+
+Decoding keeps the initializer. The member has no JSON key, schema entry,
+field descriptor or generated patch member. Both `diff` and `apply_patch`
+leave it alone. A matching key in the input follows the model's policy for
+unknown keys. Class validators still receive the entire object.
 
 **Naming rules.** Where the JSON spells its keys in another convention than
 the C++ does, `rename_all` on the class derives every key from the member's

@@ -545,6 +545,9 @@ private:
     const auto member = annotations.entity;
     const auto here =
         std::meta::has_identifier(member) ? member_path(path, type, member) : path;
+    if (annotations.has<^^skip_t>()) {
+      return at_path(here, "a transparent member cannot carry scrydantic::skip");
+    }
     if (annotations.has<^^alias>()) {
       return at_path(here,
                      "a transparent member has no input key for scrydantic::alias");
@@ -587,7 +590,7 @@ private:
     if (auto text = check_transparent_annotations(type, path); !text.empty()) {
       return text;
     }
-    const auto members = data_members_of(type);
+    const auto members = all_members_of(type);
     if (members.size() != 1U) {
       return problem(path, type,
                      "carries scrydantic::transparent, so it must declare exactly one "
@@ -621,7 +624,7 @@ private:
     }
     const auto saved_transparent = std::exchange(active_transparent_, {});
     reached_.push_back({.type = type, .path = path});
-    for (const auto member : data_members_of(type)) {
+    for (const auto member : all_members_of(type)) {
       if (auto text = check_member(type, {member, on_member}, path); !text.empty()) {
         active_transparent_ = saved_transparent;
         return text;
@@ -732,6 +735,23 @@ private:
     return reason.empty() ? reason : problem(path, type, reason);
   }
 
+  static consteval std::string check_skipped(const annotation_set& annotations,
+                                             const std::string& here) {
+    if (!std::meta::has_default_member_initializer(annotations.entity)) {
+      return at_path(here, "scrydantic::skip requires a default member initializer");
+    }
+    if (annotations.duplicate<^^skip_t>()) {
+      return at_path(here, "has more than one scrydantic::skip annotation");
+    }
+    for (const auto annotation : annotations.values) {
+      if (const auto other = own_annotation_name(annotation);
+          !other.empty() && !annotation_matches(annotation, ^^skip_t)) {
+        return at_path(here, "cannot combine scrydantic::skip with " + other);
+      }
+    }
+    return {};
+  }
+
   consteval std::string check_member(const std::meta::info owner,
                                      const annotation_set& annotations,
                                      const std::string& path) {
@@ -740,6 +760,9 @@ private:
       return problem(path, owner, "has an unnamed member");
     }
     const auto here = member_path(path, owner, member);
+    if (annotations.has<^^skip_t>()) {
+      return check_skipped(annotations, here);
+    }
     const auto type = std::meta::dealias(std::meta::type_of(member));
     if (!std::meta::is_public(member)) {
       return at_path(here, "is not a public member");
@@ -870,13 +893,13 @@ private:
     if (annotations.duplicate<^^default_on_error_t>()) {
       return at_path(here, "has more than one scrydantic::default_on_error annotation");
     }
-    const bool skip = annotations.has<^^skip_null_t>();
+    const bool omit = annotations.has<^^skip_null_t>();
     const bool emit = annotations.has<^^emit_null_t>();
-    if ((skip || emit) && kind_of(value_type_of(member)) != value_kind::optional) {
+    if ((omit || emit) && kind_of(value_type_of(member)) != value_kind::optional) {
       return at_path(here, "is not a std::optional, so skip_null and emit_null do not "
                            "apply to it");
     }
-    if (skip && emit) {
+    if (omit && emit) {
       return at_path(here, "carries both skip_null and emit_null");
     }
     if (annotations.has<^^default_on_error_t>() && !is_optional_on_input(member)) {

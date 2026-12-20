@@ -59,6 +59,7 @@ inline constexpr annotation_rule annotation_rules[]{
     {^^tag_key, on_object},
     {^^default_tag_t, on_object},
     {^^ignore_unknown_t, on_object},
+    {^^skip_t, on_member},
     {^^skip_null_t, field_targets | on_object},
     {^^default_on_error_t, field_targets | on_object},
     {^^emit_null_t, on_member},

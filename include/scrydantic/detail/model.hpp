@@ -206,9 +206,19 @@ consteval value_kind kind_of(const std::meta::info reflected) {
   return template_kind_of(type);
 }
 
-consteval std::vector<std::meta::info> data_members_of(const std::meta::info type) {
+consteval std::vector<std::meta::info> all_members_of(const std::meta::info type) {
   return std::meta::nonstatic_data_members_of(type,
                                               std::meta::access_context::unchecked());
+}
+
+// Only the class checker needs to see internal members. Filtering here keeps
+// their types out of reflection, construction checks, defaults and patches.
+consteval std::vector<std::meta::info> data_members_of(const std::meta::info type) {
+  auto members = all_members_of(type);
+  std::erase_if(members, [](const std::meta::info member) {
+    return !std::meta::annotations_of_with_type(member, ^^skip_t).empty();
+  });
+  return members;
 }
 
 consteval std::meta::info element_of(const std::meta::info container) {
@@ -543,7 +553,7 @@ enum class alternative_kind : std::uint8_t {
 };
 
 consteval std::meta::info transparent_member_of(const std::meta::info type) {
-  const auto members = data_members_of(plain_type(type));
+  const auto members = all_members_of(plain_type(type));
   return members.size() == 1U ? members.front() : std::meta::info{};
 }
 

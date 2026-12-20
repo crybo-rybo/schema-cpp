@@ -225,6 +225,11 @@ template <std::size_t Size> struct tool : detail::fixed_text<Size> {
 
 template <std::size_t Size> tool(const char (&value)[Size]) -> tool<Size>;
 
+struct skip_t {};
+
+/// Omits a member with an initializer from the JSON contract and generated patches.
+inline constexpr skip_t skip{};
+
 struct skip_null_t {};
 
 /// Omits disengaged std::optional members on encode and makes them optional on decode.
