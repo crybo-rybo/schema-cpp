@@ -318,7 +318,7 @@ inline void dealloc_raw(void* const ptr) noexcept {
 
 } // namespace bench_metrics
 
-void* operator new(const std::size_t size) {
+[[gnu::noinline]] void* operator new(const std::size_t size) {
   void* const ptr = bench_metrics::alloc_default(size);
   if (ptr == nullptr) {
     throw std::bad_alloc{};
@@ -326,7 +326,8 @@ void* operator new(const std::size_t size) {
   return ptr;
 }
 
-void* operator new(const std::size_t size, const std::align_val_t alignment) {
+[[gnu::noinline]] void* operator new(const std::size_t size,
+                                     const std::align_val_t alignment) {
   void* const ptr = bench_metrics::alloc_aligned(size, alignment);
   if (ptr == nullptr) {
     throw std::bad_alloc{};
@@ -334,25 +335,30 @@ void* operator new(const std::size_t size, const std::align_val_t alignment) {
   return ptr;
 }
 
-void* operator new(const std::size_t size, const std::nothrow_t&) noexcept {
+[[gnu::noinline]] void* operator new(const std::size_t size,
+                                     const std::nothrow_t&) noexcept {
   return bench_metrics::alloc_default(size);
 }
 
-void* operator new(const std::size_t size, const std::align_val_t alignment,
-                   const std::nothrow_t&) noexcept {
+[[gnu::noinline]] void* operator new(const std::size_t size,
+                                     const std::align_val_t alignment,
+                                     const std::nothrow_t&) noexcept {
   return bench_metrics::alloc_aligned(size, alignment);
 }
 
-void operator delete(void* const ptr) noexcept { bench_metrics::dealloc_raw(ptr); }
-
-void operator delete(void* const ptr, std::size_t) noexcept {
+[[gnu::noinline]] void operator delete(void* const ptr) noexcept {
   bench_metrics::dealloc_raw(ptr);
 }
 
-void operator delete(void* const ptr, std::align_val_t) noexcept {
+[[gnu::noinline]] void operator delete(void* const ptr, std::size_t) noexcept {
   bench_metrics::dealloc_raw(ptr);
 }
 
-void operator delete(void* const ptr, std::size_t, std::align_val_t) noexcept {
+[[gnu::noinline]] void operator delete(void* const ptr, std::align_val_t) noexcept {
+  bench_metrics::dealloc_raw(ptr);
+}
+
+[[gnu::noinline]] void operator delete(void* const ptr, std::size_t,
+                                       std::align_val_t) noexcept {
   bench_metrics::dealloc_raw(ptr);
 }
