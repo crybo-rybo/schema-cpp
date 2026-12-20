@@ -1,5 +1,5 @@
-// EXPECT: scrydantic::extra requires a std::map or std::unordered_map with std::string
-// keys
+// EXPECT: scrydantic::extra requires a std::map, std::flat_map or std::unordered_map
+// with std::string keys
 #include <scrydantic/codec.hpp>
 
 struct Event {

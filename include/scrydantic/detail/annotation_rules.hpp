@@ -70,6 +70,7 @@ inline constexpr annotation_rule annotation_rules[]{
     {^^multiple_of, field_targets},
     {^^length, field_targets},
     {^^items, field_targets},
+    {^^properties, field_targets},
     {^^pattern, field_targets},
     {^^check_t, field_targets | class_targets},
     {^^tool, on_tool},

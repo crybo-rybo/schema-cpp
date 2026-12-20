@@ -29,12 +29,13 @@ constructors of its own. Its members can be any of these types:
 | integers, such as `int` or `std::uint64_t` | an integer within the type's range |
 | `float`, `double` | a finite number |
 | `std::string` | a string |
+| `scrydantic::literal<Value>` | a fixed string, integer or boolean |
 | a scoped `enum class` | the enumerator's name, as a string: its identifier, or the `name` annotation it carries |
 | `std::optional<T>` | `T` or `null` |
 | `std::vector<T>` (not `vector<bool>`) | an array |
 | `std::inplace_vector<T, N>` | an array of zero to `N` elements, including for `bool` |
 | `std::array<T, N>` | an array of exactly `N` elements |
-| `std::map<std::string, T>`, `std::unordered_map<std::string, T>` | an object with any keys, each value a `T` |
+| `std::map<std::string, T>`, `std::unordered_map<std::string, T>`, `std::flat_map<std::string, T>` | an object with any keys, each value a `T` |
 | `std::indirect<T>` | whatever `T` is |
 | a [class with an adapter](#adapting-a-domain-type) | the adapter's wire type |
 | another aggregate | an object |
@@ -79,7 +80,29 @@ struct Reading {
 
 To make an optional member also optional on input, see `skip_null` below.
 
-**Maps.** Use a map for an object whose keys are data, not member names:
+**Literal values.** Use `literal<Value>` for a fixed protocol field. A literal
+has no mutable state. Its static `value` is the integer, boolean or UTF-8
+string (as a `std::string_view`) that it writes. The same type works at the
+root, in a patch or as a tool input field or result.
+
+```cpp
+struct Envelope {
+  scrydantic::literal<"2.0"> jsonrpc;
+  scrydantic::literal<2> revision{};
+  scrydantic::literal<true> enabled{};
+};
+
+auto request = scrydantic::decode<Envelope>(R"({"jsonrpc":"2.0"})");
+scrydantic::encode(*request)->text;
+// {"enabled":true,"jsonrpc":"2.0","revision":2}
+```
+
+`jsonrpc` is required and its schema is `{"const":"2.0","type":"string"}`.
+The initializers allow `revision` and `enabled` to be absent. If present, each
+value must match its constant. For example, `"1.0"` for `jsonrpc` produces
+`$.jsonrpc must equal "2.0"`. A variant counts a literal as its JSON kind.
+
+**Maps.** Use a map when the input supplies the keys.
 
 ```cpp
 struct Scores { std::map<std::string, int> by_player; };
@@ -97,8 +120,21 @@ The key type must be `std::string`. The mapped type can be any type from the
 table. A custom comparator, hash, or allocator is fine. Encoding writes the
 keys in sorted order whatever order the map keeps them in, so an
 `unordered_map` is sorted each time it is written. If the input repeats a key,
-the last one wins. `std::multimap` is rejected, and so are constraints on a
-map: `items` on one is a compile error.
+the last one wins. `std::multimap` is rejected. For a size bound on a map,
+use `properties`. The `items` annotation applies to arrays.
+
+```cpp
+struct Metadata {
+  [[= scrydantic::properties{.min = 1, .max = 8}]]
+  std::flat_map<std::string, std::string> labels;
+};
+```
+
+This emits `"minProperties":1` and `"maxProperties":8`. Decoding checks the
+maximum against the parsed object's distinct keys before allocating map
+storage or decoding entries. Both `decode` and `validate` check the final
+entry count. A `std::flat_map` default can appear in the schema when the
+compiler can build it at compile time, including with a custom comparator.
 
 **Recursion.** A model can contain itself through `std::vector<T>`, a map, or
 `std::optional<std::indirect<T>>`:
@@ -215,7 +251,7 @@ Annotation text used in schemas and tool descriptions must be valid UTF-8.
 | `flatten` | aggregate member | Makes the member's fields fields of the enclosing object. The member has no key of its own. |
 | `transparent` | single-member class | Serializes, decodes, validates, and generates schemas for a single-member struct as its sole member directly, with no enclosing JSON object. |
 | `tool{"..."}` | function | Makes the function a tool, with this description. |
-| `range`, `multiple_of`, `length`, `items`, `pattern` | member | Constraints. See [Constraints and validators](#constraints-and-validators). |
+| `range`, `multiple_of`, `length`, `items`, `properties`, `pattern` | member | Constraints. See [Constraints and validators](#constraints-and-validators). |
 | `check<&fn>` | member, class | Runs a validator after decoding, and in `validate`. |
 | `validator` | member function | Marks a public `const` (or `static` / `this const Class&`) member function as a class validator, with no forward declaration needed. |
 
@@ -271,7 +307,8 @@ scrydantic::encode_verbatim(record)->text;
 // {"a":true,"id":6,"z":[ 1 ]}
 ```
 
-Use `std::map<std::string, T>` or `std::unordered_map<std::string, T>`.
+Use `std::map<std::string, T>`, `std::flat_map<std::string, T>` or
+`std::unordered_map<std::string, T>`.
 The schema uses the schema of `T` for `additionalProperties`. With
 `scrydantic::Json` that allows any JSON value, and `encode_verbatim` keeps the
 original spelling of each captured value. With a typed model, decoding and
@@ -1231,6 +1268,7 @@ Constraints bound a member in its schema and in decoding at the same time:
 | `multiple_of{n}` | numbers | `multipleOf` |
 | `length{.min, .max}` | `std::string` | `minLength`, `maxLength` (counted in code points) |
 | `items{.min, .max}` | `std::vector`, `std::inplace_vector` | `minItems`, `maxItems` |
+| `properties{.min, .max}` | string-keyed maps | `minProperties`, `maxProperties` |
 | `pattern{"..."}` | `std::string` | `pattern` |
 
 `std::inplace_vector<int, 10> scores` gives the schema `"maxItems":10`.
@@ -1635,8 +1673,8 @@ take. It is a `std::optional<Json>`, and it is empty for a tool that returns
 succeeded. A tool that returns `Json` has the output schema `{}`.
 
 Before it encodes a result, the handler checks it as `validate` does, so a tool
-cannot answer with a value that misses a `range`, `multiple_of`, `length`, or
-`items` that its own output schema states, or that a validator rejects. A
+cannot answer with a value that misses a `range`, `multiple_of`, `length`,
+`items` or `properties` bound in its output schema, or that a validator rejects. A
 result that fails is a bug in the tool, which the model cannot fix, so `invoke`
 reports it to the host alone: see **Failures**. A result type with no
 constraints and no validators is not checked, and costs nothing.

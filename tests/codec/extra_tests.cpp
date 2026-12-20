@@ -3,6 +3,7 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <flat_map>
 #include <functional>
 #include <map>
 #include <optional>
@@ -23,6 +24,11 @@ struct Record {
 
 struct Limit {
   [[= scrydantic::range{.min = 1}]] int amount;
+};
+
+struct FlatExtra {
+  int id;
+  [[= scrydantic::extra]] std::flat_map<std::string, Limit, std::greater<>> more;
 };
 
 struct Limits;
@@ -100,6 +106,22 @@ static_assert(mentions(scrydantic::schema_v<Node>,
                        R"("additionalProperties":{"$ref":)"));
 static_assert(mentions(scrydantic::schema_v<scrydantic::patch_t<Record>>,
                        R"("additionalProperties":false)"));
+
+TEST_CASE("flat map extensions interleave with declared keys in canonical order") {
+  constexpr std::string_view wire = R"({"a":{"amount":1},"id":3,"z":{"amount":2}})";
+  auto record = scrydantic::decode<FlatExtra>(wire);
+  REQUIRE(record);
+  CHECK(record->more.begin()->first == "z");
+  CHECK(scrydantic::schema_v<FlatExtra>.contains(
+      R"("additionalProperties":{"additionalProperties":false)"));
+  CHECK(scrydantic::encode_checked(*record)->text == wire);
+  record->more.at("z").amount = 0;
+  const auto invalid = scrydantic::validate(*record);
+  REQUIRE_FALSE(invalid);
+  CHECK(scrydantic::json_path(invalid.error().issues[0].path) == "$.z.amount");
+  record->more.emplace("id", Limit{1});
+  CHECK_FALSE(scrydantic::encode(*record));
+}
 
 TEST_CASE("extra Json values survive a typed edit with their original spelling") {
   constexpr std::string_view wire = R"({"z": [ 2, 1 ], "id":5, "a":{"z":3, "x": 1}})";

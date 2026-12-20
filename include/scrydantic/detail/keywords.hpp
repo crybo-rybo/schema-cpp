@@ -73,7 +73,7 @@ consteval std::optional<std::string> keyword_value(const std::meta::info annotat
 }
 
 // Keywords emitted by schema.hpp; custom keyword annotations cannot shadow them.
-inline constexpr std::array<std::string_view, 24> reserved_keywords{
+inline constexpr std::array<std::string_view, 26> reserved_keywords{
     "$defs",
     "$ref",
     "additionalProperties",
@@ -87,9 +87,11 @@ inline constexpr std::array<std::string_view, 24> reserved_keywords{
     "items",
     "maxItems",
     "maxLength",
+    "maxProperties",
     "maximum",
     "minItems",
     "minLength",
+    "minProperties",
     "minimum",
     "multipleOf",
     "oneOf",

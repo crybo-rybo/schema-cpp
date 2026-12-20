@@ -36,6 +36,7 @@ inline constexpr std::array constraint_annotations{
     constraint_annotation{.what = ^^multiple_of, .name = "scrydantic::multiple_of"},
     constraint_annotation{.what = ^^length, .name = "scrydantic::length"},
     constraint_annotation{.what = ^^items, .name = "scrydantic::items"},
+    constraint_annotation{.what = ^^properties, .name = "scrydantic::properties"},
     constraint_annotation{.what = ^^pattern, .name = "scrydantic::pattern"},
 };
 
@@ -56,6 +57,10 @@ consteval std::pair<std::size_t, std::size_t>
 size_limits(const std::meta::info annotation) {
   if (annotation_matches(annotation, ^^length)) {
     const auto size = std::meta::extract<length>(annotation);
+    return {size.min, size.max};
+  }
+  if (annotation_matches(annotation, ^^properties)) {
+    const auto size = std::meta::extract<properties>(annotation);
     return {size.min, size.max};
   }
   const auto size = std::meta::extract<items>(annotation);
@@ -395,6 +400,9 @@ consteval std::string applicability_problem(const std::meta::info annotation,
     }
     applies = kind == value_kind::sequence;
     members = "std::vector and std::inplace_vector";
+  } else if (annotation_matches(annotation, ^^properties)) {
+    applies = kind == value_kind::map;
+    members = "map";
   }
   if (applies) {
     return {};
@@ -490,9 +498,10 @@ consteval void append_keywords_of(std::vector<schema_keyword>& keywords,
     if (sequence_kind_of(type) == sequence_kind::bounded) {
       max = std::min(max, sequence_extent(type));
     }
-    append_size_keywords(keywords,
-                         annotation_matches(annotation, ^^length) ? "Length" : "Items",
-                         min, max);
+    const auto suffix = annotation_matches(annotation, ^^length)       ? "Length"
+                        : annotation_matches(annotation, ^^properties) ? "Properties"
+                                                                       : "Items";
+    append_size_keywords(keywords, suffix, min, max);
   }
 }
 
@@ -594,12 +603,17 @@ struct checked_size {
 };
 
 consteval std::string counted(const std::size_t count, const std::string_view noun) {
+  if (noun == "property" && count != 1) {
+    return decimal(count) + " properties";
+  }
   return decimal(count) + " " + owned_text(noun) + (count == 1U ? "" : "s");
 }
 
 consteval checked_size checked_size_of(const std::meta::info annotation) {
   const auto [min, max] = size_limits(annotation);
-  const auto noun = annotation_matches(annotation, ^^length) ? "character" : "item";
+  const auto noun = annotation_matches(annotation, ^^length)       ? "character"
+                    : annotation_matches(annotation, ^^properties) ? "property"
+                                                                   : "item";
   return {.min = min,
           .max = max,
           .min_reason = static_string("must have at least " + counted(min, noun)),

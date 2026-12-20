@@ -156,6 +156,7 @@ add_executable(
   codec/flatten_tests.cpp
   codec/json_schema_tests.cpp
   codec/kind_variant_tests.cpp
+  codec/literal_tests.cpp
   codec/map_tests.cpp
   codec/member_validator_tests.cpp
   codec/model_contract_tests.cpp

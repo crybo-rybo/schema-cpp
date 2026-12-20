@@ -330,6 +330,32 @@ template <typename Type, bool Tagged>
   return known;
 }
 
+// Bound work on untrusted maps before allocating storage or reading any values.
+// The regular member check still enforces both bounds on the decoded map.
+template <std::meta::info Member, typename Value>
+[[nodiscard]] decode_result<Value> read_field_value(json_node view,
+                                                    const decode_cursor& here) {
+  constexpr auto limits = [] consteval {
+    for (const auto constraint : checked_constraints_v<Member>) {
+      if (annotation_matches(constraint, ^^properties)) {
+        return checked_size_of(constraint);
+      }
+    }
+    return checked_size{.max = std::numeric_limits<std::size_t>::max()};
+  }();
+  if constexpr (limits.max != std::numeric_limits<std::size_t>::max()) {
+    if (view.kind() != JsonKind::null) {
+      if (!read_structure(view, here, JsonKind::object, "must be an object")) {
+        return decode_failed<Value>();
+      }
+      if (view.size() > limits.max) {
+        return here.fail(IssueKind::violated_constraint, limits.max_reason);
+      }
+    }
+  }
+  return read_value<Value>(view, here);
+}
+
 template <std::meta::info Member, typename Value, typename Target>
 [[nodiscard]] bool read_member_value(Target& target, const json_node found,
                                      const decode_cursor& here) {
@@ -348,7 +374,7 @@ template <std::meta::info Member, typename Value, typename Target>
       return true;
     }
   }
-  auto decoded = read_value<Value>(found, here);
+  auto decoded = read_field_value<Member, Value>(found, here);
   if (!decoded) {
     return false;
   }
@@ -504,7 +530,7 @@ template <typename Type>
                                                    const decode_cursor& here) {
   constexpr std::meta::info member = transparent_member_of(^^Type);
   using Inner = std::remove_cv_t<typename[:value_type_of(member):]>;
-  auto decoded = read_value<Inner>(view, here);
+  auto decoded = read_field_value<member, Inner>(view, here);
   if (!decoded) {
     return decode_failed<Type>();
   }
@@ -848,12 +874,36 @@ template <typename Type>
 }
 
 template <typename Type>
+[[nodiscard]] decode_result<Type> read_literal(const json_node view,
+                                               const decode_cursor& here) {
+  using Scalar = literal_scalar<Type>;
+  if constexpr (std::same_as<Scalar, std::string_view>) {
+    if (view.string() == Type::value) {
+      return Type{};
+    }
+  } else {
+    const auto decoded = read_value<Scalar>(view, here);
+    if (!decoded) {
+      return decode_failed<Type>();
+    }
+    if (*decoded == Type::value) {
+      return Type{};
+    }
+  }
+  static constexpr auto reason =
+      static_string("must equal " + owned_text(literal_json_v<Type>));
+  return here.fail(IssueKind::violated_constraint, reason);
+}
+
+template <typename Type>
 decode_result<Type> read_value(const json_node view, const decode_cursor& here) {
   constexpr auto kind = kind_of(^^Type);
   if constexpr (kind == value_kind::integer) {
     return read_integer<Type>(view, here);
   } else if constexpr (kind == value_kind::floating) {
     return read_float<Type>(view, here);
+  } else if constexpr (kind == value_kind::literal) {
+    return read_literal<Type>(view, here);
   } else if constexpr (kind == value_kind::enumeration) {
     return read_enum<Type>(view, here);
   } else if constexpr (kind == value_kind::optional || kind == value_kind::indirect) {

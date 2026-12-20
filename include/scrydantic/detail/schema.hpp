@@ -479,17 +479,14 @@ consteval void append_transparent_schema(std::vector<char>& output,
                 in_sequence_items);
 }
 
-// `member` keywords sit outside optional "anyOf"; `value` keywords sit inside.
-// `in_sequence_items` tracks direct sequence elements for titled enum "anyOf".
-consteval void append_schema(std::vector<char>& output, const std::meta::info reflected,
-                             const schema_keywords& member,
-                             const schema_keywords& value,
-                             schema_references& references,
-                             const bool in_sequence_items) {
-  const auto type = plain_type(reflected);
-  auto keywords = member;
-  keywords.append_range(value);
-  switch (kind_of(type)) {
+template <typename Type>
+inline constexpr static_text literal_text_v{literal_json_v<Type>.data(),
+                                            literal_json_v<Type>.size()};
+
+consteval void append_leaf_schema(std::vector<char>& output, const std::meta::info type,
+                                  const value_kind kind, schema_keywords keywords,
+                                  const bool in_sequence_items) {
+  switch (kind) {
   case value_kind::boolean:
     return append_typed_schema(output, "boolean", std::move(keywords));
   case value_kind::integer:
@@ -498,10 +495,36 @@ consteval void append_schema(std::vector<char>& output, const std::meta::info re
     return append_typed_schema(output, "number", std::move(keywords));
   case value_kind::string:
     return append_typed_schema(output, "string", std::move(keywords));
+  case value_kind::literal: {
+    const auto text = std::meta::extract<static_text>(
+        std::meta::substitute((^^literal_text_v), {type}));
+    keywords.push_back({.key = "const", .value = owned_text({text.data, text.size})});
+    return append_typed_schema(output, words_of(alternative_kind_of(type)).name,
+                               std::move(keywords));
+  }
   case value_kind::json:
     return append_schema_object(output, std::move(keywords));
   case value_kind::enumeration:
     return append_enum_schema(output, type, std::move(keywords), in_sequence_items);
+  default:
+    throw std::meta::exception(u8"schema generation reached a type "
+                               u8"outside SupportedValue",
+                               type);
+  }
+}
+
+// `member` keywords sit outside optional "anyOf"; `value` keywords sit inside.
+// `in_sequence_items` tracks direct sequence elements for titled enum "anyOf".
+consteval void append_schema(std::vector<char>& output, const std::meta::info reflected,
+                             const schema_keywords& member,
+                             const schema_keywords& value,
+                             schema_references& references,
+                             const bool in_sequence_items) {
+  const auto type = plain_type(reflected);
+  const auto kind = kind_of(type);
+  auto keywords = member;
+  keywords.append_range(value);
+  switch (kind) {
   case value_kind::optional:
     return append_optional_schema(output, type, member, value, references);
   case value_kind::adapted:
@@ -523,9 +546,8 @@ consteval void append_schema(std::vector<char>& output, const std::meta::info re
     return append_node(output, {.type = type, .tagged = false}, std::move(keywords),
                        references);
   default:
-    throw std::meta::exception(u8"schema generation reached a type "
-                               u8"outside SupportedValue",
-                               type);
+    return append_leaf_schema(output, type, kind, std::move(keywords),
+                              in_sequence_items);
   }
 }
 

@@ -756,8 +756,8 @@ private:
     }
     if (!internal &&
         !is_map_template(plain_type(std::meta::type_of(annotations.entity)))) {
-      return at_path(here, "scrydantic::extra requires a std::map or "
-                           "std::unordered_map with std::string keys");
+      return at_path(here, "scrydantic::extra requires a std::map, std::flat_map "
+                           "or std::unordered_map with std::string keys");
     }
     return {};
   }

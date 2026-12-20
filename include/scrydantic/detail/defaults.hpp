@@ -28,19 +28,6 @@ template <typename Type>
 consteval bool append_default(std::string& output, const Type& value,
                               std::size_t depth);
 
-template <typename Integer>
-consteval void append_default_integer(std::string& output, const Integer value) {
-  if constexpr (std::signed_integral<Integer>) {
-    if (value < 0) {
-      output.push_back('-');
-      // Unsigned negation avoids signed overflow on INT64_MIN.
-      output += decimal(std::uint64_t{0} - static_cast<std::uint64_t>(value));
-      return;
-    }
-  }
-  output += decimal(static_cast<std::uint64_t>(value));
-}
-
 consteval std::size_t significant_digits(const double magnitude) {
   const auto digits = shortest_decimal(magnitude).digits;
   return digits.find_last_not_of('0') + 1U;
@@ -170,13 +157,16 @@ consteval bool append_default_leaf(std::string& output, const Type& value) {
     append_json_literal(output, value ? "true" : "false");
     return true;
   } else if constexpr (kind == value_kind::integer) {
-    append_default_integer(output, value);
+    append_decimal_integer(output, value);
     return true;
   } else if constexpr (kind == value_kind::floating) {
     return append_default_number(output, value);
   } else if constexpr (kind == value_kind::string) {
     append_json_string(output, value);
     return is_utf8(value);
+  } else if constexpr (kind == value_kind::literal) {
+    output.append(literal_json_v<Type>);
+    return true;
   } else if constexpr (kind == value_kind::enumeration) {
     return append_default_enumerator(output, value);
   } else {

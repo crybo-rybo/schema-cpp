@@ -395,6 +395,9 @@ template <typename Type, spelling Spelling>
     return write_number<Spelling>(sink, value);
   } else if constexpr (kind == value_kind::string || kind == value_kind::string_view) {
     return write_string(sink, value);
+  } else if constexpr (kind == value_kind::literal) {
+    sink.output.append(literal_json_v<Type>);
+    return true;
   } else if constexpr (kind == value_kind::json) {
     return write_json_value<Spelling>(sink, value, depth);
   } else {

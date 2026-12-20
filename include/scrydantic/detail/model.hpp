@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <flat_map>
 #include <functional>
 #include <inplace_vector>
 #include <map>
@@ -44,6 +45,7 @@ enum class value_kind : std::uint8_t {
   string,
   string_view,
   json,
+  literal,
   enumeration,
   optional,
   indirect,
@@ -89,6 +91,7 @@ consteval bool is_character_type(const std::meta::info type) {
 
 consteval bool is_map_template(const std::meta::info type) {
   return is_specialization_of(type, ^^std::map) ||
+         is_specialization_of(type, ^^std::flat_map) ||
          is_specialization_of(type, ^^std::unordered_map);
 }
 
@@ -147,6 +150,9 @@ consteval adapter_info adapter_of(const std::meta::info type) {
 }
 
 consteval value_kind template_kind_of(const std::meta::info type) {
+  if (is_specialization_of(type, ^^literal)) {
+    return value_kind::literal;
+  }
   if (is_specialization_of(type, ^^std::optional)) {
     return value_kind::optional;
   }
@@ -240,10 +246,11 @@ consteval std::meta::info mapped_of(const std::meta::info map) {
   return std::meta::template_arguments_of(plain_type(map))[1];
 }
 
-// True only for std::map with std::less<std::string> or std::less<>.
+// std::map and std::flat_map with std::less<std::string> or std::less<>.
 consteval bool iterates_in_key_order(const std::meta::info map) {
   const auto type = plain_type(map);
-  if (!is_specialization_of(type, ^^std::map)) {
+  if (!is_specialization_of(type, ^^std::map) &&
+      !is_specialization_of(type, ^^std::flat_map)) {
     return false;
   }
   const auto comparator = std::meta::dealias(std::meta::template_arguments_of(type)[2]);
@@ -591,6 +598,8 @@ consteval std::meta::info unwrap_transparent(const std::meta::info reflected,
   return type;
 }
 
+template <typename Type> using literal_scalar = std::remove_cv_t<decltype(Type::value)>;
+
 // std::monostate is null only as a variant alternative (empty aggregate elsewhere).
 consteval alternative_kind alternative_kind_of(const std::meta::info alternative) {
   if (plain_type(alternative) == (^^std::monostate)) {
@@ -598,6 +607,8 @@ consteval alternative_kind alternative_kind_of(const std::meta::info alternative
   }
   const auto type = unwrap_transparent(alternative);
   switch (kind_of(type)) {
+  case value_kind::literal:
+    return alternative_kind_of(std::meta::substitute((^^literal_scalar), {type}));
   case value_kind::boolean:
     return alternative_kind::boolean;
   case value_kind::integer:
@@ -1012,6 +1023,32 @@ consteval std::string_view joined_names(const std::vector<std::string_view>& nam
   return static_string(text);
 }
 
+template <typename Integer>
+consteval void append_decimal_integer(std::string& output, const Integer value) {
+  if constexpr (std::signed_integral<Integer>) {
+    if (value < 0) {
+      output.push_back('-');
+      // Unsigned negation avoids signed overflow on INT64_MIN.
+      output += decimal(std::uint64_t{0} - static_cast<std::uint64_t>(value));
+      return;
+    }
+  }
+  output += decimal(static_cast<std::uint64_t>(value));
+}
+
+template <typename Type>
+inline constexpr std::string_view literal_json_v = [] consteval {
+  if constexpr (std::same_as<literal_scalar<Type>, std::string_view>) {
+    return quoted(Type::value);
+  } else if constexpr (std::same_as<literal_scalar<Type>, bool>) {
+    return static_string(Type::value ? "true" : "false");
+  } else {
+    std::string text{};
+    append_decimal_integer(text, Type::value);
+    return static_string(text);
+  }
+}();
+
 consteval std::string_view enumerator_names(const std::meta::info type) {
   std::vector<std::string_view> names{};
   for (const auto enumerator : std::meta::enumerators_of(plain_type(type))) {
@@ -1333,7 +1370,7 @@ consteval std::optional<name_result> container_name(const std::meta::info type) 
   }
   // Parenthesized for clang-format (does not understand ^^).
   for (const auto& [container, word] :
-       {std::pair{(^^std::map), "map"},
+       {std::pair{(^^std::map), "map"}, std::pair{(^^std::flat_map), "flat_map"},
         std::pair{(^^std::unordered_map), "unordered_map"}}) {
     if (is_specialization_of(type, container) &&
         type == std::meta::dealias(
