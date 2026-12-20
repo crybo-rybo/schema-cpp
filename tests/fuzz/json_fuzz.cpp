@@ -199,7 +199,7 @@ void check_quoting(const std::string_view input) {
   std::string checked{"kept"};
   const bool written = json::append_quoted_utf8(checked, input);
   if (written != parsed.has_value() ||
-      schemacpp::detail::is_utf8(input) != parsed.has_value()) {
+      schemacpp::is_valid_utf8(input) != parsed.has_value()) {
     fail("the checked string writer disagrees with the parser about UTF-8", input);
   }
   if (checked != (written ? "kept" + quoted : std::string{"kept"})) {

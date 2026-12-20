@@ -21,6 +21,8 @@ struct DecodeOptions {
   bool validate_defaults{};
   /// Reject duplicate object keys in text, parsed views and coerced structures.
   bool reject_duplicate_keys{};
+  /// Write decoded `Json` values in canonical form instead of preserving source text.
+  bool canonicalize_json{};
 };
 
 } // namespace schemacpp
