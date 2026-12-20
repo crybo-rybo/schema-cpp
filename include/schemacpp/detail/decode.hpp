@@ -457,6 +457,23 @@ template <typename Root>
 using field_defaults = std::array<bool, field_layouts_v<Root>.size()>;
 
 template <typename Root, std::meta::info Member, typename Owner>
+[[nodiscard]] bool fallback_member(Owner& object, const decode_cursor& parent,
+                                   field_defaults<Root>& defaulted) {
+  constexpr field_layout field = field_layouts_v<Root>[field_position_v<Root, Member>];
+  using Value = std::remove_cv_t<typename[:value_type_of(Member):]>;
+  defaulted[field_position_v<Root, Member>] = true;
+  if constexpr (field.omit_null) {
+    object.[:Member:].reset();
+  } else if constexpr (has_checks_v<Value> || !checked_constraints_v<Member>.empty() ||
+                       !validators_v<Member>.empty()) {
+    return parent.check_default([&] {
+      return validate_member<Root, Member>(object, parent, parent.depth() + 1);
+    });
+  }
+  return true;
+}
+
+template <typename Root, std::meta::info Member, typename Owner>
 [[nodiscard]] bool
 read_member(Owner& object, const json_node found, const decode_cursor& parent,
             field_defaults<Root>& defaulted,
@@ -465,33 +482,30 @@ read_member(Owner& object, const json_node found, const decode_cursor& parent,
   constexpr field_layout field = field_layouts_v<Root>[field_position_v<Root, Member>];
   using Value = std::remove_cv_t<typename[:value_type_of(Member):]>;
   const decode_cursor here = parent.member(key);
-  if (found) {
-    constexpr auto checks = input_checks(Member);
-    if constexpr (field.default_on_error) {
-      const auto outcome = here.try_member([&] {
-        return read_member_value<checks, Value>(object.[:Member:], found, here);
-      });
-      if (outcome != decode_cursor::attempt::fallback) {
-        return outcome == decode_cursor::attempt::accepted;
-      }
+  if (!found) {
+    if constexpr (field.required) {
+      here.report(IssueKind::missing_member, "is a required member");
+      return false;
     } else {
-      return read_member_value<checks, Value>(object.[:Member:], found, here);
+      if (parent.options().require_all_members) {
+        here.report(IssueKind::missing_member, "is a required member");
+        return false;
+      }
+      return fallback_member<Root, Member>(object, parent, defaulted);
     }
   }
-  // A failed recoverable read and an omitted key use the same fallback.
-  defaulted[field_position_v<Root, Member>] = true;
-  if constexpr (field.omit_null) {
-    object.[:Member:].reset();
-  } else if constexpr (field.required) {
-    here.report(IssueKind::missing_member, "is a required member");
-    return false;
-  } else if constexpr (has_checks_v<Value> || !checked_constraints_v<Member>.empty() ||
-                       !validators_v<Member>.empty()) {
-    return parent.check_default([&] {
-      return validate_member<Root, Member>(object, parent, parent.depth() + 1);
+  constexpr auto checks = input_checks(Member);
+  if constexpr (field.default_on_error) {
+    const auto outcome = here.try_member([&] {
+      return read_member_value<checks, Value>(object.[:Member:], found, here);
     });
+    if (outcome != decode_cursor::attempt::fallback) {
+      return outcome == decode_cursor::attempt::accepted;
+    }
+    return fallback_member<Root, Member>(object, parent, defaulted);
+  } else {
+    return read_member_value<checks, Value>(object.[:Member:], found, here);
   }
-  return true;
 }
 
 // Do not validate or recover either value when the input was ambiguous.
@@ -630,7 +644,8 @@ template <typename Type, bool Tagged>
     }
     // Only synthesized argument objects have defaulted parameters (and never flatten).
     if constexpr (is_defaulted_argument(member)) {
-      if (!leaves_out_the_rest<Type, member>(found, here)) {
+      if (!here.options().require_all_members &&
+          !leaves_out_the_rest<Type, member>(found, here)) {
         valid = false;
       }
     }

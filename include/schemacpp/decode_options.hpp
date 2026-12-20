@@ -21,6 +21,9 @@ struct DecodeOptions {
   bool validate_defaults{};
   /// Reject duplicate object keys in text, parsed views and coerced structures.
   bool reject_duplicate_keys{};
+  /// Require every declared wire member of every decoded object to be explicitly
+  /// present in JSON, even when C++ defaults or skip_null exist.
+  bool require_all_members{};
 };
 
 } // namespace schemacpp

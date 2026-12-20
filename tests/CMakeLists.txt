@@ -160,6 +160,7 @@ add_executable(
   codec/number_spelling_tests.cpp
   codec/patch_tests.cpp
   codec/rename_all_tests.cpp
+  codec/require_all_members_tests.cpp
   codec/schema_annotation_tests.cpp
   codec/schema_default_tests.cpp
   codec/schema_keyword_tests.cpp
