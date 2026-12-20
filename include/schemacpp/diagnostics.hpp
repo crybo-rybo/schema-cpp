@@ -8,6 +8,7 @@
 #include <schemacpp/codec.hpp>
 #include <schemacpp/detail/defaults.hpp>
 #include <schemacpp/detail/meta.hpp>
+#include <schemacpp/detail/model.hpp>
 #include <schemacpp/detail/tools.hpp>
 #include <schemacpp/tools.hpp>
 #include <string_view>
@@ -52,6 +53,57 @@ template <typename Type>
 template <typename Type>
 [[nodiscard]] consteval std::string_view decodable_diagnostic() {
   return detail::decodable_diagnostic<Type>();
+}
+
+namespace detail {
+
+consteval std::string_view patch_target_problem(const std::meta::info type) {
+  if (is_qualified(type) || kind_of(type) != value_kind::aggregate) {
+    return static_string(
+        "schemacpp::patch_t requires an unqualified plain aggregate, got " +
+        display(type));
+  }
+  if (patch_model_of(type) != std::meta::info{}) {
+    return "schemacpp::patch_t cannot update another patch";
+  }
+  for (const auto member : data_members_of(type)) {
+    if (is_defaulted_argument(member)) {
+      return "schemacpp::patch_t cannot update defaulted function arguments "
+             "independently";
+    }
+  }
+  return {};
+}
+
+consteval std::string_view flattened_patch_problem(const std::meta::info type) {
+  for (const auto member : data_members_of(type)) {
+    if (!is_flattened(member)) {
+      continue;
+    }
+    const auto member_type = std::meta::type_of(member);
+    if (const auto problem = patch_target_problem(member_type); !problem.empty()) {
+      return problem;
+    }
+    if (const auto nested = flattened_patch_problem(member_type); !nested.empty()) {
+      return nested;
+    }
+  }
+  return {};
+}
+
+} // namespace detail
+
+/// Diagnostic reason why patch_t<Type> is ill-formed, or empty.
+template <typename Type> [[nodiscard]] consteval std::string_view patch_diagnostic() {
+  if constexpr (constexpr auto target = detail::patch_target_problem(^^Type);
+                !target.empty()) {
+    return target;
+  } else if constexpr (constexpr auto supported = detail::supported_diagnostic<Type>();
+                       !supported.empty()) {
+    return supported;
+  } else {
+    return detail::flattened_patch_problem(^^Type);
+  }
 }
 
 /// Diagnostic reason why Type does not satisfy ToolArguments, or empty.
