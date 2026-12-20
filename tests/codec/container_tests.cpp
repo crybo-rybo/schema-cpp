@@ -3,6 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <compare>
 #include <cstddef>
+#include <deque>
 #include <flat_map>
 #include <functional>
 #include <limits>
@@ -128,6 +129,31 @@ template <typename Set> void check_set() {
 }
 
 } // namespace containers
+
+TEST_CASE("flat maps need addressable bool storage") {
+  using Packed = std::flat_map<std::string, bool>;
+  struct Invalid {
+    [[= scrydantic::extra]] Packed flags{};
+  };
+  static_assert(!scrydantic::Encodable<Packed>);
+  static_assert(!scrydantic::Decodable<Packed>);
+  static_assert(!scrydantic::SupportedValue<Invalid>);
+  static_assert(
+      scrydantic::supported_value_diagnostic<Invalid>().contains("std::vector<bool>"));
+
+  using Flags = std::flat_map<std::string, bool, std::greater<>,
+                              std::vector<std::string>, std::deque<bool>>;
+  struct Options {
+    [[= scrydantic::extra]] Flags flags{};
+  };
+  constexpr std::string_view text = R"({"a":true,"b":false,"c":true})";
+  const auto flags = scrydantic::decode<Flags>(text);
+  REQUIRE(flags);
+  CHECK(scrydantic::encode(*flags)->text == text);
+  const auto options = scrydantic::decode<Options>(text);
+  REQUIRE(options);
+  CHECK(scrydantic::encode(*options)->text == text);
+}
 
 TEST_CASE("set arrays are unique on input and sorted independently of storage") {
   using namespace containers;

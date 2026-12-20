@@ -508,6 +508,24 @@ private:
     return check(element, element_path(path, type));
   }
 
+  consteval std::string check_map(const std::meta::info type, const std::string& path) {
+    const auto mapped = mapped_of(type);
+    if (is_qualified(mapped)) {
+      return problem(path, type, "has a cv-qualified or reference mapped type");
+    }
+    // flat_map iterators promise references. Packed vector<bool> storage
+    // cannot supply a bool&, and a const bool& can refer to a temporary.
+    if (plain_type(mapped) == (^^bool)&&is_specialization_of(type, ^^std::flat_map) &&
+        is_specialization_of(std::meta::template_arguments_of(type)[4],
+                             ^^std::vector)) {
+      return problem(path, type,
+                     "has no addressable mapped values in std::vector<bool>. "
+                     "Use std::map<std::string, bool> or std::deque<bool> "
+                     "as the mapped container");
+    }
+    return check(mapped, entry_path(path, type));
+  }
+
   consteval std::string check_composite(const value_kind kind,
                                         const std::meta::info type,
                                         const std::string& path) {
@@ -530,10 +548,7 @@ private:
       return check_variant(type, path);
     }
     if (kind == value_kind::map) {
-      const auto mapped = mapped_of(type);
-      return is_qualified(mapped)
-                 ? problem(path, type, "has a cv-qualified or reference mapped type")
-                 : check(mapped, entry_path(path, type));
+      return check_map(type, path);
     }
     const auto element = element_of(type);
     if (is_qualified(element)) {

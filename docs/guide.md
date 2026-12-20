@@ -157,7 +157,10 @@ scrydantic::decode<Scores>(R"({"by_player":{"amy":"two","a b":1.5}})")
 ```
 
 The key type must be `std::string`. The mapped type can be any type from the
-table. A custom comparator, hash, or allocator is fine. Encoding writes the
+table. For boolean flags use `std::map<std::string, bool>` or specify
+`std::deque<bool>` as the fifth template argument of `std::flat_map`. Its
+usual `std::vector<bool>` storage cannot supply the references its iterators
+require. A custom comparator, hash, or allocator is fine. Encoding writes the
 keys in sorted order whatever order the map keeps them in, so an
 `unordered_map` is sorted each time it is written. If the input repeats a key,
 the last one wins. `std::multimap` is rejected. For a size bound on a map,
