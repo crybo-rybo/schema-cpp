@@ -99,6 +99,27 @@ public:
         leading..., Json{.text = std::string{arguments.source()}});
   }
 
+  // Templated on Ref so braced `{"..."}` selects the Json overload unambiguously.
+  template <std::same_as<JsonRef> Ref>
+  [[nodiscard]] Result<Json> operator()(Leading... leading, const Ref arguments) const {
+    if (const auto* fast = std::get_if<node_fn_ptr>(&function_)) [[likely]] {
+      return (*fast)(leading..., json_node{arguments});
+    }
+    if (const auto* typed = std::get_if<node_function>(&function_)) {
+      return (*typed)(leading..., json_node{arguments});
+    }
+    if (const auto* view = std::get_if<view_function>(&function_)) {
+      const auto parsed = json_node::parse(arguments.source());
+      if (!parsed) [[unlikely]] {
+        return argument_failure(
+            invalid_json_error("tool arguments are not valid JSON", parsed.error()));
+      }
+      return (*view)(leading..., *parsed);
+    }
+    return std::get<text_function>(function_)(
+        leading..., Json{.text = std::string{arguments.source()}});
+  }
+
   // Templated on Text so braced `{"..."}` selects the Json overload unambiguously.
   template <std::convertible_to<std::string_view> Text>
   [[nodiscard]] Result<Json> operator()(Leading... leading,

@@ -506,11 +506,11 @@ make_member_function_handler(std::shared_ptr<Object> object,
 // Shares toolbox ownership (mutable via pointer); decodes before running suppliers.
 template <typename Tool, typename Context, typename Object>
 [[nodiscard]] ToolFunction<Context>
-make_function_handler(std::shared_ptr<Object> object,
+make_function_handler(const std::shared_ptr<Object>& object,
                       const DecodeOptions& options = {}) {
   constexpr auto fn = Tool::binding::function;
   if constexpr (std::meta::is_class_member(fn) && !std::meta::is_static_member(fn)) {
-    return make_member_function_handler<Tool, Context>(std::move(object), options);
+    return make_member_function_handler<Tool, Context>(object, options);
   } else {
     return make_free_function_handler<Tool, Context>(options);
   }

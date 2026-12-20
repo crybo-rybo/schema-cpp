@@ -10,6 +10,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -335,13 +336,27 @@ template <typename Toolbox, typename Context = void,
 
 namespace detail {
 
-[[nodiscard]] constexpr std::uint32_t
+[[nodiscard]] inline std::uint32_t
 tool_name_hash(const std::string_view name) noexcept {
-  std::uint64_t hash = 14695981039346656037ULL;
-  for (const char byte : name) {
-    hash ^= static_cast<unsigned char>(byte);
-    hash *= 1099511628211ULL;
+  constexpr std::uint64_t k1 = 0x9e3779b185ebca87ULL;
+  constexpr std::uint64_t k2 = 0xc2b2ae3d27d4eb4fULL;
+  const char* data = name.data();
+  std::size_t size = name.size();
+  std::uint64_t hash = size * k1;
+  while (size >= 8U) {
+    std::uint64_t word = 0;
+    std::memcpy(&word, data, 8U);
+    hash = (hash ^ (word * k2)) * k1;
+    data += 8U;
+    size -= 8U;
   }
+  if (size != 0U) {
+    std::uint64_t tail = 0;
+    std::memcpy(&tail, data, size);
+    hash = (hash ^ (tail * k2)) * k1;
+  }
+  hash ^= hash >> 33U;
+  hash *= 0xff51afd7ed558ccdULL;
   hash ^= hash >> 33U;
   return static_cast<std::uint32_t>(hash);
 }
@@ -467,6 +482,14 @@ public:
     return call(name, arguments);
   }
 
+  template <std::same_as<JsonRef> Ref>
+  [[nodiscard]] Result<Json> invoke(const std::string_view name,
+                                    const Ref arguments) const
+    requires std::is_void_v<Context>
+  {
+    return call(name, arguments);
+  }
+
   template <std::convertible_to<std::string_view> Text>
   [[nodiscard]] Result<Json> invoke(const std::string_view name,
                                     const detail::context_argument_t<Context>& context,
@@ -495,6 +518,15 @@ public:
   [[nodiscard]] Result<Json> invoke(const std::string_view name,
                                     const detail::context_argument_t<Context>& context,
                                     const JsonView& arguments) const
+    requires(!std::is_void_v<Context>)
+  {
+    return call(name, context, arguments);
+  }
+
+  template <std::same_as<JsonRef> Ref>
+  [[nodiscard]] Result<Json> invoke(const std::string_view name,
+                                    const detail::context_argument_t<Context>& context,
+                                    const Ref arguments) const
     requires(!std::is_void_v<Context>)
   {
     return call(name, context, arguments);
@@ -542,13 +574,22 @@ private:
   [[nodiscard]] Result<Json> call(const std::string_view name,
                                   Arguments&&... arguments) const {
     const BoundTool<Context>* const tool = find(name);
-    if (tool == nullptr) {
+    if (tool == nullptr) [[unlikely]] {
       return std::unexpected(unknown_tool(name));
     }
     return tool->invoke(std::forward<Arguments>(arguments)...);
   }
 
-  [[nodiscard]] Error unknown_tool(const std::string_view name) const {
+  [[gnu::cold, gnu::noinline, nodiscard]] Error
+  unknown_tool(const std::string_view name) const {
+    constexpr std::size_t inline_capacity = 64;
+    if (tools_.size() <= inline_capacity) {
+      std::array<std::string_view, inline_capacity> names{};
+      for (std::size_t i = 0; i < tools_.size(); ++i) {
+        names[i] = tools_[i].name;
+      }
+      return unknown_tool_error(name, std::span{names.data(), tools_.size()});
+    }
     std::vector<std::string_view> names(tools_.size());
     std::ranges::transform(tools_, names.begin(), &BoundTool<Context>::name);
     return unknown_tool_error(name, names);
