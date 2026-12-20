@@ -1601,6 +1601,27 @@ scrydantic::for_each_field(booking, [](const auto& field, const auto& value) {
 });
 ```
 
+When you only need the final JSON keys and member references,
+`for_each_key_value` skips generating field descriptions and schemas. It
+visits in the same declaration order, including empty optionals. Use
+`keys_v<T>` for just the names in encoded order.
+
+```cpp
+Booking draft{.city = "Oslo", .guests = 2};
+scrydantic::for_each_key_value(draft, [](std::string_view key, auto& value) {
+  if constexpr (std::same_as<decltype(value), std::string&>) {
+    if (key == "city") value = "Lima";
+  }
+});
+auto status = scrydantic::validate(draft);
+```
+
+A writable lvalue gives `for_each_key_value` direct access to its writable
+members. Pass a const object or `std::as_const(draft)` to read only. The
+visitor does no validation, so check the edited object with `validate`.
+With either visitor, keys have static storage and the member references
+last only as long as the members they refer to.
+
 Without an object, use `declaration_order_v<T>` to look up descriptors at
 run time or inspect member types with `template for`.
 

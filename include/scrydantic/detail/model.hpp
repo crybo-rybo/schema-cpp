@@ -19,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -622,11 +623,12 @@ template <typename Type>
 inline constexpr auto field_layouts_v = std::define_static_array(fields_of(^^Type));
 
 template <const std::meta::info* Path, std::size_t Depth, std::size_t At = 0>
-[[nodiscard]] constexpr const auto& declaring_object(const auto& object) noexcept {
+[[nodiscard]] constexpr auto& declaring_object(auto& object) noexcept {
   if constexpr (At == Depth) {
     return object;
   } else {
-    return declaring_object<Path, Depth, At + 1>(object.[:Path[At]:]);
+    return declaring_object<Path, Depth, At + 1>(
+        std::forward_like<decltype(object)>(object.[:Path[At]:]));
   }
 }
 

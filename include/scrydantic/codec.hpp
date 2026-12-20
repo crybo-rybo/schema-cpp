@@ -181,17 +181,43 @@ template <typename Type>
 inline constexpr auto declaration_order_v =
     detail::object_declaration_order<std::remove_cvref_t<Type>>();
 
+namespace detail {
+
+template <bool WithDescriptor> constexpr void visit_fields(auto& object, auto& visit) {
+  using Plain = std::remove_cvref_t<decltype(object)>;
+  template for (constexpr std::size_t index : declaration_order_v<Plain>) {
+    constexpr auto field = field_layouts_v<Plain>[index];
+    auto& owner = declaring_object<field.path, field.depth>(object);
+    // Even reference and mutable members are read-only through a const owner.
+    auto& value = std::forward_like<decltype(owner)>(owner.[:field.member:]);
+    if constexpr (WithDescriptor) {
+      visit(fields_v<Plain>[index], value);
+    } else {
+      visit(field.key_view(), value);
+    }
+  }
+}
+
+} // namespace detail
+
 /// Visits each descriptor and its member by const reference in declaration order,
 /// including disengaged optionals and fields of flattened objects.
 template <typename Type, typename Visitor>
 constexpr void for_each_field(const Type& object, Visitor&& visit) {
-  using Plain = std::remove_cvref_t<Type>;
-  template for (constexpr std::size_t index : declaration_order_v<Plain>) {
-    constexpr auto field = detail::field_layouts_v<Plain>[index];
-    const auto& owner = detail::declaring_object<field.path, field.depth>(object);
-    const auto& value = owner.[:field.member:];
-    visit(fields_v<Plain>[index], value);
-  }
+  detail::visit_fields<true>(std::as_const(object), visit);
+}
+
+/// Visits each JSON key and its member in declaration order without generating
+/// field schemas.
+template <typename Type, typename Visitor>
+constexpr void for_each_key_value(const Type& object, Visitor&& visit) {
+  detail::visit_fields<false>(object, visit);
+}
+
+/// A non-const lvalue grants writable access to its non-const members.
+template <typename Type, typename Visitor>
+constexpr void for_each_key_value(Type& object, Visitor&& visit) {
+  detail::visit_fields<false>(object, visit);
 }
 
 /// JSON names of a scoped enum's enumerators in declaration order.
