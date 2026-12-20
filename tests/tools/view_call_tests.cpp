@@ -593,16 +593,18 @@ TEST_CASE("a handler written to read text is given text, as passed or as the vie
   CHECK(echoed->text == R"("ed[ 1 , 2 ]")");
 }
 
+struct Payload {
+  [[= scrydantic::default_on_error]] int id = 0;
+  Json raw;
+  std::string name;
+};
+
 TEST_CASE("custom views and typed payloads outlive a temporary text call") {
   JsonView retained{};
   const scrydantic::ToolFunction<> custom =
       [&](const JsonView& arguments) -> Result<Json> {
     retained = arguments.find("raw").value();
     return json("{}");
-  };
-  struct Payload {
-    std::string name;
-    Json raw;
   };
   Payload stored{};
   const auto typed = scrydantic::bind_handler<Payload>(
@@ -615,6 +617,24 @@ TEST_CASE("custom views and typed payloads outlive a temporary text call") {
   CHECK(stored.raw.text == retained.source());
   CHECK(stored.name == "one\nline");
   CHECK(retained.to_json().text == R"({"a":1,"z":2})");
+}
+
+TEST_CASE("a recovery callback can invoke a typed tool before decoding resumes") {
+  const auto tool = scrydantic::bind_handler<Payload>(
+      [](Payload inner) { return inner.name + ":" + inner.raw.text; });
+  bool called = false;
+  const auto outer = scrydantic::decode<Payload>(
+      R"({"id":"bad","name":"outer\nvalue","raw":[1.00, 2]})", {}, [&](const auto&) {
+        const auto nested = tool(std::string{R"({"name":"inner","raw":[3]})"});
+        REQUIRE(nested);
+        CHECK(nested->text == R"("inner:[3]")");
+        called = true;
+      });
+  REQUIRE(called);
+  REQUIRE(outer);
+  CHECK(outer->id == 0);
+  CHECK(outer->raw.text == "[1.00, 2]");
+  CHECK(outer->name == "outer\nvalue");
 }
 
 TEST_CASE("a custom handler chooses its own failure stage") {

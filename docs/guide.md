@@ -824,10 +824,10 @@ unordered map keys can still allocate.
 a string literal, a `std::string`, a `std::string_view`, or a `Json`. It also
 accepts a `JsonView` that you have already parsed.
 
-Text decoding borrows the input until the call returns. Keep the bytes
-unchanged during validation and recovery callbacks. The decoded value
-owns its strings and any raw `Json` fields, including the original spelling
-of their contents.
+Text decoding borrows the input until the call returns. Keep the storage
+alive and unchanged, including during normalization, validation and recovery
+callbacks. The decoded value owns its strings and any raw `Json` fields,
+including the original spelling of their contents.
 
 ```cpp
 auto reading = scrydantic::decode<Reading>(R"({"degrees":3,"label":null})");
