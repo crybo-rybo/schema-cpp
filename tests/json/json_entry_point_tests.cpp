@@ -46,8 +46,10 @@ namespace core = schemacpp::detail;
     const auto error = json::describe(input, document.error());
     CHECK(borrowed.error().description == error.description);
     CHECK(borrowed.error().location == error.location);
+    CHECK(borrowed.error().kind == error.kind);
     CHECK(viewed.error().message == "JSON text is not valid: " + error.description);
     CHECK(viewed.error().location == error.location);
+    CHECK(viewed.error().json_error == error.kind);
     CHECK(viewed.error().model_message == viewed.error().message);
     CHECK(viewed.error().issues.empty());
     CHECK(appended.empty());
@@ -187,6 +189,7 @@ TEST_CASE("duplicate rejection compares decoded keys within each object") {
     const auto rejected = JsonView::parse(text, unique);
     REQUIRE_FALSE(rejected);
     CHECK(rejected.error().issues.empty());
+    CHECK(rejected.error().json_error == schemacpp::JsonErrorKind::duplicate_key);
     CHECK(rejected.error().model_message == rejected.error().message);
     CHECK(rejected.error().message.contains("duplicate key"));
   }
@@ -204,10 +207,12 @@ TEST_CASE("the first repetition in an object points to its second opening quote"
   const auto rejected = JsonView::parse(text, unique);
   REQUIRE_FALSE(rejected);
   CHECK(rejected.error().location == schemacpp::JsonLocation{19, 2, 17});
+  CHECK(rejected.error().json_error == schemacpp::JsonErrorKind::duplicate_key);
   CHECK(rejected.error().message ==
         R"(JSON text is not valid: duplicate key "z" at line 2, column 17)");
   const auto broken = JsonView::parse(R"({"x":0,"x":1}?)", unique);
   REQUIRE_FALSE(broken);
+  CHECK(broken.error().json_error == schemacpp::JsonErrorKind::trailing_text);
   CHECK(broken.error().message == JsonView::parse(R"({"x":0,"x":1}?)").error().message);
 }
 

@@ -147,7 +147,8 @@ Result<JsonView> JsonView::parse(const std::string_view text,
     auto message = "JSON text is not valid: " + error.description;
     return Error{.message = message,
                  .model_message = std::move(message),
-                 .location = error.location};
+                 .location = error.location,
+                 .json_error = error.kind};
   });
 }
 

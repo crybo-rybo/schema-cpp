@@ -18,6 +18,7 @@ namespace schemacpp::detail {
 struct json_parse_error {
   std::string description{};
   JsonLocation location{};
+  JsonErrorKind kind{};
 };
 
 } // namespace schemacpp::detail

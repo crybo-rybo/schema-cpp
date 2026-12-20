@@ -1626,6 +1626,7 @@ TEST_CASE("text that is not JSON is one issue at the root") {
   REQUIRE_FALSE(decoded);
   const std::string where = "expected ',' or '}' at line 2, column 17";
   CHECK(decoded.error().location == schemacpp::JsonLocation{19, 2, 17});
+  CHECK(decoded.error().json_error == schemacpp::JsonErrorKind::invalid_syntax);
   CHECK(decoded.error().issues == Issues{{.kind = IssueKind::invalid_json,
                                           .reason = "is not valid JSON: " + where}});
   CHECK(decoded.error().message == "JSON text is not valid JSON: " + where);
@@ -1678,6 +1679,8 @@ TEST_CASE("decode() reports the same failures for JSON text as for a Json") {
   const auto truncated = schemacpp::decode<Account>(R"({"name":)");
   REQUIRE_FALSE(truncated);
   const std::string where = "unexpected end of input at line 1, column 9";
+  CHECK(truncated.error().json_error ==
+        schemacpp::JsonErrorKind::unexpected_end_of_input);
   CHECK(truncated.error().issues == Issues{{.kind = IssueKind::invalid_json,
                                             .reason = "is not valid JSON: " + where}});
   CHECK(truncated.error().message == "JSON text is not valid JSON: " + where);

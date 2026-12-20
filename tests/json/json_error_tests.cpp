@@ -8,6 +8,7 @@
 #include <schemacpp/error.hpp>
 #include <schemacpp/json.hpp>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -61,8 +62,10 @@ TEST_CASE("failures other than decoding carry no issues") {
   REQUIRE_FALSE(parsed);
   CHECK(parsed.error().issues.empty());
   CHECK(parsed.error().location == schemacpp::JsonLocation{1, 1, 2});
+  CHECK(parsed.error().json_error == schemacpp::JsonErrorKind::unexpected_end_of_input);
   CHECK(schemacpp::tool_error("not today").issues.empty());
   CHECK_FALSE(schemacpp::tool_error("not today").location);
+  CHECK_FALSE(schemacpp::tool_error("not today").json_error);
 }
 
 TEST_CASE("rejection tells the host the model's text unless it is given its own") {
@@ -104,4 +107,55 @@ TEST_CASE("json_pointer formats the string form of RFC 6901 from path segments")
   CHECK(schemacpp::json_pointer(Path{"a.b", "星", "\"%# "}) == "/a.b/星/\"%# ");
   CHECK(schemacpp::json_pointer(Path{std::numeric_limits<std::size_t>::max()}) ==
         "/" + std::to_string(std::numeric_limits<std::size_t>::max()));
+}
+
+TEST_CASE("JsonView::parse classifies every JsonErrorKind in C++23") {
+  using enum schemacpp::JsonErrorKind;
+  struct Sample {
+    std::string_view text;
+    schemacpp::JsonErrorKind kind;
+  };
+  const std::string too_deep(schemacpp::max_json_depth + 1U, '[');
+  for (const auto& [text, kind] : std::vector<Sample>{
+           {"", empty_input},
+           {" \n\t", empty_input},
+           {"{", unexpected_end_of_input},
+           {"[1,", unexpected_end_of_input},
+           {"tru", unexpected_end_of_input},
+           {"{} x", trailing_text},
+           {"01", trailing_text},
+           {"}", invalid_syntax},
+           {"{1:2}", invalid_syntax},
+           {R"({"a" 1})", invalid_syntax},
+           {"[1 2]", invalid_syntax},
+           {R"({"a":1 "b":2})", invalid_syntax},
+           {"-x", invalid_syntax},
+           {"1e400", number_out_of_range},
+           {R"("abc)", unterminated_string},
+           {"\"a\nb\"", control_character},
+           {R"("a\qb")", invalid_escape},
+           {R"("\uD800")", invalid_escape},
+           {"\"\xFF\"", invalid_utf8},
+           {too_deep, nesting_too_deep},
+       }) {
+    CAPTURE(text);
+    const auto parsed = schemacpp::JsonView::parse(text);
+    REQUIRE_FALSE(parsed);
+    CHECK(parsed.error().json_error == kind);
+    CHECK(parsed.error().location.has_value());
+  }
+
+  constexpr schemacpp::JsonParseOptions unique{.reject_duplicate_keys = true};
+  const auto escaped_dup = schemacpp::JsonView::parse(R"({"a":1,"\u0061":2})", unique);
+  REQUIRE_FALSE(escaped_dup);
+  CHECK(escaped_dup.error().json_error == duplicate_key);
+  CHECK(escaped_dup.error().location == schemacpp::JsonLocation{7, 1, 8});
+
+  // Syntax errors take precedence over duplicate keys.
+  const auto trailing = schemacpp::JsonView::parse(R"({"a":1,"\u0061":2}?)", unique);
+  REQUIRE_FALSE(trailing);
+  CHECK(trailing.error().json_error == trailing_text);
+  const auto malformed = schemacpp::JsonView::parse(R"({"a":1,"\u0061":2,})", unique);
+  REQUIRE_FALSE(malformed);
+  CHECK(malformed.error().json_error == invalid_syntax);
 }

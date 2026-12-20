@@ -1033,8 +1033,10 @@ key gives `/`, and `a/b~c` followed by index 2 gives `/a~1b~0c/2`. URI
 fragment prefixes and percent encoding are separate steps.
 
 Text that is not JSON at all is one `IssueKind::invalid_json` issue at `$`.
-The parser also supplies `error.location`, an optional `JsonLocation`.
-Its `offset` counts bytes from zero. Its `line` and `column` count from one.
+The parser also supplies `error.location`, an optional `JsonLocation`, and
+`error.json_error`, an optional `JsonErrorKind`. Both types live in
+`<schemacpp/error.hpp>` and are available to C++23 JSON-only consumers.
+`location.offset` counts bytes from zero; `line` and `column` count from one.
 A line starts after each LF, and each Unicode code point, including a tab,
 occupies one column. The position is in the original text, so each byte in an
 ASCII escape counts separately.
@@ -1042,7 +1044,8 @@ ASCII escape counts separately.
 ```cpp
 auto broken = schemacpp::decode<Reading>(R"({"degrees" 3})");
 if (!broken && broken.error().location) {
-  auto at = *broken.error().location; // offset 11, line 1, column 12
+  auto at = *broken.error().location;     // offset 11, line 1, column 12
+  auto kind = *broken.error().json_error; // schemacpp::JsonErrorKind::invalid_syntax
 }
 ```
 
@@ -1055,21 +1058,32 @@ Tool arguments that are not JSON fail the same way, as
 `unterminated string`, `unescaped control character`, `invalid escape`,
 `invalid UTF-8`, and `nesting deeper than 256`.
 
+`error.json_error` classifies those failures without parsing the message text,
+leaving presentation and redaction to callers. Its `JsonErrorKind` values are:
+`empty_input`, `unexpected_end_of_input`, `trailing_text`, `invalid_syntax`
+(covering the six `expected ...` token errors), `number_out_of_range`,
+`unterminated_string`, `control_character`, `invalid_escape`, `invalid_utf8`,
+`nesting_too_deep`, and `duplicate_key`.
+
 `JsonView::parse` leaves `issues` empty. All three text entry points report
-the same position for a syntax failure. An unexpected end of input points
-one byte past the last byte (`offset == text.size()`). An unterminated string
-points to its opening quote. The location stores numbers only, so it
-survives the original text. Typed validation, encoding, and ordinary failures
-while decoding a parsed view have no input position. A malformed structure
-inside a coerced string produces a type issue at the string's path and leaves
-the outer location empty.
+the same position and `JsonErrorKind` for a syntax failure. An unexpected end
+of input points one byte past the last byte (`offset == text.size()`). An
+unterminated string points to its opening quote. The location stores numbers
+only, so it survives the original text. `error.location` and `error.json_error`
+are absent on normal typed validation, encoding, tool refusals, and non-duplicate
+failures while decoding a parsed view. A malformed structure or duplicate key
+inside a coerced string produces an issue at the string's path and leaves both
+the outer `location` and `json_error` empty.
 
 **Duplicate keys.** By default the last occurrence of a key wins. Set
 `reject_duplicate_keys = true` on `JsonParseOptions` or `DecodeOptions` to
 reject repeated decoded keys (including escaped equivalents such as `"a"` and
 `"\u0061"`, nested objects, raw `Json` fields, previously parsed `JsonView`s,
-and coerced structures). Syntax errors take precedence; `default_on_error`
-cannot suppress a duplicate rejection. Distinct aliases are separate names.
+and coerced structures). Top-level duplicate rejections populate
+`error.location` and set `error.json_error` to `JsonErrorKind::duplicate_key`,
+including when decoding or invoking a tool on a parsed `JsonView`. Syntax errors
+take precedence; `default_on_error` cannot suppress a duplicate rejection.
+Distinct aliases are separate names.
 
 **Decoding text-only sources.** Some sources carry every value as text: the
 variables of a URL, the fields of a form, environment variables, command-line
