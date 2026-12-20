@@ -375,9 +375,9 @@ consteval std::optional<default_violation> value_violation(const Value& value,
   } else if constexpr (kind == value_kind::aggregate) {
     template for (constexpr auto field : field_layouts_v<Value>) {
       const auto& owner = declaring_object<field.path, field.depth>(value);
-      if (auto found = inside(member_violation<field.member>(owner.[:field.member:],
-                                                             depth + 1),
-                              "." + owned_text(field.key_view()))) {
+      if (auto found =
+              inside(member_violation<field.member>(owner.[:field.member:], depth + 1),
+                     "." + owned_text(field.key_view()))) {
         return found;
       }
     }
@@ -405,7 +405,8 @@ template <typename Owner> consteval std::string_view object_default_problem() {
                     (!checked_constraints_v<field.member>.empty() ||
                      has_checks_v<Value>)) {
         const auto& owner = declaring_object<field.path, field.depth>(object);
-        if (const auto found = member_violation<field.member>(owner.[:field.member:], 0)) {
+        if (const auto found =
+                member_violation<field.member>(owner.[:field.member:], 0)) {
           return default_problem(display(std::meta::parent_of(field.member)) + "::" +
                                      owned_text(std::meta::identifier_of(field.member)),
                                  *found);

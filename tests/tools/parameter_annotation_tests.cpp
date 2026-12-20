@@ -164,7 +164,8 @@ int crossed_range([[= scrydantic::range{.min = 10, .max = 1}]] int level);
   return query + page.title;
 }
 
-[[= scrydantic::tool{"Skip"}]] inline int skipped_param([[= scrydantic::skip]] int x = 1) {
+[[= scrydantic::tool{"Skip"}]] inline int
+    skipped_param([[= scrydantic::skip]] int x = 1) {
   return x;
 }
 [[= scrydantic::tool{"Extra"}]] inline std::size_t
@@ -177,8 +178,8 @@ int crossed_range([[= scrydantic::range{.min = 10, .max = 1}]] int level);
 // A function's own rename_all never renames its arguments, so the diagnostic
 // and the synthesized arguments agree on each key.
 namespace renamed_function {
-[[= scrydantic::rename_all{scrydantic::camel_case}]]
-inline int sum(int first_arg, [[= scrydantic::alias{"first_arg"}]] int other) {
+[[= scrydantic::rename_all{scrydantic::camel_case}]] inline int
+    sum(int first_arg, [[= scrydantic::alias{"first_arg"}]] int other) {
   return first_arg + other;
 }
 [[= scrydantic::rename_all{scrydantic::camel_case}]] inline int pair(int a_b, int aB) {
@@ -270,9 +271,8 @@ static_assert(
     mentions(scrydantic::tools_diagnostic<^^invalid_parameters::extra_param>(),
              "carries scrydantic::extra, which applies to data members; collect "
              "extension properties in a member of an argument struct"));
-static_assert(
-    !mentions(scrydantic::tools_diagnostic<^^invalid_parameters::skipped_param>(),
-              "_t"));
+static_assert(!mentions(
+    scrydantic::tools_diagnostic<^^invalid_parameters::skipped_param>(), "_t"));
 
 TEST_CASE("a parameter's description and range are in the schema and checked") {
   const auto tools = scrydantic::bind<^^catalog::search>();

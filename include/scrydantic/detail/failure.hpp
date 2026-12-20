@@ -324,9 +324,8 @@ inline void trim_issues(decode_report& report) {
   const auto decisive = [](const Issue& issue) {
     return issue.from_default || issue.kind == IssueKind::invalid_json;
   };
-  const auto priority =
-      std::min(max_issues, static_cast<std::size_t>(std::ranges::count_if(
-                               issues, decisive)));
+  const auto priority = std::min(
+      max_issues, static_cast<std::size_t>(std::ranges::count_if(issues, decisive)));
   std::size_t ordinary = max_issues - priority;
   std::size_t kept_priority = priority;
   std::size_t kept = 0;

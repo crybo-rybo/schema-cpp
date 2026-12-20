@@ -481,8 +481,8 @@ consteval std::optional<naming_rule> naming_rule_of(const std::meta::info scope)
 consteval std::string_view declared_name_of(const std::meta::info entity) {
   const auto identifier = std::meta::identifier_of(entity);
   const auto parent = std::meta::parent_of(entity);
-  const auto rule =
-      std::meta::is_type(parent) ? naming_rule_of(parent) : std::optional<naming_rule>{};
+  const auto rule = std::meta::is_type(parent) ? naming_rule_of(parent)
+                                               : std::optional<naming_rule>{};
   if (!rule) {
     return identifier;
   }

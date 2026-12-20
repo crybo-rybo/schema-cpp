@@ -603,7 +603,7 @@ template <typename Root, typename Flattened>
     }
     if constexpr (is_flattened(member)) {
       if (!read_flattened<Root>(object.[:member:], found, here, extra_valid,
-                                defaulted)) {
+                                                 defaulted)) {
         valid = false;
       }
     } else if (!read_member<Root, member>(object, found[field_position_v<Root, member>],
@@ -636,7 +636,7 @@ template <typename Type, bool Tagged>
     }
     if constexpr (is_flattened(member)) {
       if (!read_flattened<Type>(object.[:member:], found, here, keys.captured,
-                                defaulted)) {
+                                                 defaulted)) {
         valid = false;
       }
     } else if (!read_member<Type, member>(object, found[field_position_v<Type, member>],

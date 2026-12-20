@@ -117,7 +117,7 @@ template <typename Root, typename Owner>
     }
     if constexpr (is_flattened(member)) {
       if (!validate_object<Root>(object.[:member:], here, depth, extra_valid,
-                                 defaulted)) {
+                                                  defaulted)) {
         valid = false;
       }
     } else if (!defaulted.empty() && defaulted[field_position_v<Root, member>]) {

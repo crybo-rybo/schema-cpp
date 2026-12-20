@@ -940,7 +940,8 @@ private:
     for (const auto annotation : annotations.values) {
       if (const auto other = public_annotation_name(annotation);
           !other.empty() && !annotation_matches(annotation, ^^flatten_t) &&
-          !is_constraint(annotation) && !annotation_matches(annotation, ^^skip_null_t) &&
+          !is_constraint(annotation) &&
+          !annotation_matches(annotation, ^^skip_null_t) &&
           !annotation_matches(annotation, ^^emit_null_t)) {
         return at_path(here, "carries scrydantic::flatten together with " + other +
                                  "; a flattened member has no JSON key or schema "

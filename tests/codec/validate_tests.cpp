@@ -1259,7 +1259,8 @@ TEST_CASE("a failed default keeps its provenance in a full issue report") {
   REQUIRE_FALSE(early);
   CHECK(early.error().stage == scrydantic::ErrorStage::arguments);
   CHECK(early.error().truncated);
-  CHECK_FALSE(std::ranges::any_of(early.error().issues, &scrydantic::Issue::from_default));
+  CHECK_FALSE(
+      std::ranges::any_of(early.error().issues, &scrydantic::Issue::from_default));
 
   // Without the failed default, a full report of input issues stays model-safe.
   const auto ordinary =
