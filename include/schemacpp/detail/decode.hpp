@@ -33,6 +33,9 @@
 namespace schemacpp::detail {
 
 template <typename Type>
+[[nodiscard]] bool read_into(Type& target, json_node view, const decode_cursor& here);
+
+template <typename Type>
 [[nodiscard]] decode_result<Type> read_value(const json_node view,
                                              const decode_cursor& here);
 
@@ -105,16 +108,39 @@ consteval std::string_view integer_limit_reason(const bool lower) {
 }
 
 template <typename Integer>
-[[nodiscard]] decode_result<Integer> read_integer(const json_node view,
-                                                  const decode_cursor& here) {
-  const auto narrow = [&here](const auto value) -> decode_result<Integer> {
+[[nodiscard]] bool try_read_integer(Integer& target, const json_node view) noexcept {
+  switch (view.kind()) {
+  case JsonKind::signed_integer:
+    if (const auto value = *view.signed_integer(); std::in_range<Integer>(value)) {
+      target = static_cast<Integer>(value);
+      return true;
+    }
+    return false;
+  case JsonKind::unsigned_integer:
+    if (const auto value = *view.unsigned_integer(); std::in_range<Integer>(value)) {
+      target = static_cast<Integer>(value);
+      return true;
+    }
+    return false;
+  default:
+    return false;
+  }
+}
+
+template <typename Integer>
+[[nodiscard]] bool read_integer_into(Integer& target, const json_node view,
+                                     const decode_cursor& here) {
+  const auto narrow = [&target, &here](const auto value) -> bool {
     if (std::cmp_less(value, std::numeric_limits<Integer>::min())) {
-      return here.fail(IssueKind::out_of_range, integer_limit_reason<Integer>(true));
+      here.report(IssueKind::out_of_range, integer_limit_reason<Integer>(true));
+      return false;
     }
     if (std::cmp_greater(value, std::numeric_limits<Integer>::max())) {
-      return here.fail(IssueKind::out_of_range, integer_limit_reason<Integer>(false));
+      here.report(IssueKind::out_of_range, integer_limit_reason<Integer>(false));
+      return false;
     }
-    return static_cast<Integer>(value);
+    target = static_cast<Integer>(value);
+    return true;
   };
   // Test the kind before extracting the payload. GCC can then elide the
   // optional temporaries, just as it does for floating-point conversions.
@@ -125,36 +151,17 @@ template <typename Integer>
     return narrow(*view.unsigned_integer());
   default:
     if (const json_node spelled = spelled_scalar(view, here)) {
-      return read_integer<Integer>(spelled, here);
+      return read_integer_into(target, spelled, here);
     }
-    return here.fail(IssueKind::wrong_type, "must be an integer");
+    here.report(IssueKind::wrong_type, "must be an integer");
+    return false;
   }
 }
 
 template <typename Float>
-[[nodiscard]] decode_result<Float> read_float(const json_node view,
-                                              const decode_cursor& here) {
-  // All 64-bit ints fit in float; cast directly to avoid double rounding.
-  static_assert(std::numeric_limits<Float>::max_exponent > 64);
-  double value = 0.0;
-  switch (view.kind()) {
-  case JsonKind::signed_integer:
-    return static_cast<Float>(*view.signed_integer());
-  case JsonKind::unsigned_integer:
-    return static_cast<Float>(*view.unsigned_integer());
-  case JsonKind::number:
-    value = *view.number();
-    break;
-  default:
-    if (const json_node spelled = spelled_scalar(view, here)) {
-      return read_float<Float>(spelled, here);
-    }
-    return here.fail(IssueKind::wrong_type, "must be a number");
-  }
-
-  // Check narrower float bounds against the rounding midpoint `past`.
+[[nodiscard]] bool convert_float(Float& target, const double value) noexcept {
   if (!std::isfinite(value)) {
-    return here.fail(IssueKind::out_of_range, "must be a finite in-range number");
+    return false;
   }
   if constexpr (!std::same_as<Float, double>) {
     constexpr Float largest = std::numeric_limits<Float>::max();
@@ -163,28 +170,79 @@ template <typename Float>
         maximum +
         ((maximum - static_cast<double>(std::nextafter(largest, Float{0}))) / 2.0);
     if (value <= -past || value >= past) {
-      return here.fail(IssueKind::out_of_range, "must be a finite in-range number");
+      return false;
     }
   }
   const auto converted = static_cast<Float>(value);
   if (value != 0.0 && converted == Float{0}) {
-    return here.fail(IssueKind::out_of_range, "must be a finite in-range number");
+    return false;
   }
-  return converted;
+  target = converted;
+  return true;
+}
+
+template <typename Float>
+[[nodiscard]] bool try_read_float(Float& target, const json_node view) noexcept {
+  static_assert(std::numeric_limits<Float>::max_exponent > 64);
+  switch (view.kind()) {
+  case JsonKind::signed_integer:
+    target = static_cast<Float>(*view.signed_integer());
+    return true;
+  case JsonKind::unsigned_integer:
+    target = static_cast<Float>(*view.unsigned_integer());
+    return true;
+  case JsonKind::number:
+    return convert_float(target, *view.number());
+  default:
+    return false;
+  }
+}
+
+template <typename Float>
+[[nodiscard]] bool read_float_into(Float& target, const json_node view,
+                                   const decode_cursor& here) {
+  // All 64-bit ints fit in float; cast directly to avoid double rounding.
+  static_assert(std::numeric_limits<Float>::max_exponent > 64);
+  double value = 0.0;
+  switch (view.kind()) {
+  case JsonKind::signed_integer:
+    target = static_cast<Float>(*view.signed_integer());
+    return true;
+  case JsonKind::unsigned_integer:
+    target = static_cast<Float>(*view.unsigned_integer());
+    return true;
+  case JsonKind::number:
+    value = *view.number();
+    break;
+  default:
+    if (const json_node spelled = spelled_scalar(view, here)) {
+      return read_float_into(target, spelled, here);
+    }
+    here.report(IssueKind::wrong_type, "must be a number");
+    return false;
+  }
+  if (!convert_float(target, value)) {
+    here.report(IssueKind::out_of_range, "must be a finite in-range number");
+    return false;
+  }
+  return true;
 }
 
 template <typename Enum>
-[[nodiscard]] decode_result<Enum> read_enum(const json_node view,
-                                            const decode_cursor& here) {
+[[nodiscard]] bool read_enum_into(Enum& target, const json_node view,
+                                  const decode_cursor& here) {
   if (view.kind() != JsonKind::string) {
-    return here.fail(IssueKind::wrong_type, "must be an enumerator name");
+    here.report(IssueKind::wrong_type, "must be an enumerator name");
+    return false;
   }
   if (const auto value = find_enumerator<Enum>(*view.string())) {
-    return *value;
+    target = *value;
+    return true;
   }
-  return here.fail(IssueKind::unknown_enumerator,
-                   std::string{"is not a declared enumerator; must be one of: "} +
-                       std::string{enumerator_names(^^Enum)});
+  here.report(IssueKind::unknown_enumerator,
+              std::string{"is not a declared enumerator; must be one of: "} +
+                  std::string{enumerator_names(^^Enum)});
+  return false;
 }
 
 template <std::meta::info Entity, typename Value>
@@ -313,20 +371,36 @@ template <typename Map>
 [[nodiscard]] bool read_extra(Map& values, const std::string_view key,
                               const json_node node, const decode_cursor& parent) {
   const auto here = parent.entry(key);
-  auto value = read_value<typename Map::mapped_type>(node, here);
-  if (!value) {
-    return false;
+  using Mapped = typename Map::mapped_type;
+  if constexpr (std::is_default_constructible_v<Mapped>) {
+    Mapped decoded = Mapped();
+    if (!read_into(decoded, node, here)) {
+      return false;
+    }
+    // Input arrives in key order. Hint end() for ascending maps, still
+    // detecting equivalent names under a custom comparator.
+    const auto previous = values.size();
+    values.emplace_hint(values.end(), std::string{key}, std::move(decoded));
+    if (values.size() == previous) {
+      here.report(IssueKind::conflicting_member,
+                  "cannot be distinguished from another key by the extension map");
+      return false;
+    }
+    return true;
+  } else {
+    auto value = read_value<Mapped>(node, here);
+    if (!value) {
+      return false;
+    }
+    const auto previous = values.size();
+    values.emplace_hint(values.end(), std::string{key}, std::move(*value));
+    if (values.size() == previous) {
+      here.report(IssueKind::conflicting_member,
+                  "cannot be distinguished from another key by the extension map");
+      return false;
+    }
+    return true;
   }
-  // Input arrives in key order. Hint end() for ascending maps, still
-  // detecting equivalent names under a custom comparator.
-  const auto previous = values.size();
-  values.emplace_hint(values.end(), std::string{key}, std::move(*value));
-  if (values.size() == previous) {
-    here.report(IssueKind::conflicting_member,
-                "cannot be distinguished from another key by the extension map");
-    return false;
-  }
-  return true;
 }
 
 template <typename Type, bool Tagged>
@@ -404,68 +478,146 @@ template <typename Type, bool Tagged>
 // Bound work on untrusted maps and arrays before allocating storage or reading
 // any values, so that no element or adapter conversion runs past a maximum.
 // The regular member check still enforces both bounds on the decoded value.
-template <std::meta::info Member, typename Value>
-[[nodiscard]] decode_result<Value> read_field_value(json_node view,
-                                                    const decode_cursor& here) {
+template <std::meta::info Member>
+[[nodiscard]] bool check_input_limit(json_node& view, const decode_cursor& here) {
   constexpr auto limit = input_limit_v<Member>;
   if constexpr (limit.size.max != std::numeric_limits<std::size_t>::max()) {
     if (view.kind() != JsonKind::null) {
       if (!read_structure(view, here, limit.kind, limit.kind_reason)) {
-        return decode_failed<Value>();
+        return false;
       }
       if (view.size() > limit.size.max) {
-        return here.fail(IssueKind::violated_constraint, limit.size.max_reason);
+        here.report(IssueKind::violated_constraint, limit.size.max_reason);
+        return false;
       }
     }
+  }
+  return true;
+}
+
+template <std::meta::info Member, typename Value>
+[[nodiscard]] bool read_field_into(Value& target, json_node view,
+                                   const decode_cursor& here) {
+  return check_input_limit<Member>(view, here) && read_into(target, view, here);
+}
+
+template <std::meta::info Member, typename Value>
+[[nodiscard]] decode_result<Value> read_field_value(json_node view,
+                                                    const decode_cursor& here) {
+  if (!check_input_limit<Member>(view, here)) {
+    return decode_failed<Value>();
   }
   return read_value<Value>(view, here);
 }
 
-template <std::meta::info Member, typename Value, typename Target>
+template <typename Value> consteval bool needs_fresh_target() {
+  constexpr auto kind = kind_of(^^Value);
+  return kind == value_kind::aggregate || kind == value_kind::transparent ||
+         kind == value_kind::indirect || kind == value_kind::tuple ||
+         (kind == value_kind::sequence &&
+          sequence_kind_of(^^Value) == sequence_kind::exact);
+}
+
+template <std::meta::info Member, typename Value, bool Fresh, typename Target>
+[[nodiscard]] bool read_member_direct(Target& target, const json_node found,
+                                      const decode_cursor& here) {
+  constexpr bool checked = Member != std::meta::info{};
+  if constexpr (std::same_as<Target, Value>) {
+    if constexpr (!Fresh && needs_fresh_target<Value>()) {
+      target = Value();
+    }
+    if (!read_field_into<Member>(target, found, here)) {
+      return false;
+    }
+    if constexpr (checked) {
+      return accepts_decoded_member<Member>(target, found, here);
+    }
+    return true;
+  } else {
+    auto& slot = target.emplace();
+    if (!read_field_into<Member>(slot, found, here)) {
+      target.reset();
+      return false;
+    }
+    if constexpr (checked) {
+      if (!accepts_decoded_member<Member>(slot, found, here)) {
+        target.reset();
+        return false;
+      }
+    }
+    return true;
+  }
+}
+
+template <std::meta::info Member, typename Value, bool PreserveOnError, bool Fresh,
+          typename Target>
 [[nodiscard]] bool read_member_value(Target& target, const json_node found,
                                      const decode_cursor& here) {
-  // Write owning text directly only when no later check can reject it.
-  // A recoverable field must retain its initializer on every failure path.
+  // Decode directly into target when rollback on error is unnecessary.
+  if constexpr (!PreserveOnError && std::is_default_constructible_v<Value>) {
+    return read_member_direct<Member, Value, Fresh>(target, found, here);
+  }
   constexpr bool checked = Member != std::meta::info{};
-  if constexpr (std::same_as<Target, Value> && !checked) {
-    if constexpr (std::same_as<Value, std::string>) {
-      if (const auto text = found.string()) {
-        target.assign(*text);
-        return true;
+  if constexpr (std::is_default_constructible_v<Value>) {
+    Value decoded = Value();
+    if (!read_field_into<Member>(decoded, found, here)) {
+      return false;
+    }
+    if constexpr (checked) {
+      if (!accepts_decoded_member<Member>(decoded, found, here)) {
+        return false;
       }
-    } else if constexpr (std::same_as<Value, Json>) {
-      if (here.options().canonicalize_json) {
-        target = found.to_json();
-      } else {
-        target.text.assign(found.source());
+    }
+    target = std::move(decoded);
+    return true;
+  } else {
+    auto decoded = read_field_value<Member, Value>(found, here);
+    if (!decoded) {
+      return false;
+    }
+    if constexpr (checked) {
+      if (!accepts_decoded_member<Member>(*decoded, found, here)) {
+        return false;
       }
+    }
+    target = std::move(*decoded);
+    return true;
+  }
+}
+
+consteval bool has_class_normalizer(const std::meta::info type) {
+  if (normalizer_of(std::meta::annotations_of(type)) != std::meta::info{}) {
+    return true;
+  }
+  for (const auto member : data_members_of(type)) {
+    if (is_flattened(member) &&
+        has_class_normalizer(plain_type(std::meta::type_of(member)))) {
       return true;
     }
   }
-  auto decoded = read_field_value<Member, Value>(found, here);
-  if (!decoded) {
-    return false;
-  }
-  if constexpr (checked) {
-    if (!accepts_decoded_member<Member>(*decoded, found, here)) {
-      return false;
-    }
-  }
-  target = std::move(*decoded);
-  return true;
+  return false;
 }
 
+template <typename Type>
+inline constexpr bool has_class_normalizer_v = has_class_normalizer(^^Type);
+
+struct no_defaults {};
+
 // Members the input left out, by field position, for the recheck after a
-// class normalizer.
+// class normalizer. Empty when the type tree has no class normalizers.
 template <typename Root>
-using field_defaults = std::array<bool, field_layouts_v<Root>.size()>;
+using field_defaults =
+    std::conditional_t<has_class_normalizer_v<Root>,
+                       std::array<bool, field_layouts_v<Root>.size()>, no_defaults>;
 
 template <typename Root, std::meta::info Member, typename Owner>
 [[nodiscard]] bool fallback_member(Owner& object, const decode_cursor& parent,
                                    field_defaults<Root>& defaulted) {
   constexpr field_layout field = field_layouts_v<Root>[field_position_v<Root, Member>];
   using Value = std::remove_cv_t<typename[:value_type_of(Member):]>;
-  defaulted[field_position_v<Root, Member>] = true;
+  if constexpr (has_class_normalizer_v<Root>) {
+    defaulted[field_position_v<Root, Member>] = true;
+  }
   if constexpr (field.omit_null) {
     object.[:Member:].reset();
   } else if constexpr (has_checks_v<Value> || !checked_constraints_v<Member>.empty() ||
@@ -499,16 +651,19 @@ read_member(Owner& object, const json_node found, const decode_cursor& parent,
     }
   }
   constexpr auto checks = input_checks(Member);
+  constexpr bool fresh = field.required || field.omit_null;
   if constexpr (field.default_on_error) {
     const auto outcome = here.try_member([&] {
-      return read_member_value<checks, Value>(object.[:Member:], found, here);
+      return read_member_value<checks, Value, true, fresh>(object.[:Member:], found,
+                                                                            here);
     });
     if (outcome != decode_cursor::attempt::fallback) {
       return outcome == decode_cursor::attempt::accepted;
     }
     return fallback_member<Root, Member>(object, parent, defaulted);
   } else {
-    return read_member_value<checks, Value>(object.[:Member:], found, here);
+    return read_member_value<checks, Value, false, fresh>(object.[:Member:], found,
+                                                                           here);
   }
 }
 
@@ -667,8 +822,8 @@ template <typename Type, bool Tagged>
 }
 
 template <typename Type>
-[[nodiscard]] decode_result<Type> read_transparent(const json_node view,
-                                                   const decode_cursor& here) {
+[[nodiscard]] decode_result<Type> read_transparent_value(const json_node view,
+                                                         const decode_cursor& here) {
   constexpr std::meta::info member = transparent_member_of(^^Type);
   using Inner = std::remove_cv_t<typename[:value_type_of(member):]>;
   auto decoded = read_field_value<member, Inner>(view, here);
@@ -680,56 +835,72 @@ template <typename Type>
       return decode_failed<Type>();
     }
   }
-  Type value = Type();
-  value.[:member:] = std::move(*decoded);
+  Type value{std::move(*decoded)};
   if (!finish_class(value, here)) {
     return decode_failed<Type>();
   }
   return value;
 }
 
-// Value-initialized (`Type()`), not `{}`: std::indirect's default constructor is
-// explicit.
-template <typename Type, bool Tagged>
-[[nodiscard]] decode_result<Type> read_in_place(const json_node view,
-                                                const decode_cursor& here) {
-  Type value = Type();
-  if (!read_object<Type, Tagged>(value, view, here)) {
-    return decode_failed<Type>();
+template <typename Type>
+[[nodiscard]] bool read_transparent_into(Type& target, const json_node view,
+                                         const decode_cursor& here) {
+  constexpr std::meta::info member = transparent_member_of(^^Type);
+  using Inner = std::remove_cv_t<typename[:value_type_of(member):]>;
+  if constexpr (std::is_default_constructible_v<Inner>) {
+    if (!read_field_into<member>(target.[:member:], view, here)) {
+      return false;
+    }
+  } else {
+    auto decoded = read_field_value<member, Inner>(view, here);
+    if (!decoded) {
+      return false;
+    }
+    target.[:member:] = std::move(*decoded);
   }
-  return value;
+  if constexpr (input_checks(member) != std::meta::info{}) {
+    if (!accepts_decoded_member<member>(target.[:member:], view, here)) {
+      return false;
+    }
+  }
+  return finish_class(target, here);
 }
 
 template <typename Variant, std::meta::info Alternative>
-[[nodiscard]] decode_result<Variant> read_alternative(const json_node view,
-                                                      const decode_cursor& here) {
+[[nodiscard]] bool read_alternative_into(Variant& target, const json_node view,
+                                         const decode_cursor& here) {
   using Type = typename[:Alternative:];
-  constexpr auto held = [](Type&& value) {
-    return Variant{std::in_place_type<Type>, std::move(value)};
-  };
   if constexpr (alternative_kind_of(Alternative) == alternative_kind::null) {
-    return decode_result<Variant>{std::in_place, std::in_place_type<Type>};
+    target.template emplace<Type>();
+    return true;
   } else if constexpr (is_tagged_alternative(Alternative)) {
-    return read_in_place<Type, true>(view, here).transform(held);
+    return read_object<Type, true>(target.template emplace<Type>(), view, here);
+  } else if constexpr (std::is_default_constructible_v<Type>) {
+    return read_into(target.template emplace<Type>(), view, here);
   } else {
-    return read_value<Type>(view, here).transform(held);
+    auto decoded = read_value<Type>(view, here);
+    if (!decoded) {
+      return false;
+    }
+    target.template emplace<Type>(std::move(*decoded));
+    return true;
   }
 }
 
 template <typename Variant> consteval auto tag_readers() {
-  using reader = decode_result<Variant> (*)(json_node, const decode_cursor&);
+  using reader = bool (*)(Variant&, json_node, const decode_cursor&);
   name_lookup<reader, alternatives_v<Variant>.size()> index{};
   template for (constexpr std::meta::info alternative : alternatives_v<Variant>) {
     if constexpr (is_tagged_alternative(alternative)) {
-      index.insert(*tag_of(alternative), &read_alternative<Variant, alternative>);
+      index.insert(*tag_of(alternative), &read_alternative_into<Variant, alternative>);
     }
   }
   return index;
 }
 
 template <typename Variant>
-[[nodiscard]] decode_result<Variant> read_tagged(const json_node view,
-                                                 const decode_cursor& here) {
+[[nodiscard]] bool read_tagged_into(Variant& target, const json_node view,
+                                    const decode_cursor& here) {
   // Checks guarantee a single tag_key across tagged alternatives.
   static constexpr std::string_view key_of_tag =
       tag_key_of(kind_alternative_v<Variant, alternative_kind::object>);
@@ -739,12 +910,12 @@ template <typename Variant>
   const auto discriminator = view.find(key_of_tag);
   if (!discriminator) {
     if constexpr (without_tag != std::meta::info{}) {
-      return read_alternative<Variant, without_tag>(view, here);
+      return read_alternative_into<Variant, without_tag>(target, view, here);
     } else {
       tag.report(IssueKind::missing_tag,
                  std::string{"is a required member; must be one of: "} +
                      std::string{tags});
-      return decode_failed<Variant>();
+      return false;
     }
   }
 
@@ -754,33 +925,33 @@ template <typename Variant>
     template for (constexpr std::meta::info alternative : alternatives_v<Variant>) {
       if constexpr (is_tagged_alternative(alternative)) {
         if (selected == *tag_of(alternative)) {
-          return read_alternative<Variant, alternative>(view, here);
+          return read_alternative_into<Variant, alternative>(target, view, here);
         }
       }
     }
   } else if (selected) {
     static constexpr auto readers = tag_readers<Variant>();
     if (const auto read = readers.find(*selected)) {
-      return (*read)(view, here);
+      return (*read)(target, view, here);
     }
   }
   tag.report(IssueKind::unknown_tag,
              std::string{"must be one of: "} + std::string{tags});
-  return decode_failed<Variant>();
+  return false;
 }
 
 template <typename Variant, alternative_kind Kind>
-[[nodiscard]] decode_result<Variant> read_kind(const json_node view,
-                                               const decode_cursor& here) {
+[[nodiscard]] bool read_kind_into(Variant& target, const json_node view,
+                                  const decode_cursor& here) {
   constexpr std::meta::info alternative = kind_alternative_v<Variant, Kind>;
   if constexpr (!has_kind_v<Variant, Kind>) {
     static constexpr std::string_view reason = accepted_kinds_reason(^^Variant);
     here.report(IssueKind::wrong_type, reason);
-    return decode_failed<Variant>();
+    return false;
   } else if constexpr (is_tagged_alternative(alternative)) {
-    return read_tagged<Variant>(view, here);
+    return read_tagged_into(target, view, here);
   } else {
-    return read_alternative<Variant, alternative>(view, here);
+    return read_alternative_into<Variant, alternative>(target, view, here);
   }
 }
 
@@ -806,18 +977,18 @@ template <typename Integer>
 // An integer the integer alternative cannot hold falls back to a floating
 // alternative if present.
 template <typename Variant>
-[[nodiscard]] decode_result<Variant> read_integer_kind(const json_node view,
-                                                       const decode_cursor& here) {
+[[nodiscard]] bool read_integer_kind_into(Variant& target, const json_node view,
+                                          const decode_cursor& here) {
   using enum alternative_kind;
   if constexpr (has_kind_v<Variant, integer> && has_kind_v<Variant, number>) {
     using Integer =
         typename[:unwrap_transparent(kind_alternative_v<Variant, integer>):];
     if (!holds_integer<Integer>(view)) {
-      return read_kind<Variant, number>(view, here);
+      return read_kind_into<Variant, number>(target, view, here);
     }
   }
-  return read_kind<Variant, has_kind_v<Variant, integer> ? integer : number>(view,
-                                                                             here);
+  return read_kind_into<Variant, has_kind_v<Variant, integer> ? integer : number>(
+      target, view, here);
 }
 
 template <typename Variant>
@@ -844,15 +1015,15 @@ template <typename Variant>
 
 // Variants with a string alternative never coerce strings.
 template <typename Variant>
-[[nodiscard]] decode_result<Variant> read_variant(json_node view,
-                                                  const decode_cursor& here) {
+[[nodiscard]] bool read_variant_into(Variant& target, json_node view,
+                                     const decode_cursor& here) {
   using enum alternative_kind;
   JsonKind kind = view.kind();
   if constexpr (!has_kind_v<Variant, string>) {
     if (kind == JsonKind::string) {
       if (const json_node spelled = spelled_alternative<Variant>(view, here)) {
         if (!check_spelling(spelled, here)) {
-          return decode_failed<Variant>();
+          return false;
         }
         view = spelled;
         kind = view.kind();
@@ -861,105 +1032,235 @@ template <typename Variant>
   }
   switch (kind) {
   case JsonKind::null:
-    return read_kind<Variant, null>(view, here);
+    return read_kind_into<Variant, null>(target, view, here);
   case JsonKind::boolean:
-    return read_kind<Variant, boolean>(view, here);
+    return read_kind_into<Variant, boolean>(target, view, here);
   case JsonKind::signed_integer:
   case JsonKind::unsigned_integer:
-    return read_integer_kind<Variant>(view, here);
+    return read_integer_kind_into(target, view, here);
   case JsonKind::number:
-    return read_kind<Variant, number>(view, here);
+    return read_kind_into<Variant, number>(target, view, here);
   case JsonKind::string:
-    return read_kind<Variant, string>(view, here);
+    return read_kind_into<Variant, string>(target, view, here);
   case JsonKind::array:
-    return read_kind<Variant, array>(view, here);
+    return read_kind_into<Variant, array>(target, view, here);
   case JsonKind::object:
-    return read_kind<Variant, object>(view, here);
+    return read_kind_into<Variant, object>(target, view, here);
   }
   std::unreachable();
 }
 
 template <typename Wrapper>
-[[nodiscard]] decode_result<Wrapper> read_wrapped(const json_node view,
-                                                  const decode_cursor& here) {
+[[nodiscard]] bool read_wrapped_into(Wrapper& target, const json_node view,
+                                     const decode_cursor& here) {
+  using Inner = typename Wrapper::value_type;
   if constexpr (kind_of(^^Wrapper) == value_kind::optional) {
     if (view.kind() == JsonKind::null) {
-      return Wrapper{std::nullopt};
+      target.reset();
+      return true;
+    }
+    if constexpr (std::is_default_constructible_v<Inner>) {
+      if (!read_into(target.emplace(), view, here)) {
+        target.reset();
+        return false;
+      }
+      return true;
+    } else {
+      auto decoded = read_value<Inner>(view, here);
+      if (!decoded) {
+        return false;
+      }
+      target.emplace(std::move(*decoded));
+      return true;
+    }
+  } else {
+    if constexpr (std::is_default_constructible_v<Inner>) {
+      if (target.valueless_after_move()) {
+        target = Wrapper();
+      }
+      return read_into(*target, view, here);
+    } else {
+      auto decoded = read_value<Inner>(view, here);
+      if (!decoded) {
+        return false;
+      }
+      target = Wrapper{std::in_place, std::move(*decoded)};
+      return true;
     }
   }
-  auto decoded = read_value<typename Wrapper::value_type>(view, here);
-  if (!decoded) {
-    return decode_failed<Wrapper>();
+}
+
+template <typename Element>
+[[nodiscard]] bool try_read_scalar(Element& target, const json_node element) noexcept {
+  constexpr auto kind = kind_of(^^Element);
+  if constexpr (kind == value_kind::integer) {
+    return try_read_integer(target, element);
+  } else if constexpr (kind == value_kind::floating) {
+    return try_read_float(target, element);
+  } else if constexpr (kind == value_kind::boolean) {
+    if (element.kind() == JsonKind::boolean) {
+      target = *element.boolean();
+      return true;
+    }
+    return false;
+  } else if constexpr (kind == value_kind::enumeration) {
+    if (element.kind() == JsonKind::string) {
+      if (const auto found = find_enumerator<Element>(*element.string())) {
+        target = *found;
+        return true;
+      }
+    }
+    return false;
+  } else {
+    return false;
   }
-  return decode_result<Wrapper>{std::in_place, std::in_place, std::move(*decoded)};
+}
+
+template <typename Element>
+inline constexpr bool is_fast_scalar_v = kind_of(^^Element) == value_kind::integer ||
+                                         kind_of(^^Element) == value_kind::floating ||
+                                         kind_of(^^Element) == value_kind::boolean ||
+                                         kind_of(^^Element) == value_kind::enumeration;
+
+template <typename Set, typename Element>
+[[nodiscard]] bool insert_set_element(Set& values, Element&& item,
+                                      const decode_cursor& here) {
+  // JSON compares numbers by value, so -0 and 0 are one item to uniqueItems
+  // and to the encoder, even under a comparison that tells them apart.
+  bool repeated = false;
+  if constexpr (std::floating_point<Element>) {
+    repeated = item == Element{} && values.contains(-item);
+  }
+  if (repeated || !values.insert(std::forward<Element>(item)).second) {
+    here.report(IssueKind::violated_constraint, "duplicates an earlier item");
+    return false;
+  }
+  return true;
+}
+
+template <typename Sequence>
+[[nodiscard]] bool read_element_in_place(Sequence& values, const std::size_t index,
+                                         const json_node element,
+                                         const decode_cursor& here) {
+  using Element = typename Sequence::value_type;
+  constexpr auto kind = sequence_kind_of(^^Sequence);
+  if constexpr (kind == sequence_kind::exact) {
+    return read_into(values[index], element, here);
+  } else if constexpr (kind == sequence_kind::dynamic) {
+    if (!read_into(values.emplace_back(), element, here)) {
+      values.pop_back();
+      return false;
+    }
+    return true;
+  } else if constexpr (kind == sequence_kind::bounded) {
+    if (!read_into(values.unchecked_emplace_back(), element, here)) {
+      values.pop_back();
+      return false;
+    }
+    return true;
+  } else {
+    Element item = Element();
+    return read_into(item, element, here) &&
+           insert_set_element(values, std::move(item), here);
+  }
 }
 
 template <typename Sequence>
 [[nodiscard]] bool read_element(Sequence& values, const std::size_t index,
                                 const json_node element, const decode_cursor& here) {
   using Element = typename Sequence::value_type;
+  if constexpr (std::is_default_constructible_v<Element>) {
+    return read_element_in_place(values, index, element, here);
+  }
   constexpr auto kind = sequence_kind_of(^^Sequence);
-  // Construct nontrivial rows directly in the reserved result vector.
-  if constexpr (kind == sequence_kind::dynamic &&
-                !std::is_trivially_copyable_v<Element> &&
-                kind_of(^^Element) == value_kind::aggregate) {
-    if (!read_object<Element, false>(values.emplace_back(), element, here)) {
-      values.pop_back();
-      return false;
-    }
+  auto decoded = read_value<Element>(element, here);
+  if (!decoded) {
+    return false;
+  }
+  if constexpr (kind == sequence_kind::exact) {
+    values[index] = std::move(*decoded);
+  } else if constexpr (kind == sequence_kind::bounded) {
+    values.unchecked_push_back(std::move(*decoded));
+  } else if constexpr (kind == sequence_kind::set) {
+    return insert_set_element(values, std::move(*decoded), here);
   } else {
-    auto decoded = read_value<Element>(element, here);
-    if (!decoded) {
-      return false;
-    }
-    if constexpr (kind == sequence_kind::exact) {
-      values[index] = std::move(*decoded);
-    } else if constexpr (kind == sequence_kind::bounded) {
-      values.unchecked_push_back(std::move(*decoded));
-    } else if constexpr (kind == sequence_kind::set) {
-      // JSON compares numbers by value, so -0 and 0 are one item to
-      // uniqueItems and to the encoder, even under a comparison that tells
-      // them apart.
-      bool repeated = false;
-      if constexpr (std::floating_point<Element>) {
-        repeated = *decoded == Element{} && values.contains(-*decoded);
-      }
-      if (repeated || !values.insert(std::move(*decoded)).second) {
-        here.report(IssueKind::violated_constraint, "duplicates an earlier item");
-        return false;
-      }
-    } else {
-      values.push_back(std::move(*decoded));
-    }
+    values.push_back(std::move(*decoded));
   }
   return true;
 }
 
 template <typename Sequence>
-[[nodiscard]] decode_result<Sequence> read_sequence(json_node view,
-                                                    const decode_cursor& here) {
+[[nodiscard]] bool read_fast_vector_into(Sequence& values, const json_node view,
+                                         const std::size_t size,
+                                         const decode_cursor& here) {
+  using Element = typename Sequence::value_type;
+  bool valid = true;
+  if constexpr (std::same_as<Element, std::string>) {
+    values.reserve(size);
+    for (std::size_t index = 0; index < size; ++index) {
+      const json_node el = view.at(index);
+      if (el.kind() == JsonKind::string) [[likely]] {
+        values.emplace_back(*el.string());
+        continue;
+      }
+      here.element(index).report(IssueKind::wrong_type, "must be a string");
+      valid = false;
+      if (here.stopped()) {
+        break;
+      }
+    }
+  } else {
+    values.resize(size);
+    for (std::size_t index = 0; index < size; ++index) {
+      const json_node el = view.at(index);
+      if (try_read_scalar(values[index], el)) [[likely]] {
+        continue;
+      }
+      if (!read_into(values[index], el, here.element(index))) {
+        valid = false;
+        if (here.stopped()) {
+          break;
+        }
+      }
+    }
+  }
+  return valid;
+}
+
+template <typename Sequence>
+[[nodiscard]] bool read_sequence_into(Sequence& values, json_node view,
+                                      const decode_cursor& here) {
   constexpr auto kind = sequence_kind_of(^^Sequence);
   constexpr std::string_view reason =
       kind == sequence_kind::exact ? "must be an array of the declared fixed size"
                                    : "must be an array";
-  // Value-initialize arrays of std::indirect, whose default constructor is explicit.
-  Sequence values = Sequence();
   if (!read_structure(view, here, JsonKind::array, reason)) {
-    return decode_failed<Sequence>();
+    return false;
   }
   const std::size_t size = view.size();
   if constexpr (kind == sequence_kind::exact) {
     if (size != values.size()) {
-      return here.fail(IssueKind::wrong_size, reason);
+      here.report(IssueKind::wrong_size, reason);
+      return false;
     }
   } else if constexpr (kind == sequence_kind::bounded) {
     if (size > Sequence::capacity()) {
       constexpr auto limit =
           static_string("must have at most " + counted(Sequence::capacity(), "item"));
-      return here.fail(IssueKind::wrong_size, limit);
+      here.report(IssueKind::wrong_size, limit);
+      return false;
     }
-  } else if constexpr (requires { values.reserve(size); }) {
-    values.reserve(size);
+    values.clear();
+  } else {
+    values.clear();
+    using Element = typename Sequence::value_type;
+    if constexpr (kind == sequence_kind::dynamic &&
+                  (is_fast_scalar_v<Element> || std::same_as<Element, std::string>)) {
+      return read_fast_vector_into(values, view, size, here);
+    }
+    if constexpr (requires { values.reserve(size); }) {
+      values.reserve(size);
+    }
   }
   bool valid = true;
   for (std::size_t index = 0; index < size && !here.stopped(); ++index) {
@@ -967,15 +1268,13 @@ template <typename Sequence>
       valid = false;
     }
   }
-  if (!valid) {
-    return std::unexpected(decode_failure::reported);
-  }
-  return values;
+  return valid;
 }
 
 template <typename Tuple, std::size_t... Index>
-[[nodiscard]] decode_result<Tuple> read_tuple(json_node view, const decode_cursor& here,
-                                              std::index_sequence<Index...>) {
+[[nodiscard]] decode_result<Tuple> read_tuple_value(json_node view,
+                                                    const decode_cursor& here,
+                                                    std::index_sequence<Index...>) {
   constexpr std::string_view reason = "must be an array of the declared fixed size";
   if (!read_structure(view, here, JsonKind::array, reason)) {
     return decode_failed<Tuple>();
@@ -995,31 +1294,142 @@ template <typename Tuple, std::size_t... Index>
   return decode_result<Tuple>{std::in_place, std::move(*std::get<Index>(slots))...};
 }
 
-template <typename Map>
-[[nodiscard]] decode_result<Map> read_map(json_node view, const decode_cursor& here) {
-  if (!read_structure(view, here, JsonKind::object, "must be an object")) {
-    return decode_failed<Map>();
+template <typename Tuple, std::size_t... Index>
+[[nodiscard]] bool read_tuple_into(Tuple& target, json_node view,
+                                   const decode_cursor& here,
+                                   std::index_sequence<Index...> seq) {
+  if constexpr (!(std::is_default_constructible_v<std::tuple_element_t<Index, Tuple>> &&
+                  ...)) {
+    auto decoded = read_tuple_value<Tuple>(view, here, seq);
+    if (!decoded) {
+      return false;
+    }
+    target = std::move(*decoded);
+    return true;
   }
-  Map values{};
+  constexpr std::string_view reason = "must be an array of the declared fixed size";
+  if (!read_structure(view, here, JsonKind::array, reason)) {
+    return false;
+  }
+  if (view.size() != sizeof...(Index)) {
+    here.report(IssueKind::wrong_size, reason);
+    return false;
+  }
+  bool valid = true;
+  ((here.stopped()
+        ? (valid = false)
+        : (read_into(std::get<Index>(target), view.at(Index), here.element(Index))
+               ? true
+               : (valid = false))),
+   ...);
+  return valid;
+}
+
+template <typename Map> consteval bool is_standard_unordered_map() {
+  if constexpr (!is_specialization_of(plain_type(^^Map), ^^std::unordered_map)) {
+    return false;
+  } else {
+    using Eq = typename Map::key_equal;
+    return std::same_as<Eq, std::equal_to<std::string>> ||
+           std::same_as<Eq, std::equal_to<>>;
+  }
+}
+
+template <typename Map>
+[[nodiscard]] bool read_flat_map_into(Map& values, const json_node view,
+                                      const std::size_t size,
+                                      const decode_cursor& here) {
+  using Mapped = typename Map::mapped_type;
+  typename Map::key_container_type keys{};
+  typename Map::mapped_container_type mapped{};
+  if constexpr (requires { keys.reserve(size); }) {
+    keys.reserve(size);
+  }
+  if constexpr (requires { mapped.reserve(size); }) {
+    mapped.reserve(size);
+  }
+  bool valid = true;
+  for (std::size_t index = 0; index < size && !here.stopped(); ++index) {
+    const std::string_view key = view.key_at(index);
+    if constexpr (std::is_default_constructible_v<Mapped>) {
+      if (read_into(mapped.emplace_back(), view.value_at(index), here.entry(key))) {
+        keys.emplace_back(key);
+      } else {
+        mapped.pop_back();
+        valid = false;
+      }
+    } else {
+      if (auto decoded = read_value<Mapped>(view.value_at(index), here.entry(key))) {
+        keys.emplace_back(key);
+        mapped.push_back(std::move(*decoded));
+      } else {
+        valid = false;
+      }
+    }
+  }
+  if (!valid) {
+    return false;
+  }
+  values = Map(std::sorted_unique, std::move(keys), std::move(mapped));
+  return true;
+}
+
+template <typename Map>
+[[nodiscard]] bool read_map_entry(Map& values, const std::string_view key,
+                                  const json_node value, const decode_cursor& here) {
+  using Mapped = typename Map::mapped_type;
+  constexpr bool unique_ordered_map =
+      is_specialization_of(plain_type(^^Map), ^^std::map) &&
+      iterates_in_key_order(^^Map);
+  constexpr bool unique_hash_map = is_standard_unordered_map<Map>();
+  if constexpr (unique_ordered_map && std::is_default_constructible_v<Mapped>) {
+    // Keys arrive strictly ascending and unique; construct the node in place.
+    auto it = values.emplace_hint(values.end(), std::piecewise_construct,
+                                  std::forward_as_tuple(key), std::tuple<>());
+    return read_into(it->second, value, here);
+  } else if constexpr (unique_hash_map && std::is_default_constructible_v<Mapped>) {
+    auto [it, inserted] = values.try_emplace(std::string{key});
+    return read_into(it->second, value, here);
+  } else if constexpr (std::is_default_constructible_v<Mapped>) {
+    Mapped decoded = Mapped();
+    if (!read_into(decoded, value, here)) {
+      return false;
+    }
+    values.insert_or_assign(values.end(), std::string{key}, std::move(decoded));
+    return true;
+  } else {
+    auto decoded = read_value<Mapped>(value, here);
+    if (!decoded) {
+      return false;
+    }
+    values.insert_or_assign(values.end(), std::string{key}, std::move(*decoded));
+    return true;
+  }
+}
+
+template <typename Map>
+[[nodiscard]] bool read_map_into(Map& values, json_node view,
+                                 const decode_cursor& here) {
+  if (!read_structure(view, here, JsonKind::object, "must be an object")) {
+    return false;
+  }
   const std::size_t size = view.size();
+  if constexpr (is_specialization_of(plain_type(^^Map), ^^std::flat_map) &&
+                iterates_in_key_order(^^Map)) {
+    return read_flat_map_into(values, view, size, here);
+  }
+  values.clear();
   if constexpr (requires { values.reserve(size); }) {
     values.reserve(size);
   }
   bool valid = true;
   for (std::size_t index = 0; index < size && !here.stopped(); ++index) {
     const std::string_view key = view.key_at(index);
-    if (auto decoded = read_value<typename Map::mapped_type>(view.value_at(index),
-                                                             here.entry(key))) {
-      // Keys arrive in std::less order, making end() an O(1) hint for std::map.
-      values.insert_or_assign(values.end(), std::string{key}, std::move(*decoded));
-    } else {
+    if (!read_map_entry(values, key, view.value_at(index), here.entry(key))) {
       valid = false;
     }
   }
-  if (!valid) {
-    return std::unexpected(decode_failure::reported);
-  }
-  return values;
+  return valid;
 }
 
 template <typename Type>
@@ -1040,34 +1450,46 @@ template <typename Type>
 }
 
 template <typename Type>
-[[nodiscard]] decode_result<Type> read_plain_leaf(json_node view,
-                                                  const decode_cursor& here) {
+[[nodiscard]] bool read_plain_leaf_into(Type& target, json_node view,
+                                        const decode_cursor& here) {
   if constexpr (std::same_as<Type, bool>) {
     if (view.kind() != JsonKind::boolean) {
       view = spelled_scalar(view, here);
       if (!view || view.kind() != JsonKind::boolean) {
-        return here.fail(IssueKind::wrong_type, "must be a boolean");
+        here.report(IssueKind::wrong_type, "must be a boolean");
+        return false;
       }
     }
-    return *view.boolean();
+    target = *view.boolean();
+    return true;
   } else if constexpr (std::same_as<Type, std::string>) {
     if (view.kind() != JsonKind::string) {
-      return here.fail(IssueKind::wrong_type, "must be a string");
+      here.report(IssueKind::wrong_type, "must be a string");
+      return false;
     }
-    return std::string{*view.string()};
+    target.assign(*view.string());
+    return true;
   } else if constexpr (kind_of(^^Type) == value_kind::bytes) {
-    return read_bytes<Type>(view, here);
-  } else if constexpr (std::same_as<Type, Json>) {
-    return here.options().canonicalize_json ? view.to_json()
-                                            : Json{.text = std::string{view.source()}};
-  } else {
-    constexpr bool object = std::same_as<Type, JsonObject>;
-    if (!read_structure(view, here, object ? JsonKind::object : JsonKind::array,
-                        object ? "must be an object" : "must be an array")) {
-      return decode_failed<Type>();
+    auto bytes = read_bytes<Type>(view, here);
+    if (!bytes) {
+      return false;
     }
-    return Type{.text = here.options().canonicalize_json ? view.to_json().text
-                                                         : std::string{view.source()}};
+    target = std::move(*bytes);
+    return true;
+  } else {
+    if constexpr (is_typed_json(kind_of(^^Type))) {
+      constexpr bool object = std::same_as<Type, JsonObject>;
+      if (!read_structure(view, here, object ? JsonKind::object : JsonKind::array,
+                          object ? "must be an object" : "must be an array")) {
+        return false;
+      }
+    }
+    if (here.options().canonicalize_json) {
+      target.text = view.to_json().text;
+    } else {
+      target.text.assign(view.source());
+    }
+    return true;
   }
 }
 
@@ -1075,86 +1497,135 @@ template <typename Type>
 [[nodiscard]] decode_result<Type> read_adapted(const json_node view,
                                                const decode_cursor& here) {
   using Adapter = adapter<Type>;
-  auto wire = read_value<typename Adapter::wire_type>(view, here);
-  if (!wire) {
-    return decode_failed<Type>();
+  using Wire = typename Adapter::wire_type;
+  if constexpr (std::is_default_constructible_v<Wire>) {
+    Wire wire = Wire();
+    if (!read_into(wire, view, here)) {
+      return decode_failed<Type>();
+    }
+    auto result = Adapter::from_wire(std::move(wire));
+    if (!result) {
+      here.reject(result.error());
+      return decode_failed<Type>();
+    }
+    return std::move(*result);
+  } else {
+    auto wire = read_value<Wire>(view, here);
+    if (!wire) {
+      return decode_failed<Type>();
+    }
+    auto result = Adapter::from_wire(std::move(*wire));
+    if (!result) {
+      here.reject(result.error());
+      return decode_failed<Type>();
+    }
+    return std::move(*result);
   }
-  auto result = Adapter::from_wire(std::move(*wire));
-  if (!result) {
-    here.reject(result.error());
-    return decode_failed<Type>();
-  }
-  return std::move(*result);
 }
 
 // A value of the literal's JSON type that differs from it violates the
 // constant, whatever the width of the C++ scalar that spells it.
 template <typename Type>
-[[nodiscard]] decode_result<Type> read_literal(json_node view,
-                                               const decode_cursor& here) {
+[[nodiscard]] bool read_literal_into(Type&, json_node view, const decode_cursor& here) {
   using Scalar = literal_scalar<Type>;
   if constexpr (std::same_as<Scalar, std::string_view>) {
     const auto text = view.string();
     if (!text) {
-      return here.fail(IssueKind::wrong_type, "must be a string");
+      here.report(IssueKind::wrong_type, "must be a string");
+      return false;
     }
     if (*text == Type::value) {
-      return Type{};
+      return true;
     }
   } else if constexpr (kind_of(^^Scalar) == value_kind::integer) {
     if (!view.signed_integer() && !view.unsigned_integer()) {
       view = spelled_scalar(view, here);
       if (!view || (!view.signed_integer() && !view.unsigned_integer())) {
-        return here.fail(IssueKind::wrong_type, "must be an integer");
+        here.report(IssueKind::wrong_type, "must be an integer");
+        return false;
       }
     }
     if (holds_integer<Type>(view)) {
-      return Type{};
+      return true;
     }
   } else {
-    const auto decoded = read_value<Scalar>(view, here);
-    if (!decoded) {
-      return decode_failed<Type>();
+    Scalar decoded{};
+    if (!read_into(decoded, view, here)) {
+      return false;
     }
-    if (*decoded == Type::value) {
-      return Type{};
+    if (decoded == Type::value) {
+      return true;
     }
   }
   static constexpr auto reason =
       static_string("must equal " + owned_text(literal_json_v<Type>));
-  return here.fail(IssueKind::violated_constraint, reason);
+  here.report(IssueKind::violated_constraint, reason);
+  return false;
+}
+
+template <typename Type>
+bool read_into(Type& target, const json_node view, const decode_cursor& here) {
+  constexpr auto kind = kind_of(^^Type);
+  if constexpr (kind == value_kind::integer) {
+    return read_integer_into(target, view, here);
+  } else if constexpr (kind == value_kind::floating) {
+    return read_float_into(target, view, here);
+  } else if constexpr (kind == value_kind::literal) {
+    return read_literal_into(target, view, here);
+  } else if constexpr (kind == value_kind::enumeration) {
+    return read_enum_into(target, view, here);
+  } else if constexpr (kind == value_kind::optional || kind == value_kind::indirect) {
+    return read_wrapped_into(target, view, here);
+  } else if constexpr (kind == value_kind::sequence) {
+    return read_sequence_into(target, view, here);
+  } else if constexpr (kind == value_kind::tuple) {
+    return read_tuple_into(target, view, here,
+                           std::make_index_sequence<std::tuple_size_v<Type>>{});
+  } else if constexpr (kind == value_kind::map) {
+    return read_map_into(target, view, here);
+  } else if constexpr (kind == value_kind::variant) {
+    return read_variant_into(target, view, here);
+  } else if constexpr (kind == value_kind::adapted) {
+    auto decoded = read_adapted<Type>(view, here);
+    if (!decoded) {
+      return false;
+    }
+    target = std::move(*decoded);
+    return true;
+  } else if constexpr (kind == value_kind::transparent) {
+    return read_transparent_into(target, view, here);
+  } else if constexpr (kind == value_kind::aggregate) {
+    return read_object<Type, false>(target, view, here);
+  } else {
+    return read_plain_leaf_into(target, view, here);
+  }
 }
 
 template <typename Type>
 decode_result<Type> read_value(const json_node view, const decode_cursor& here) {
   constexpr auto kind = kind_of(^^Type);
-  if constexpr (kind == value_kind::integer) {
-    return read_integer<Type>(view, here);
-  } else if constexpr (kind == value_kind::floating) {
-    return read_float<Type>(view, here);
-  } else if constexpr (kind == value_kind::literal) {
-    return read_literal<Type>(view, here);
-  } else if constexpr (kind == value_kind::enumeration) {
-    return read_enum<Type>(view, here);
-  } else if constexpr (kind == value_kind::optional || kind == value_kind::indirect) {
-    return read_wrapped<Type>(view, here);
-  } else if constexpr (kind == value_kind::sequence) {
-    return read_sequence<Type>(view, here);
-  } else if constexpr (kind == value_kind::tuple) {
-    return read_tuple<Type>(view, here,
-                            std::make_index_sequence<std::tuple_size_v<Type>>{});
-  } else if constexpr (kind == value_kind::map) {
-    return read_map<Type>(view, here);
-  } else if constexpr (kind == value_kind::variant) {
-    return read_variant<Type>(view, here);
-  } else if constexpr (kind == value_kind::adapted) {
+  if constexpr (kind == value_kind::adapted) {
     return read_adapted<Type>(view, here);
+  } else if constexpr (std::is_default_constructible_v<Type>) {
+    Type value = Type();
+    if (!read_into(value, view, here)) {
+      return decode_failed<Type>();
+    }
+    return value;
+  } else if constexpr (kind == value_kind::tuple) {
+    return read_tuple_value<Type>(view, here,
+                                  std::make_index_sequence<std::tuple_size_v<Type>>{});
   } else if constexpr (kind == value_kind::transparent) {
-    return read_transparent<Type>(view, here);
-  } else if constexpr (kind == value_kind::aggregate) {
-    return read_in_place<Type, false>(view, here);
+    return read_transparent_value<Type>(view, here);
+  } else if constexpr (kind == value_kind::indirect) {
+    auto decoded = read_value<typename Type::value_type>(view, here);
+    if (!decoded) {
+      return decode_failed<Type>();
+    }
+    return decode_result<Type>{std::in_place, std::in_place, std::move(*decoded)};
   } else {
-    return read_plain_leaf<Type>(view, here);
+    static_assert(std::is_default_constructible_v<Type>);
+    return decode_failed<Type>();
   }
 }
 
@@ -1169,9 +1640,17 @@ template <typename Type>
     }
   }
   decode_report report{.options = options, .on_recovery = on_recovery};
-  return read_value<Type>(input, decode_cursor{report})
-      .transform_error(
-          [&report](decode_failure) { return decode_error(std::move(report)); });
+  if constexpr (std::is_default_constructible_v<Type>) {
+    Result<Type> result{std::in_place};
+    if (!read_into(*result, input, decode_cursor{report})) {
+      return Result<Type>{std::unexpect, decode_error(std::move(report))};
+    }
+    return result;
+  } else {
+    return read_value<Type>(input, decode_cursor{report})
+        .transform_error(
+            [&report](decode_failure) { return decode_error(std::move(report)); });
+  }
 }
 
 } // namespace schemacpp::detail
