@@ -29,6 +29,9 @@ template <typename Type> [[nodiscard]] consteval std::string_view default_diagno
                 !problem.empty()) {
     return problem;
   } else {
+    if (const auto issue = detail::root_default_problem<Type>(); !issue.empty()) {
+      return issue;
+    }
     template for (constexpr auto owner : detail::default_owners(^^Type)) {
       if (const auto issue = detail::object_default_problem<typename[:owner:]>();
           !issue.empty()) {

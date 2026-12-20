@@ -819,8 +819,12 @@ static_assert(problem.empty(), problem);
 Changing the initializer to `{}` reports `Batch::count default must be at
 least 1`. The audit checks built-in numeric and size constraints, including
 Unicode code-point counts. It follows nested model types and reads the
-actual overrides on flattened fields. Empty optionals and fields cleared
-by `skip_null` have no value to check. It never runs user validators. As
+actual overrides on flattened fields. It also checks the whole value of each
+default: a nested object, a transparent wrapper, or the elements of a
+container that an outer initializer supplies, such as
+`Request::limits default at .count must be at least 1`. Empty optionals and
+fields cleared by `skip_null` have no value to check. An adapted value is
+skipped, because its conversion is not a constant expression. It never runs user validators. As
 with schema defaults, if the declaring object cannot be constructed in a
 constant expression, the audit skips that object's values. An empty result
 means it found no contradiction in the defaults it could inspect.

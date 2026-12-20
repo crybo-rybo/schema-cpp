@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <limits>
 #include <meta>
+#include <optional>
 #include <scrydantic/detail/checks.hpp>
 #include <scrydantic/detail/constraints.hpp>
 #include <scrydantic/detail/json_number.hpp>
@@ -300,21 +301,130 @@ consteval std::string_view default_reason(const Value& value) {
   }
 }
 
+// The first constraint that a default value breaks, and where inside the
+// value: a member key, an element index or a map key, starting at the default.
+struct default_violation {
+  std::string path{};
+  std::string_view reason{};
+};
+
+template <typename Value>
+consteval std::optional<default_violation> value_violation(const Value& value,
+                                                           std::size_t depth);
+
+template <std::meta::info Member, typename Value>
+consteval std::optional<default_violation> member_violation(const Value& value,
+                                                            const std::size_t depth) {
+  if (const auto reason = default_reason<Member>(value); !reason.empty()) {
+    return default_violation{.reason = reason};
+  }
+  return value_violation(value, depth);
+}
+
+consteval std::optional<default_violation>
+inside(std::optional<default_violation> found, const std::string& step) {
+  if (found) {
+    found->path.insert(0, step);
+  }
+  return found;
+}
+
+// A default is a whole value, so every field of a nested object in it counts,
+// even a required one, and a transparent wrapper's member as well. Adapter
+// conversions are not constant expressions, so an adapted value is skipped.
+template <typename Value>
+consteval std::optional<default_violation> value_violation(const Value& value,
+                                                           const std::size_t depth) {
+  constexpr auto kind = kind_of(^^Value);
+  if constexpr (!has_checks_v<Value> || kind == value_kind::adapted) {
+    return std::nullopt;
+  } else if constexpr (kind == value_kind::optional) {
+    return value ? value_violation(*value, depth) : std::nullopt;
+  } else if constexpr (kind == value_kind::indirect) {
+    return value.valueless_after_move() ? std::nullopt : value_violation(*value, depth);
+  } else if constexpr (kind == value_kind::transparent) {
+    constexpr std::meta::info member = transparent_member_of(^^Value);
+    return member_violation<member>(value.[:member:], depth);
+  } else if constexpr (kind == value_kind::variant) {
+    return value.valueless_by_exception()
+               ? std::nullopt
+               : std::visit(
+                     [depth](const auto& alternative) {
+                       return value_violation(alternative, depth);
+                     },
+                     value);
+  } else if (depth == max_json_depth) {
+    return std::nullopt;
+  } else if constexpr (kind == value_kind::sequence || kind == value_kind::tuple) {
+    std::optional<default_violation> found{};
+    visit_positions(value, [&](const auto& item, const std::size_t index) {
+      found = inside(value_violation(item, depth + 1), "[" + decimal(index) + "]");
+      return !found;
+    });
+    return found;
+  } else if constexpr (kind == value_kind::map) {
+    for (const auto& [key, mapped] : ordered_entries(value)) {
+      std::string step{"["};
+      append_json_string(step, key);
+      step += "]";
+      if (auto found = inside(value_violation(mapped, depth + 1), step)) {
+        return found;
+      }
+    }
+    return std::nullopt;
+  } else if constexpr (kind == value_kind::aggregate) {
+    template for (constexpr auto field : field_layouts_v<Value>) {
+      const auto& owner = declaring_object<field.path, field.depth>(value);
+      if (auto found = inside(member_violation<field.member>(owner.[:field.member:],
+                                                             depth + 1),
+                              "." + owned_text(field.key_view()))) {
+        return found;
+      }
+    }
+    return std::nullopt;
+  } else {
+    return std::nullopt;
+  }
+}
+
+consteval std::string_view default_problem(const std::string& subject,
+                                           const default_violation& found) {
+  return static_string(subject + " default" +
+                       (found.path.empty() ? "" : " at " + found.path) + " " +
+                       owned_text(found.reason));
+}
+
 template <typename Owner> consteval std::string_view object_default_problem() {
   if constexpr (constant_defaults<Owner>) {
-    // Read the actual outer initializer, including overrides of flattened defaults.
+    // Read the actual outer initializer, including overrides of flattened
+    // defaults and of the members of a nested object or container it holds.
     Owner object = Owner();
     template for (constexpr auto field : field_layouts_v<Owner>) {
+      using Value = std::remove_cvref_t<typename[:value_type_of(field.member):]>;
       if constexpr (!field.required && !field.omit_null &&
-                    !checked_constraints_v<field.member>.empty()) {
+                    (!checked_constraints_v<field.member>.empty() ||
+                     has_checks_v<Value>)) {
         const auto& owner = declaring_object<field.path, field.depth>(object);
-        const auto reason = default_reason<field.member>(owner.[:field.member:]);
-        if (!reason.empty()) {
-          return static_string(display(std::meta::parent_of(field.member)) + "::" +
-                               owned_text(std::meta::identifier_of(field.member)) +
-                               " default " + owned_text(reason));
+        if (const auto found = member_violation<field.member>(owner.[:field.member:], 0)) {
+          return default_problem(display(std::meta::parent_of(field.member)) + "::" +
+                                     owned_text(std::meta::identifier_of(field.member)),
+                                 *found);
         }
       }
+    }
+  }
+  return {};
+}
+
+template <typename Type>
+concept constant_value = requires { typename std::bool_constant<(Type(), true)>; };
+
+// A transparent root has no owner in the schema graph, but its schema states
+// its member's initializer as the default.
+template <typename Type> consteval std::string_view root_default_problem() {
+  if constexpr (kind_of(^^Type) == value_kind::transparent && constant_value<Type>) {
+    if (const auto found = value_violation(Type(), 0)) {
+      return default_problem(display(^^Type), *found);
     }
   }
   return {};

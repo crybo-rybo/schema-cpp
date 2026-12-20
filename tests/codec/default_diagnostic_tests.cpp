@@ -5,6 +5,7 @@
 #include <optional>
 #include <scrydantic/scrydantic.hpp>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace audit {
@@ -92,4 +93,41 @@ struct Business {
 };
 static_assert(mentions(default_diagnostic<Business>(),
                        "present default must be at least 1"));
+// An outer initializer can hold a nested value that breaks a constraint of
+// its own type, even when that type's own defaults are valid.
+struct[[= scrydantic::transparent]] Port {
+  [[= scrydantic::range{.min = 1, .max = 65535}]] std::uint16_t value{};
+};
+struct Server {
+  Port port{};
+};
+struct Limits {
+  [[= scrydantic::range{.min = 1}]] int count{1};
+};
+struct Request {
+  Limits limits{.count = 0};
+};
+struct Batch {
+  std::vector<Limits> rows{{.count = 1}, {.count = 0}};
+};
+struct Choice {
+  std::optional<std::variant<int, Limits>> pick{Limits{.count = 0}};
+};
+struct ValidNested {
+  Limits limits{.count = 2};
+  std::vector<Limits> rows{{.count = 3}};
+  Port port{.value = 80};
+};
+static_assert(default_diagnostic<Port>() ==
+              "audit::Port default must be at least 1");
+static_assert(default_diagnostic<Server>() ==
+              "audit::Server::port default must be at least 1");
+static_assert(default_diagnostic<Request>() ==
+              "audit::Request::limits default at .count must be at least 1");
+static_assert(default_diagnostic<Batch>() ==
+              "audit::Batch::rows default at [1].count must be at least 1");
+static_assert(default_diagnostic<Choice>() ==
+              "audit::Choice::pick default at .count must be at least 1");
+static_assert(default_diagnostic<Limits>().empty());
+static_assert(default_diagnostic<ValidNested>().empty());
 } // namespace audit
