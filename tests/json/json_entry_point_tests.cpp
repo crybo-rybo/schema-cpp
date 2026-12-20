@@ -499,9 +499,9 @@ TEST_CASE("a borrowed node outlives the view it came from while another view liv
   const auto node = [&] {
     // A child view shares the document; the node borrowed from it stays valid
     // for as long as `document` keeps the document alive.
-    const auto outer = *document->find("outer");
+    const auto outer = document->find("outer").value();
     return core::json_node{outer}.find("inner");
   }();
-  REQUIRE(node);
-  CHECK(node.at(0).string() == "kept");
+  CHECK((node && node.kind() == scrydantic::JsonKind::array && node.size() == 1 &&
+         node.at(0).string() == "kept"));
 }
