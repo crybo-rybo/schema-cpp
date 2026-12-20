@@ -4,6 +4,7 @@
 #error "Scrydantic requires a compiler implementing P2996 (GCC 16.2 or newer)"
 #endif
 
+#include <cstddef>
 #include <meta>
 #include <optional>
 #include <scrydantic/annotations.hpp>
@@ -156,6 +157,19 @@ inline constexpr auto field_members_v =
 template <typename Type>
 inline constexpr auto declaration_order_v =
     detail::object_declaration_order<std::remove_cvref_t<Type>>();
+
+/// Visits each descriptor and its member by const reference in declaration order,
+/// including disengaged optionals and fields of flattened objects.
+template <typename Type, typename Visitor>
+constexpr void for_each_field(const Type& object, Visitor&& visit) {
+  using Plain = std::remove_cvref_t<Type>;
+  template for (constexpr std::size_t index : declaration_order_v<Plain>) {
+    constexpr auto field = detail::field_layouts_v<Plain>[index];
+    const auto& owner = detail::declaring_object<field.path, field.depth>(object);
+    const auto& value = owner.[:field.member:];
+    visit(fields_v<Plain>[index], value);
+  }
+}
 
 /// JSON names of a scoped enum's enumerators in declaration order.
 template <typename Enum>
