@@ -94,6 +94,9 @@ scripts/format.sh --fix            # format the sources
 Set `CXX` on the first configure if `g++` is not GCC 16.2. The other presets
 are `release`, `asan`, `tsan`, and `coverage`.
 
+To compare runtime, allocations, compile cost, and schema size, run
+[`scripts/benchmarks.py`](docs/benchmarks.md) from a quiet machine.
+
 ## License
 
 [MIT](LICENSE)

@@ -193,11 +193,16 @@ catch_discover_tests(
 # the tests when enabled but are not registered with CTest: their numbers mean
 # something only from an optimized build (benchmarks/benchmarks.cpp says how).
 if(SCRYDANTIC_BUILD_BENCHMARKS)
-  add_executable(scrydantic_benchmarks benchmarks/benchmarks.cpp)
+  # Link the same cases twice so counting allocations never affects timings.
+  add_library(scrydantic_benchmark_cases OBJECT benchmarks/benchmarks.cpp)
   target_link_libraries(
-    scrydantic_benchmarks
-    PRIVATE Catch2::Catch2WithMain scrydantic::scrydantic scrydantic_project_options
+    scrydantic_benchmark_cases
+    PUBLIC Catch2::Catch2WithMain scrydantic::scrydantic scrydantic_project_options
   )
+  add_executable(scrydantic_benchmarks)
+  target_link_libraries(scrydantic_benchmarks PRIVATE scrydantic_benchmark_cases)
+  add_executable(scrydantic_allocations EXCLUDE_FROM_ALL benchmarks/allocations.cpp)
+  target_link_libraries(scrydantic_allocations PRIVATE scrydantic_benchmark_cases)
 endif()
 
 # A binding must generate code from the declarations its own translation unit
