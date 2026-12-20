@@ -29,6 +29,11 @@
 /// Reflected P2996 JSON codec, validator, and JSON Schema generator.
 namespace scrydantic {
 
+/// Specialize for a non-aggregate class with an owning supported wire_type,
+/// static Result<Type> from_wire(wire_type) and static Result<wire_type>
+/// to_wire(const Type&). Make the specialization visible before the first use.
+template <typename Type> struct adapter;
+
 /// Types supporting schema generation, encoding, and decoding.
 template <typename Type>
 concept SupportedValue =

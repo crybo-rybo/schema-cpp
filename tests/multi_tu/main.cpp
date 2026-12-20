@@ -3,6 +3,7 @@
 // they see, whichever order their object files are linked in, so this executable
 // is built once per link order. It links Scrydantic alone.
 
+#include "domain.hpp"
 #include "inventory.hpp"
 
 #include <cstdint>
@@ -120,11 +121,20 @@ bool is_catalog(const std::vector<scrydantic::BoundTool<>>& tools,
          tools.front().deprecated == deprecated;
 }
 
+bool adapter_round_trip() {
+  const auto id = catalog::read_id(R"("id-7")");
+  if (!id) {
+    return false;
+  }
+  const auto result = catalog::write_id(*id);
+  return result && result->text == R"("id-7")";
+}
+
 } // namespace
 
 int main() {
   using Names = std::vector<std::string>;
-  int failures = 0;
+  int failures = !adapter_round_trip();
   failures += !is_catalog(bind_catalog_from_a(), "Legacy count", true);
   failures += !is_catalog(bind_catalog_from_b(), "Count", false);
   failures += names_of(bind_inventory_from_a()) != Names{"only_a"} ? 1 : 0;

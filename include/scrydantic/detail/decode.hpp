@@ -802,6 +802,22 @@ template <typename Type>
 }
 
 template <typename Type>
+[[nodiscard]] decode_result<Type> read_adapted(const json_node view,
+                                               const decode_cursor& here) {
+  using Adapter = adapter<Type>;
+  auto wire = read_value<typename Adapter::wire_type>(view, here);
+  if (!wire) {
+    return decode_failed<Type>();
+  }
+  auto result = Adapter::from_wire(std::move(*wire));
+  if (!result) {
+    here.reject(result.error());
+    return decode_failed<Type>();
+  }
+  return std::move(*result);
+}
+
+template <typename Type>
 decode_result<Type> read_value(const json_node view, const decode_cursor& here) {
   constexpr auto kind = kind_of(^^Type);
   if constexpr (kind == value_kind::integer) {
@@ -818,6 +834,8 @@ decode_result<Type> read_value(const json_node view, const decode_cursor& here) 
     return read_map<Type>(view, here);
   } else if constexpr (kind == value_kind::variant) {
     return read_variant<Type>(view, here);
+  } else if constexpr (kind == value_kind::adapted) {
+    return read_adapted<Type>(view, here);
   } else if constexpr (kind == value_kind::transparent) {
     return read_transparent<Type>(view, here);
   } else if constexpr (kind == value_kind::aggregate) {

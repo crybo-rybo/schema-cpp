@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -15,13 +16,21 @@
 #include <scrydantic/annotations.hpp>
 #include <scrydantic/detail/json_number.hpp>
 #include <scrydantic/detail/json_string.hpp>
+#include <scrydantic/error.hpp>
 #include <scrydantic/json.hpp>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <variant>
 #include <vector>
+
+namespace scrydantic {
+
+template <typename Type> struct adapter;
+
+} // namespace scrydantic
 
 // Shared consteval type model for family checks, codec, and schema generation.
 namespace scrydantic::detail {
@@ -42,6 +51,7 @@ enum class value_kind : std::uint8_t {
   map,
   variant,
   transparent,
+  adapted,
   aggregate,
 };
 
@@ -98,6 +108,44 @@ consteval sequence_kind sequence_kind_of(const std::meta::info reflected) {
                                                   : sequence_kind::none;
 }
 
+// Probe the customization with ordinary C++ lookup. A malformed definition
+// must be diagnosable by SupportedValue without instantiating a converter.
+struct adapter_info {
+  bool present{};
+  std::meta::info wire{};
+  bool from_wire{};
+  bool to_wire{};
+};
+
+template <typename Type>
+inline constexpr adapter_info adapter_info_v = [] consteval {
+  using Adapter = adapter<Type>;
+  adapter_info result{};
+  if constexpr (requires { sizeof(Adapter); }) {
+    result.present = true;
+    if constexpr (requires { typename Adapter::wire_type; }) {
+      using Wire = typename Adapter::wire_type;
+      if constexpr (std::is_object_v<Wire> && !std::is_array_v<Wire> &&
+                    std::same_as<Wire, std::remove_cv_t<Wire>> &&
+                    requires { sizeof(Wire); }) {
+        result.wire = ^^Wire;
+        result.from_wire = requires(Wire&& wire) {
+          { Adapter::from_wire(std::move(wire)) } -> std::same_as<Result<Type>>;
+        };
+        result.to_wire = requires(const Type& value) {
+          { Adapter::to_wire(value) } -> std::same_as<Result<Wire>>;
+        };
+      }
+    }
+  }
+  return result;
+}();
+
+consteval adapter_info adapter_of(const std::meta::info type) {
+  return std::meta::extract<adapter_info>(
+      std::meta::substitute((^^adapter_info_v), {plain_type(type)}));
+}
+
 consteval value_kind template_kind_of(const std::meta::info type) {
   if (is_specialization_of(type, ^^std::optional)) {
     return value_kind::optional;
@@ -118,10 +166,14 @@ consteval value_kind template_kind_of(const std::meta::info type) {
   if (is_specialization_of(type, ^^std::variant)) {
     return value_kind::variant;
   }
-  if (std::meta::is_class_type(type) && is_complete_class(type) &&
-      std::meta::is_aggregate_type(type)) {
-    return has_annotation(type, ^^transparent_t) ? value_kind::transparent
-                                                 : value_kind::aggregate;
+  if (std::meta::is_class_type(type) && is_complete_class(type)) {
+    if (std::meta::is_aggregate_type(type)) {
+      return has_annotation(type, ^^transparent_t) ? value_kind::transparent
+                                                   : value_kind::aggregate;
+    }
+    if (adapter_of(type).present) {
+      return value_kind::adapted;
+    }
   }
   return value_kind::unsupported;
 }
@@ -498,8 +550,19 @@ consteval std::meta::info transparent_member_of(const std::meta::info type) {
 // Depth cap prevents infinite loops on malformed/cyclic transparent wrappers.
 consteval std::meta::info unwrap_transparent(const std::meta::info reflected) {
   auto type = plain_type(reflected);
-  for (std::size_t depth = 0; depth < 64 && kind_of(type) == value_kind::transparent;
-       ++depth) {
+  for (std::size_t depth = 0; depth < 64; ++depth) {
+    const auto kind = kind_of(type);
+    if (kind == value_kind::adapted) {
+      const auto wire = adapter_of(type).wire;
+      if (wire == std::meta::info{}) {
+        break;
+      }
+      type = plain_type(wire);
+      continue;
+    }
+    if (kind != value_kind::transparent) {
+      break;
+    }
     const auto member = transparent_member_of(type);
     if (member == std::meta::info{}) {
       break;
@@ -958,6 +1021,8 @@ private:
       }
       return low;
     }
+    case value_kind::adapted:
+      return visit_value(adapter_of(plain).wire);
     case value_kind::transparent: {
       const auto member = transparent_member_of(plain);
       check_scope(plain);
@@ -1011,7 +1076,10 @@ private:
 };
 
 consteval std::optional<schema_node> root_node(const std::meta::info type) {
-  const auto owned = owned_type(type);
+  auto owned = owned_type(type);
+  while (kind_of(owned) == value_kind::adapted) {
+    owned = owned_type(adapter_of(owned).wire);
+  }
   if (kind_of(owned) != value_kind::aggregate) {
     return std::nullopt;
   }

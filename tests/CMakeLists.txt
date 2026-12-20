@@ -139,6 +139,7 @@ set_tests_properties(
 find_package(Threads REQUIRED)
 add_executable(
   scrydantic_tests
+  codec/adapter_tests.cpp
   codec/alias_tests.cpp
   codec/codec_boundary_tests.cpp
   codec/codec_tests.cpp

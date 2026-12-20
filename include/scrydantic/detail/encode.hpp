@@ -399,6 +399,14 @@ bool write_value(encode_sink& sink, const Type& value, const std::size_t depth) 
     return write_map<Spelling>(sink, value, depth);
   } else if constexpr (kind == value_kind::variant) {
     return write_variant<Spelling>(sink, value, depth);
+  } else if constexpr (kind == value_kind::adapted) {
+    auto wire = adapter<Type>::to_wire(value);
+    if (!wire) {
+      auto& error = wire.error();
+      return sink.fail(error.message.empty() ? std::string{unexplained_rejection}
+                                             : std::move(error.message));
+    }
+    return write_value<typename adapter<Type>::wire_type, Spelling>(sink, *wire, depth);
   } else if constexpr (kind == value_kind::transparent) {
     constexpr std::meta::info member = transparent_member_of(^^Type);
     using Inner = std::remove_cvref_t<decltype(value.[:member:])>;
@@ -478,6 +486,9 @@ template <typename Type>
            std::visit(
                [&](const auto& item) { return references_output(item, output, depth); },
                value);
+  } else if constexpr (kind == value_kind::adapted) {
+    // A converter can read private state that aliases the destination.
+    return true;
   } else if constexpr (kind == value_kind::transparent) {
     return references_output(value.[:transparent_member_of(^^Type):], output, depth);
   } else {

@@ -495,6 +495,9 @@ consteval void append_schema(std::vector<char>& output, const std::meta::info re
     return append_enum_schema(output, type, std::move(keywords), in_sequence_items);
   case value_kind::optional:
     return append_optional_schema(output, type, member, value, references);
+  case value_kind::adapted:
+    return append_schema(output, adapter_of(type).wire, member, value, references,
+                         in_sequence_items);
   case value_kind::indirect:
     return append_schema(output, element_of(type), member, value, references,
                          in_sequence_items);

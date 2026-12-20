@@ -1,3 +1,4 @@
+#include "domain.hpp"
 #include "inventory.hpp"
 
 #include <cstdint>
@@ -64,4 +65,9 @@ HandBound wrapped_padded_from_b(const std::string_view arguments) {
 
 std::vector<scrydantic::BoundTool<>> bind_catalog_from_b() {
   return scrydantic::bind<^^echo_tools::count>();
+}
+
+scrydantic::Result<scrydantic::Json> catalog::write_id(const Id& id) {
+  static_assert(scrydantic::schema_v<Id> == scrydantic::schema_v<IdText>);
+  return scrydantic::encode_checked(id);
 }

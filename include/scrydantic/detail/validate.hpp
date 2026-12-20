@@ -139,6 +139,13 @@ bool validate_value([[maybe_unused]] const Type& value,
     return !value.has_value() || validate_value(*value, here, depth);
   } else if constexpr (kind == value_kind::indirect) {
     return value.valueless_after_move() || validate_value(*value, here, depth);
+  } else if constexpr (kind == value_kind::adapted) {
+    auto wire = adapter<Type>::to_wire(value);
+    if (!wire) {
+      here.reject(wire.error());
+      return false;
+    }
+    return validate_value(*wire, here, depth);
   } else if constexpr (kind == value_kind::transparent) {
     return validate_transparent(value, here, depth);
   } else if (depth == max_json_depth) {

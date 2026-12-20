@@ -817,6 +817,8 @@ consteval bool value_has_checks(const std::meta::info reflected,
                                 std::vector<std::meta::info>& visited) {
   const auto type = plain_type(reflected);
   switch (kind_of(type)) {
+  case value_kind::adapted:
+    return true; // Conversion to the representation is itself fallible.
   case value_kind::optional:
   case value_kind::indirect:
   case value_kind::sequence:

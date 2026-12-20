@@ -156,6 +156,14 @@ public:
     if (auto text = check_root(std::meta::type_of(parameter)); !text.empty()) {
       return text;
     }
+    const auto type = plain_type(std::meta::type_of(parameter));
+    if (kind_of(type) == value_kind::adapted &&
+        !std::meta::has_default_argument(parameter) &&
+        !std::meta::is_default_constructible_type(type)) {
+      return display(type) + " is not default-constructible for a synthesized tool "
+                             "argument; use an initialized member of an argument "
+                             "struct or supply a default argument";
+    }
     if (annotations.values.empty()) {
       return {};
     }
@@ -178,6 +186,7 @@ private:
   std::vector<std::meta::info> constructed_{};
   // Rejects transparent-only cycles (which lack an aggregate node for $defs).
   std::vector<std::meta::info> active_transparent_{};
+  std::vector<std::meta::info> active_adapters_{};
 
   [[nodiscard]] consteval bool decodes() const {
     return family_ != value_family::encodable;
@@ -187,6 +196,14 @@ private:
                               const std::string& path) {
     const auto type = plain_type(reflected);
     const auto kind = kind_of(type);
+    if (kind == value_kind::adapted) {
+      return check_adapter(type, path);
+    }
+    if (adapter_of(type).present) {
+      return problem(path, type,
+                     "has a scrydantic::adapter that conflicts with its "
+                     "built-in interpretation; adapt a non-aggregate class");
+    }
     if (kind == value_kind::unsupported) {
       return unsupported(reflected, path);
     }
@@ -393,6 +410,47 @@ private:
     return {};
   }
 
+  consteval std::string check_adapter(const std::meta::info type,
+                                      const std::string& path) const {
+    if (std::ranges::contains(active_adapters_, type)) {
+      return problem(path, type, "has a cyclic scrydantic::adapter wire_type");
+    }
+    for (const auto annotation : std::meta::annotations_of(type)) {
+      if (const auto name = own_annotation_name(annotation); !name.empty()) {
+        return problem(
+            path, type,
+            "carries " + name +
+                " on an adapted type; put schema annotations and constraints "
+                "on adapter::wire_type");
+      }
+    }
+    const auto info = adapter_of(type);
+    if (info.wire == std::meta::info{}) {
+      return problem(path, type, "needs a complete, unqualified adapter::wire_type");
+    }
+    if (!info.from_wire) {
+      return problem(path, type,
+                     "needs adapter::from_wire(wire_type) returning Result<T>");
+    }
+    if (!info.to_wire) {
+      return problem(path, type,
+                     "needs adapter::to_wire(const T&) returning Result<wire_type>");
+    }
+    if (decodes() && (!std::meta::is_move_constructible_type(type) ||
+                      !std::meta::is_move_assignable_type(type))) {
+      return problem(path, type, "must be move-constructible and move-assignable");
+    }
+    // Check the representation independently, even for encode-only callers.
+    // Its aggregates may be recursive, but a chain of conversions must end.
+    value_checker wire{value_family::supported};
+    wire.active_adapters_ = active_adapters_;
+    wire.active_adapters_.push_back(type);
+    if (auto reason = wire.check_root(info.wire); !reason.empty()) {
+      return problem(path, type, "has an invalid adapter::wire_type: " + reason);
+    }
+    return {};
+  }
+
   consteval std::string check_composite(const value_kind kind,
                                         const std::meta::info type,
                                         const std::string& path) {
@@ -439,7 +497,7 @@ private:
   }
 
   static consteval std::string_view null_problem(const std::meta::info element) {
-    if (kind_of(element) == value_kind::optional) {
+    if (kind_of(unwrap_transparent(element)) == value_kind::optional) {
       return "nests std::optional directly; one optional layer is the only "
              "nullable form";
     }
