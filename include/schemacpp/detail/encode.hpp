@@ -824,6 +824,21 @@ template <std::size_t Depth, typename Variant>
 }
 
 template <std::size_t Depth, typename Type>
+[[nodiscard]] std::size_t wrapped_size_hint(const Type& value) noexcept {
+  if constexpr (Depth < max_hint_depth) {
+    constexpr auto kind = kind_of(^^Type);
+    if constexpr (kind == value_kind::transparent) {
+      return size_hint<Depth + 1>(value.[:transparent_member_of(^^Type):]);
+    } else if constexpr (kind == value_kind::optional) {
+      return value.has_value() ? size_hint<Depth + 1>(*value) : 4U;
+    } else {
+      return value.valueless_after_move() ? 0U : size_hint<Depth + 1>(*value);
+    }
+  }
+  return 4U;
+}
+
+template <std::size_t Depth, typename Type>
 [[nodiscard]] std::size_t size_hint(const Type& value) noexcept {
   constexpr auto kind = kind_of(^^Type);
   if constexpr (kind == value_kind::aggregate) {
@@ -836,12 +851,9 @@ template <std::size_t Depth, typename Type>
     return value.size() + 2U;
   } else if constexpr (kind == value_kind::json) {
     return value.text.size();
-  } else if constexpr (kind == value_kind::transparent) {
-    return size_hint<Depth>(value.[:transparent_member_of(^^Type):]);
-  } else if constexpr (kind == value_kind::optional) {
-    return value.has_value() ? size_hint<Depth>(*value) : 4U;
-  } else if constexpr (kind == value_kind::indirect) {
-    return value.valueless_after_move() ? 0U : size_hint<Depth>(*value);
+  } else if constexpr (kind == value_kind::transparent ||
+                       kind == value_kind::optional || kind == value_kind::indirect) {
+    return wrapped_size_hint<Depth>(value);
   } else if constexpr (kind == value_kind::variant) {
     return variant_size_hint<Depth>(value);
   } else {
