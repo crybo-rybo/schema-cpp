@@ -819,6 +819,7 @@ template <typename Sequence>
   constexpr std::string_view reason =
       kind == sequence_kind::exact ? "must be an array of the declared fixed size"
                                    : "must be an array";
+  // Value-initialize arrays of std::indirect, whose default constructor is explicit.
   Sequence values = Sequence();
   if (view.kind() != JsonKind::array) {
     view = spelled_structure(view, here, JsonKind::array);

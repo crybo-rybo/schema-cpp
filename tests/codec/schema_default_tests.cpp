@@ -379,6 +379,17 @@ static_assert(scrydantic::schema_v<Session> ==
               R"("retries":{"type":"integer"}},)"
               R"("required":[],"type":"object"})");
 
+// Even an empty string sequence prevents constant evaluation on libstdc++ 16.
+struct Search {
+  std::inplace_vector<std::string, 10> keywords{};
+  int limit{3};
+};
+
+#if defined(_GLIBCXX_RELEASE) && _GLIBCXX_RELEASE == 16
+static_assert(default_of<Search>("keywords").empty());
+static_assert(default_of<Search>("limit").empty());
+#endif
+
 // The class is built as decoding builds it, by value-initialization, so a member
 // that `{}` cannot initialize, as std::indirect's explicit default constructor
 // does not let it, keeps no other member from having a default.
@@ -494,4 +505,9 @@ TEST_CASE("an absent member decodes to the default its schema states") {
   const auto session = scrydantic::decode<Session>("{}");
   REQUIRE(session);
   CHECK(session->id == "generated at run time");
+
+  const auto search = scrydantic::decode<Search>("{}");
+  REQUIRE(search);
+  CHECK(search->keywords.empty());
+  CHECK(search->limit == 3);
 }

@@ -84,7 +84,8 @@ consteval bool has_annotation(std::meta::info entity, std::meta::info what);
 
 enum class sequence_kind : std::uint8_t { none, dynamic, bounded, exact };
 
-consteval sequence_kind sequence_kind_of(const std::meta::info type) {
+consteval sequence_kind sequence_kind_of(const std::meta::info reflected) {
+  const auto type = plain_type(reflected);
   if (is_specialization_of(type, ^^std::vector)) {
     return sequence_kind::dynamic;
   }
