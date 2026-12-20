@@ -7,6 +7,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <meta>
 #include <optional>
@@ -231,17 +232,18 @@ template <typename Float>
 template <typename Enum>
 [[nodiscard]] bool read_enum_into(Enum& target, const json_node view,
                                   const decode_cursor& here) {
-  if (view.kind() != JsonKind::string) {
+  if (view.kind() != JsonKind::string) [[unlikely]] {
     here.report(IssueKind::wrong_type, "must be an enumerator name");
     return false;
   }
-  if (const auto value = find_enumerator<Enum>(*view.string())) {
+  if (const auto value = find_enumerator<Enum>(*view.string())) [[likely]] {
     target = *value;
     return true;
   }
-  here.report(IssueKind::unknown_enumerator,
-              std::string{"is not a declared enumerator; must be one of: "} +
-                  std::string{enumerator_names(^^Enum)});
+  static constexpr std::string_view reason =
+      static_string("is not a declared enumerator; must be one of: " +
+                    owned_text(enumerator_names(^^Enum)));
+  here.report(IssueKind::unknown_enumerator, reason);
   return false;
 }
 
@@ -336,10 +338,16 @@ using field_values =
     std::array<std::conditional_t<alias_count_v<Type> != 0, aliased_input, json_node>,
                field_layouts_v<Type>.size()>;
 
-inline void report_unknown_key(const std::string_view key, const decode_cursor& here) {
+[[gnu::cold, gnu::noinline]] inline void report_unknown_key(const std::string_view key,
+                                                            const decode_cursor& here) {
   std::string reason{"contains unknown member "};
   append_json_string(reason, key);
   here.report(IssueKind::unknown_member, reason, key);
+}
+
+[[gnu::cold, gnu::noinline]] inline void
+report_missing_member(const decode_cursor& parent, const std::string_view key) {
+  parent.member(key).report(IssueKind::missing_member, "is a required member");
 }
 
 // Keep the merge compact when one field has several spellings.
@@ -421,6 +429,37 @@ struct paired_keys {
   bool captured{true};
 };
 
+template <typename Type>
+void pair_declared(const json_node view, field_values<Type>& found, auto undeclared) {
+  if (view.kind() != JsonKind::object) [[unlikely]] {
+    return;
+  }
+  const std::size_t size = view.size();
+  std::size_t position = 0;
+  [[maybe_unused]] std::size_t slot = 0;
+  template for (constexpr field_layout field : field_layouts_v<Type>) {
+    for (; position < size; ++position) {
+      const std::string_view key = view.key_at(position);
+      if (key.size() == field.key_size &&
+          (field.key_size == 0 ||
+           std::memcmp(key.data(), field.key, field.key_size) == 0)) [[likely]] {
+        found[slot] = view.value_at(position);
+        ++position;
+        break;
+      }
+      const auto order = key <=> field.key_view();
+      if (std::is_gt(order)) {
+        break;
+      }
+      undeclared(key, position);
+    }
+    ++slot;
+  }
+  for (; position < size; ++position) {
+    undeclared(view.key_at(position), position);
+  }
+}
+
 // Linear merge of sorted object keys and the accepted input spellings.
 template <typename Type, bool Tagged>
 [[nodiscard]] paired_keys pair_members(const json_node view, const decode_cursor& here,
@@ -449,28 +488,7 @@ template <typename Type, bool Tagged>
       keys.valid = false;
     }
   } else {
-    const std::size_t size = view.size();
-    std::size_t position = 0;
-    [[maybe_unused]] std::size_t slot = 0;
-    template for (constexpr field_layout field : field_layouts_v<Type>) {
-      for (; position < size; ++position) {
-        const std::string_view key = view.key_at(position);
-        const auto order = key <=> field.key_view();
-        if (std::is_gt(order)) {
-          break;
-        }
-        if (std::is_eq(order)) {
-          found[slot] = view.value_at(position);
-          ++position;
-          break;
-        }
-        undeclared(key, position);
-      }
-      ++slot;
-    }
-    for (; position < size; ++position) {
-      undeclared(view.key_at(position), position);
-    }
+    pair_declared<Type>(view, found, undeclared);
   }
   return keys;
 }
@@ -637,19 +655,19 @@ read_member(Owner& object, const json_node found, const decode_cursor& parent,
                 field_layouts_v<Root>[field_position_v<Root, Member>].key_view()) {
   constexpr field_layout field = field_layouts_v<Root>[field_position_v<Root, Member>];
   using Value = std::remove_cv_t<typename[:value_type_of(Member):]>;
-  const decode_cursor here = parent.member(key);
   if (!found) {
     if constexpr (field.required) {
-      here.report(IssueKind::missing_member, "is a required member");
+      report_missing_member(parent, key);
       return false;
     } else {
-      if (parent.options().require_all_members) {
-        here.report(IssueKind::missing_member, "is a required member");
+      if (parent.options().require_all_members) [[unlikely]] {
+        report_missing_member(parent, key);
         return false;
       }
       return fallback_member<Root, Member>(object, parent, defaulted);
     }
   }
+  const decode_cursor here = parent.member(key);
   constexpr auto checks = input_checks(Member);
   constexpr bool fresh = field.required || field.omit_null;
   if constexpr (field.default_on_error) {
@@ -904,39 +922,39 @@ template <typename Variant>
   // Checks guarantee a single tag_key across tagged alternatives.
   static constexpr std::string_view key_of_tag =
       tag_key_of(kind_alternative_v<Variant, alternative_kind::object>);
-  static constexpr std::string_view tags = tag_names(^^Variant);
+  static constexpr std::string_view missing_reason = static_string(
+      "is a required member; must be one of: " + owned_text(tag_names(^^Variant)));
+  static constexpr std::string_view unknown_reason =
+      static_string("must be one of: " + owned_text(tag_names(^^Variant)));
   constexpr std::meta::info without_tag = default_alternative_of(^^Variant);
-  const decode_cursor tag = here.member(key_of_tag);
   const auto discriminator = view.find(key_of_tag);
   if (!discriminator) {
     if constexpr (without_tag != std::meta::info{}) {
       return read_alternative_into<Variant, without_tag>(target, view, here);
     } else {
-      tag.report(IssueKind::missing_tag,
-                 std::string{"is a required member; must be one of: "} +
-                     std::string{tags});
+      here.member(key_of_tag).report(IssueKind::missing_tag, missing_reason);
       return false;
     }
   }
 
-  const auto selected = discriminator.string();
-  // On small variants direct calls cost less than an indirect function call.
-  if constexpr (alternatives_v<Variant>.size() <= 16) {
-    template for (constexpr std::meta::info alternative : alternatives_v<Variant>) {
-      if constexpr (is_tagged_alternative(alternative)) {
-        if (selected == *tag_of(alternative)) {
-          return read_alternative_into<Variant, alternative>(target, view, here);
+  if (const auto selected = discriminator.string()) [[likely]] {
+    // On small variants direct calls cost less than an indirect function call.
+    if constexpr (alternatives_v<Variant>.size() <= 16) {
+      template for (constexpr std::meta::info alternative : alternatives_v<Variant>) {
+        if constexpr (is_tagged_alternative(alternative)) {
+          if (*selected == *tag_of(alternative)) {
+            return read_alternative_into<Variant, alternative>(target, view, here);
+          }
         }
       }
-    }
-  } else if (selected) {
-    static constexpr auto readers = tag_readers<Variant>();
-    if (const auto read = readers.find(*selected)) {
-      return (*read)(target, view, here);
+    } else {
+      static constexpr auto readers = tag_readers<Variant>();
+      if (const auto read = readers.find(*selected)) {
+        return (*read)(target, view, here);
+      }
     }
   }
-  tag.report(IssueKind::unknown_tag,
-             std::string{"must be one of: "} + std::string{tags});
+  here.member(key_of_tag).report(IssueKind::unknown_tag, unknown_reason);
   return false;
 }
 

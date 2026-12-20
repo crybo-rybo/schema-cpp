@@ -33,22 +33,26 @@ namespace schemacpp::detail {
 template <typename Type>
 [[nodiscard]] bool write_value(encode_sink& sink, const Type& value, std::size_t depth);
 
-[[nodiscard]] inline bool nested_too_deep(encode_sink& sink) {
-  return sink.fail("is an array or object nested more than " +
-                   std::to_string(max_json_depth) +
-                   " deep, so the value cannot be JSON");
+[[gnu::cold, gnu::noinline]] [[nodiscard]] inline bool
+nested_too_deep(encode_sink& sink) {
+  static constexpr std::string_view reason =
+      static_string("is an array or object nested more than " +
+                    decimal(max_json_depth) + " deep, so the value cannot be JSON");
+  return sink.fail(reason);
 }
 
-[[nodiscard]] inline bool not_utf8(encode_sink& sink) {
+[[gnu::cold, gnu::noinline]] [[nodiscard]] inline bool not_utf8(encode_sink& sink) {
   return sink.fail("the value holds a string that is not valid UTF-8, so it "
                    "cannot be JSON",
                    true);
 }
 
-[[nodiscard]] inline bool text_too_deep(encode_sink& sink) {
-  return sink.fail("the value nests arrays and objects more than " +
-                       std::to_string(max_json_depth) + " deep, so it cannot be JSON",
-                   true);
+[[gnu::cold, gnu::noinline]] [[nodiscard]] inline bool
+text_too_deep(encode_sink& sink) {
+  static constexpr std::string_view reason =
+      static_string("the value nests arrays and objects more than " +
+                    decimal(max_json_depth) + " deep, so it cannot be JSON");
+  return sink.fail(reason, true);
 }
 
 // True if std::to_chars text parses as a JSON integer (`-0` does not).
@@ -702,9 +706,9 @@ bool write_value(encode_sink& sink, const Type& value, const std::size_t depth) 
   } else if constexpr (kind == value_kind::adapted) {
     auto wire = adapter<Type>::to_wire(value);
     if (!wire) {
-      auto& error = wire.error();
-      return sink.fail(error.message.empty() ? std::string{unexplained_rejection}
-                                             : std::move(error.message));
+      const auto& error = wire.error();
+      return sink.fail(error.message.empty() ? unexplained_rejection
+                                             : std::string_view{error.message});
     }
     return write_value<typename adapter<Type>::wire_type>(sink, *wire, depth);
   } else if constexpr (kind == value_kind::transparent) {

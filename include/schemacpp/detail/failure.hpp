@@ -1,12 +1,15 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <iterator>
 #include <optional>
 #include <schemacpp/decode_options.hpp>
+#include <schemacpp/detail/json_string.hpp>
 #include <schemacpp/detail/json_text.hpp>
 #include <schemacpp/detail/json_value.hpp>
 #include <schemacpp/error.hpp>
@@ -41,37 +44,79 @@ struct encode_spelling {
   bool canonical_json{};
 };
 
+[[nodiscard]] inline bool is_path_identifier(const std::string_view key) noexcept {
+  const auto starts_word = [](const char character) {
+    return (character >= 'a' && character <= 'z') ||
+           (character >= 'A' && character <= 'Z') || character == '_';
+  };
+  const auto continues_word = [&starts_word](const char character) {
+    return starts_word(character) || (character >= '0' && character <= '9');
+  };
+  return !key.empty() && starts_word(key.front()) &&
+         std::ranges::all_of(key, continues_word);
+}
+
+inline void append_json_path(std::string& text,
+                             const std::span<const PathSegment> path) {
+  text.push_back('$');
+  for (const auto& segment : path) {
+    if (const auto* key = std::get_if<std::string>(&segment)) {
+      if (is_path_identifier(*key)) {
+        text.push_back('.');
+        text.append(*key);
+      } else {
+        text.push_back('[');
+        append_json_string(text, *key);
+        text.push_back(']');
+      }
+    } else {
+      text.push_back('[');
+      std::array<char, 24> buf;
+      const auto end = std::to_chars(buf.data(), buf.data() + buf.size(),
+                                     std::get<std::size_t>(segment));
+      text.append(buf.data(), end.ptr);
+      text.push_back(']');
+    }
+  }
+}
+
 // Writers share one error record and return a boolean on the hot path.
 struct encode_sink {
   std::string& output;
   encode_spelling spelling{};
   std::optional<encode_failure> failure{};
 
-  [[nodiscard]] bool fail(std::string reason, const bool whole = false) {
-    failure.emplace(encode_failure{.reason = std::move(reason), .whole = whole});
+  [[gnu::cold, gnu::noinline]] [[nodiscard]] bool fail(const std::string_view reason,
+                                                       const bool whole = false) {
+    failure.emplace(encode_failure{.reason = std::string{reason}, .whole = whole});
     return false;
   }
 
-  [[nodiscard]] bool at_member(const std::string_view key) {
+  [[gnu::cold, gnu::noinline]] [[nodiscard]] bool
+  at_member(const std::string_view key) {
     if (!failure->whole) {
       failure->path.emplace_back(std::in_place_type<std::string>, key);
     }
     return false;
   }
 
-  [[nodiscard]] bool at_element(const std::size_t index) {
+  [[gnu::cold, gnu::noinline]] [[nodiscard]] bool at_element(const std::size_t index) {
     if (!failure->whole) {
       failure->path.emplace_back(index);
     }
     return false;
   }
 
-  [[nodiscard]] Error error() && {
+  [[gnu::cold]] [[nodiscard]] Error error() && {
     if (failure->whole) {
       return Error{.message = std::move(failure->reason)};
     }
     std::ranges::reverse(failure->path);
-    return Error{.message = located(json_path(failure->path), failure->reason)};
+    std::string message{};
+    append_json_path(message, failure->path);
+    message.push_back(' ');
+    message.append(failure->reason);
+    return Error{.message = std::move(message)};
   }
 };
 
@@ -206,8 +251,9 @@ public:
     return kept.emplace_back(level, std::move(value)).value;
   }
 
-  void report(const IssueKind kind, const std::string_view reason,
-              const std::optional<std::string_view> unknown_key = {}) const {
+  [[gnu::cold, gnu::noinline]] void
+  report(const IssueKind kind, const std::string_view reason,
+         const std::optional<std::string_view> unknown_key = {}) const {
     if (admit(kind)) {
       report_->issues.push_back(
           Issue{.kind = kind,
@@ -226,7 +272,7 @@ public:
     }
   }
 
-  void reject(const Error& rejection) const {
+  [[gnu::cold, gnu::noinline]] void reject(const Error& rejection) const {
     if (!admit(IssueKind::failed_check)) {
       return;
     }
@@ -242,7 +288,7 @@ public:
         .kind = IssueKind::failed_check, .path = path(), .reason = std::string{model}});
   }
 
-  [[nodiscard]] std::unexpected<decode_failure>
+  [[gnu::cold]] [[nodiscard]] std::unexpected<decode_failure>
   fail(const IssueKind kind, const std::string_view reason) const {
     report(kind, reason);
     return std::unexpected(decode_failure::reported);
@@ -277,8 +323,10 @@ private:
            (options().require_all_members && kind == IssueKind::missing_member);
   }
 
-  [[nodiscard]] std::vector<PathSegment> path() const {
+  [[gnu::cold]] [[nodiscard]] std::vector<PathSegment> path() const {
+    const std::size_t n = depth();
     std::vector<PathSegment> segments{};
+    segments.reserve(n);
     for (const decode_cursor* cursor = this; cursor->parent_ != nullptr;
          cursor = cursor->parent_) {
       if (cursor->key_.data() != nullptr) {
@@ -303,9 +351,10 @@ enum class issue_text { model, host, result };
 
 // Host reasons follow issue order, including after recovery. Merge the two
 // lists as we write, keeping private reasons out of model responses.
-[[nodiscard]] inline std::string issue_lines(const decode_report& report,
-                                             const issue_text target) {
+[[gnu::cold]] [[nodiscard]] inline std::string issue_lines(const decode_report& report,
+                                                           const issue_text target) {
   std::string text{};
+  text.reserve(report.issues.size() * 48U + (report.stopped ? 64U : 0U));
   auto host = report.host_reasons.begin();
   for (std::size_t index = 0; index < report.issues.size(); ++index) {
     if (index != 0) {
@@ -317,7 +366,7 @@ enum class issue_text { model, host, result };
     } else if (issue.from_default) {
       text.append("default ");
     }
-    text.append(json_path(issue.path));
+    append_json_path(text, issue.path);
     text.push_back(' ');
     if (target != issue_text::model && host != report.host_reasons.end() &&
         host->first == index) {
@@ -328,8 +377,11 @@ enum class issue_text { model, host, result };
     }
   }
   if (report.stopped) {
-    text.append("\nfurther issues past the first " + std::to_string(max_issues) +
-                " were not reported");
+    text.append("\nfurther issues past the first ");
+    std::array<char, 24> buf;
+    const auto end = std::to_chars(buf.data(), buf.data() + buf.size(), max_issues);
+    text.append(buf.data(), end.ptr);
+    text.append(" were not reported");
   }
   return text;
 }

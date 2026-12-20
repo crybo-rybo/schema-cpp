@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -1078,15 +1079,19 @@ template <typename Enum>
 inline constexpr auto declared_enumerators_v =
     std::define_static_array(std::meta::enumerators_of(^^Enum));
 
-// Keep declaration order for schemas and diagnostics. Probe a half-full static table
-// using FNV-1a, then compare the actual names to resolve collisions. The longest
-// declared name bounds the work even on untrusted input.
+// Keep declaration order for schemas and diagnostics. Probe a power-of-2
+// static table using FNV-1a and `& mask`, then compare names to resolve
+// collisions. Min/max name length bounds work even on untrusted input.
 template <typename Value, std::size_t Capacity> struct name_lookup {
+  static constexpr std::size_t table_size = std::bit_ceil(Capacity * 2U + 1U);
+  static constexpr std::size_t mask = table_size - 1U;
+
   struct entry {
     std::string_view name{};
     std::optional<Value> value{};
   };
-  std::array<entry, Capacity * 2 + 1> entries{};
+  std::array<entry, table_size> entries{};
+  std::size_t shortest{std::numeric_limits<std::size_t>::max()};
   std::size_t longest{};
 
   [[nodiscard]] constexpr std::size_t slot(const std::string_view key) const noexcept {
@@ -1094,21 +1099,22 @@ template <typename Value, std::size_t Capacity> struct name_lookup {
     for (const char ch : key) {
       hash = (hash ^ static_cast<unsigned char>(ch)) * 16777619U;
     }
-    auto i = hash % entries.size();
+    auto i = static_cast<std::size_t>(hash) & mask;
     while (entries[i].value && entries[i].name != key) {
-      i = (i + 1) % entries.size();
+      i = (i + 1U) & mask;
     }
     return i;
   }
 
   consteval void insert(const std::string_view key, Value value) {
+    shortest = std::min(shortest, key.size());
     longest = std::max(longest, key.size());
     entries[slot(key)] = {.name = key, .value = value};
   }
 
   [[nodiscard]] constexpr std::optional<Value>
   find(const std::string_view key) const noexcept {
-    if (key.size() > longest) {
+    if (key.size() < shortest || key.size() > longest) {
       return std::nullopt;
     }
     return entries[slot(key)].value;
@@ -1118,14 +1124,25 @@ template <typename Value, std::size_t Capacity> struct name_lookup {
 template <typename Enum>
 [[nodiscard]] constexpr std::optional<Enum>
 find_enumerator(const std::string_view name) noexcept {
-  static constexpr auto names = [] consteval {
-    name_lookup<Enum, declared_enumerators_v<Enum>.size()> index{};
+  if constexpr (declared_enumerators_v<Enum>.size() <= 4U) {
     template for (constexpr std::meta::info enumerator : declared_enumerators_v<Enum>) {
-      index.insert(json_name_of(enumerator), [:enumerator:]);
+      constexpr std::string_view json_name = json_name_of(enumerator);
+      if (name == json_name) {
+        return [:enumerator:];
+      }
     }
-    return index;
-  }();
-  return names.find(name);
+    return std::nullopt;
+  } else {
+    static constexpr auto names = [] consteval {
+      name_lookup<Enum, declared_enumerators_v<Enum>.size()> index{};
+      template for (constexpr std::meta::info enumerator :
+                    declared_enumerators_v<Enum>) {
+        index.insert(json_name_of(enumerator), [:enumerator:]);
+      }
+      return index;
+    }();
+    return names.find(name);
+  }
 }
 
 consteval std::string_view quoted(std::string_view text);
