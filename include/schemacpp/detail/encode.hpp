@@ -296,17 +296,38 @@ template <typename RawJson>
   return sink.fail("is not valid JSON");
 }
 
-// Each mandatory key requires quotes, a colon, at least one byte of value
-// and a separator (the first separator is the opening brace). Stop at one
-// level so recursive models have a finite, cheap lower bound.
+consteval std::size_t minimum_field_value_size(const std::meta::info type) {
+  const auto kind = kind_of(type);
+  if (kind == value_kind::floating) {
+    return 14U;
+  }
+  if (kind == value_kind::integer) {
+    return std::meta::size_of(type) >= 8U ? 9U : 4U;
+  }
+  if (kind == value_kind::boolean) {
+    return 5U;
+  }
+  if (kind == value_kind::enumeration) {
+    return 8U;
+  }
+  if (kind == value_kind::string || kind == value_kind::string_view ||
+      kind == value_kind::json) {
+    return 2U;
+  }
+  return 4U;
+}
+
+// Each mandatory key requires quotes, a colon, a separator (or opening brace),
+// and its value estimate. Stop at one level so recursive models stay finite.
 template <typename Type> consteval std::size_t minimum_object_size() {
   std::size_t bytes = 0;
   for (const auto& field : field_layouts_v<Type>) {
     if (!field.omit_null) {
-      bytes += field.key_size + 5;
+      bytes +=
+          field.key_size + 4U + minimum_field_value_size(value_type_of(field.member));
     }
   }
-  return bytes == 0 ? 2 : bytes + 1;
+  return bytes == 0 ? 2U : bytes + 1U;
 }
 
 [[nodiscard]] inline bool duplicate_set_item(encode_sink& sink, std::size_t index) {
@@ -352,20 +373,10 @@ inline void reserve_extra(std::string& output, const std::size_t extra) {
 }
 
 template <typename Type> consteval std::size_t minimum_value_size() {
-  constexpr auto kind = kind_of(^^Type);
-  if constexpr (kind == value_kind::aggregate) {
+  if constexpr (kind_of(^^Type) == value_kind::aggregate) {
     return minimum_object_size<Type>();
-  } else if constexpr (kind == value_kind::floating) {
-    return 8;
-  } else if constexpr (kind == value_kind::boolean) {
-    return 4;
-  } else if constexpr (kind == value_kind::string || kind == value_kind::string_view ||
-                       kind == value_kind::enumeration) {
-    return 4;
-  } else if constexpr (kind == value_kind::variant) {
-    return 4;
   } else {
-    return 2;
+    return minimum_field_value_size(^^Type);
   }
 }
 
@@ -461,8 +472,10 @@ template <typename Sequence>
     using Item = typename Sequence::value_type;
     constexpr std::size_t stride = minimum_value_size<Item>() + 1U;
     const std::size_t n = value.size();
-    if (n > 0 && n <= (sink.output.max_size() - sink.output.size() - 1U) / stride) {
-      reserve_extra(sink.output, n * stride + 1U);
+    const std::size_t tail = depth + 2U;
+    const std::size_t avail = sink.output.max_size() - sink.output.size();
+    if (n > 0 && avail > tail && n <= (avail - tail) / stride) {
+      reserve_extra(sink.output, n * stride + tail);
     }
   }
   sink.output.push_back('[');
@@ -507,8 +520,10 @@ template <typename Map>
   }
   constexpr std::size_t stride = minimum_value_size<typename Map::mapped_type>() + 6U;
   const std::size_t n = value.size();
-  if (n > 0 && n <= (sink.output.max_size() - sink.output.size() - 2U) / stride) {
-    reserve_extra(sink.output, n * stride + 2U);
+  const std::size_t tail = depth + 2U;
+  const std::size_t avail = sink.output.max_size() - sink.output.size();
+  if (n > 0 && avail > tail && n <= (avail - tail) / stride) {
+    reserve_extra(sink.output, n * stride + tail);
   }
   return append_map_entries(sink.output, value, write_entry(sink, depth));
 }
@@ -688,6 +703,152 @@ template <typename Type>
   }
 }
 
+template <std::size_t Depth = 0, typename Type>
+[[nodiscard]] std::size_t size_hint(const Type& value) noexcept;
+
+inline constexpr std::size_t max_hint_depth = 4U;
+
+consteval bool has_variable_size_hint(const value_kind kind) {
+  return kind != value_kind::boolean && kind != value_kind::integer &&
+         kind != value_kind::floating && kind != value_kind::enumeration &&
+         kind != value_kind::literal && kind != value_kind::adapted;
+}
+
+template <std::size_t Depth, typename Sequence>
+[[nodiscard]] std::size_t sequence_size_hint(const Sequence& value) noexcept {
+  using Item = typename Sequence::value_type;
+  const std::size_t n = value.size();
+  if (n == 0) {
+    return 2U;
+  }
+  constexpr bool variable_item = has_variable_size_hint(kind_of(^^Item));
+  if constexpr (Depth < max_hint_depth && variable_item) {
+    if (n <= 4U) {
+      std::size_t total = 2U;
+      for (const auto& item : value) {
+        total += size_hint<Depth + 1>(item) + 1U;
+      }
+      return total;
+    }
+  }
+  std::size_t elem = minimum_value_size<Item>();
+  if constexpr (Depth < max_hint_depth && variable_item) {
+    std::size_t sample = size_hint<Depth + 1>(*std::ranges::begin(value));
+    if constexpr (requires { value[0]; }) {
+      const std::size_t s1 = size_hint<Depth + 1>(value[1]);
+      const std::size_t s_last = size_hint<Depth + 1>(value[n - 1U]);
+      const std::size_t avg = (sample + s1 + s_last + 2U) / 3U;
+      sample = avg + (avg >> 4U);
+    } else {
+      sample += sample >> 3U;
+    }
+    elem = std::max(elem, sample);
+  }
+  const std::size_t stride = elem + 1U;
+  constexpr std::size_t max_hint = std::size_t{1} << 28;
+  return n <= max_hint / stride ? n * stride + 2U : 0U;
+}
+
+template <std::size_t Depth, bool OmitNull, std::size_t KeySize, typename Member>
+[[nodiscard]] std::size_t member_size_hint(const Member& member) noexcept {
+  constexpr auto mkind = kind_of(^^Member);
+  if constexpr (mkind == value_kind::string || mkind == value_kind::string_view) {
+    return member.size();
+  } else if constexpr (mkind == value_kind::json) {
+    return member.text.size();
+  } else if constexpr (Depth < max_hint_depth) {
+    if constexpr (mkind == value_kind::optional) {
+      return member.has_value()
+                 ? (OmitNull ? KeySize + 4U : 0U) + size_hint<Depth + 1>(*member)
+                 : 0U;
+    } else if constexpr (mkind == value_kind::indirect) {
+      return member.valueless_after_move() ? 0U : size_hint<Depth + 1>(*member);
+    } else if constexpr (mkind == value_kind::aggregate ||
+                         mkind == value_kind::sequence || mkind == value_kind::map ||
+                         mkind == value_kind::transparent ||
+                         mkind == value_kind::variant) {
+      return size_hint<Depth + 1>(member);
+    }
+  }
+  return 0U;
+}
+
+template <std::size_t Depth, typename Type>
+[[nodiscard]] std::size_t aggregate_size_hint(const Type& value) noexcept {
+  std::size_t bytes = minimum_object_size<Type>();
+  template for (constexpr field_layout field : field_layouts_v<Type>) {
+    const auto& owner = declaring_object<field.path, field.depth>(value);
+    bytes += member_size_hint<Depth, field.omit_null, field.key_size>(
+        owner.[:field.member:]);
+  }
+  return bytes;
+}
+
+template <std::size_t Depth, typename Map>
+[[nodiscard]] std::size_t map_size_hint(const Map& value) noexcept {
+  const std::size_t n = value.size();
+  if (n == 0) {
+    return 2U;
+  }
+  std::size_t elem = minimum_value_size<typename Map::mapped_type>() + 8U;
+  if constexpr (Depth < max_hint_depth) {
+    const auto& [key, mapped] = *value.begin();
+    const std::size_t sample = key.size() + 4U + size_hint<Depth + 1>(mapped);
+    elem = std::max(elem, sample + (sample >> 3U));
+  }
+  constexpr std::size_t max_hint = std::size_t{1} << 28;
+  return n <= max_hint / elem ? n * elem + 2U : 0U;
+}
+
+template <std::size_t Depth, typename Variant>
+[[nodiscard]] std::size_t variant_size_hint(const Variant& value) noexcept {
+  if constexpr (Depth <= max_hint_depth) {
+    if (value.valueless_by_exception()) {
+      return 0U;
+    }
+    return std::visit(
+        []<typename Alt>(const Alt& alt) noexcept -> std::size_t {
+          if constexpr (std::same_as<Alt, std::monostate>) {
+            return 4U;
+          } else {
+            std::size_t bytes = size_hint<Depth + 1>(alt);
+            if constexpr (is_tagged_alternative(^^Alt)) {
+              bytes += tag_key_of(^^Alt).size() + tag_of(^^Alt)->size() + 6U;
+            }
+            return bytes;
+          }
+        },
+        value);
+  }
+  return 4U;
+}
+
+template <std::size_t Depth, typename Type>
+[[nodiscard]] std::size_t size_hint(const Type& value) noexcept {
+  constexpr auto kind = kind_of(^^Type);
+  if constexpr (kind == value_kind::aggregate) {
+    return aggregate_size_hint<Depth>(value);
+  } else if constexpr (kind == value_kind::sequence) {
+    return sequence_size_hint<Depth>(value);
+  } else if constexpr (kind == value_kind::map) {
+    return map_size_hint<Depth>(value);
+  } else if constexpr (kind == value_kind::string || kind == value_kind::string_view) {
+    return value.size() + 2U;
+  } else if constexpr (kind == value_kind::json) {
+    return value.text.size();
+  } else if constexpr (kind == value_kind::transparent) {
+    return size_hint<Depth>(value.[:transparent_member_of(^^Type):]);
+  } else if constexpr (kind == value_kind::optional) {
+    return value.has_value() ? size_hint<Depth>(*value) : 4U;
+  } else if constexpr (kind == value_kind::indirect) {
+    return value.valueless_after_move() ? 0U : size_hint<Depth>(*value);
+  } else if constexpr (kind == value_kind::variant) {
+    return variant_size_hint<Depth>(value);
+  } else {
+    return minimum_value_size<Type>();
+  }
+}
+
 template <typename Type>
 bool write_value(encode_sink& sink, const Type& value, const std::size_t depth) {
   constexpr auto kind = kind_of(^^Type);
@@ -710,7 +871,12 @@ bool write_value(encode_sink& sink, const Type& value, const std::size_t depth) 
       return sink.fail(error.message.empty() ? unexplained_rejection
                                              : std::string_view{error.message});
     }
-    return write_value<typename adapter<Type>::wire_type>(sink, *wire, depth);
+    using Wire = typename adapter<Type>::wire_type;
+    if (const std::size_t hint = size_hint<0>(*wire); hint > 0) {
+      const std::size_t remaining = sink.output.capacity() - sink.output.size();
+      reserve_extra(sink.output, hint + std::max(remaining, depth + 2U));
+    }
+    return write_value<Wire>(sink, *wire, depth);
   } else if constexpr (kind == value_kind::transparent) {
     constexpr std::meta::info member = transparent_member_of(^^Type);
     using Inner = std::remove_cvref_t<decltype(value.[:member:])>;
@@ -720,39 +886,13 @@ bool write_value(encode_sink& sink, const Type& value, const std::size_t depth) 
   }
 }
 
-template <typename Type>
-[[nodiscard]] std::size_t initial_reserve_hint(const Type& value) noexcept {
-  constexpr auto kind = kind_of(^^Type);
-  if constexpr (kind == value_kind::aggregate) {
-    std::size_t bytes = minimum_object_size<Type>();
-    template for (constexpr field_layout field : field_layouts_v<Type>) {
-      const auto& owner = declaring_object<field.path, field.depth>(value);
-      const auto& member = owner.[:field.member:];
-      using Member = std::remove_cvref_t<decltype(member)>;
-      if constexpr (kind_of(^^Member) == value_kind::string ||
-                    kind_of(^^Member) == value_kind::string_view) {
-        bytes += member.size();
-      } else if constexpr (kind_of(^^Member) == value_kind::json) {
-        bytes += member.text.size();
-      }
-    }
-    return bytes;
-  } else if constexpr (kind == value_kind::string || kind == value_kind::string_view) {
-    return value.size() + 2U;
-  } else if constexpr (kind == value_kind::json) {
-    return value.text.size();
-  } else {
-    return 0;
-  }
-}
-
 // `Type` is cv/ref-stripped for value writers; failures are host-only.
 template <typename Type>
 [[nodiscard]] Result<Json> encode_value(const Type& value,
                                         const encode_spelling spelling = {}) {
   using Value = std::remove_cvref_t<Type>;
   std::string output{};
-  if (const std::size_t hint = initial_reserve_hint(value); hint > 0) {
+  if (const std::size_t hint = size_hint<0>(value); hint > 0) {
     reserve_extra(output, hint);
   }
   encode_sink sink{.output = output, .spelling = spelling};
@@ -981,7 +1121,7 @@ template <typename Type>
   }
 
   const auto start = output.size();
-  if (const std::size_t hint = initial_reserve_hint(value); hint > 0) {
+  if (const std::size_t hint = size_hint<0>(value); hint > 0) {
     reserve_extra(output, hint);
   }
   encode_sink sink{.output = output, .spelling = spelling};
