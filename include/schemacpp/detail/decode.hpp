@@ -669,7 +669,7 @@ read_member(Owner& object, const json_node found, const decode_cursor& parent,
   }
   const decode_cursor here = parent.member(key);
   constexpr auto checks = input_checks(Member);
-  constexpr bool fresh = field.required || field.omit_null;
+  constexpr bool fresh = field.depth == 0 && (field.required || field.omit_null);
   if constexpr (field.default_on_error) {
     const auto outcome = here.try_member([&] {
       return read_member_value<checks, Value, true, fresh>(object.[:Member:], found,
