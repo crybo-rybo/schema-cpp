@@ -66,6 +66,9 @@ public:
   // Source slice from parsed input, or "null" when default-constructed.
   [[nodiscard]] std::string_view source() const noexcept;
 
+  // First repeated key in a preorder walk of this subtree.
+  [[nodiscard]] std::optional<json_parse_error> duplicate_error() const;
+
 private:
   friend class Builder;
 
@@ -79,8 +82,12 @@ private:
     const Member* members;
   };
 
-  // Low byte of meta_ holds JsonKind; upper 56 bits hold length or count.
+  // The low byte holds JsonKind and a flag for objects with repeated keys.
+  // The upper 56 bits hold length or count.
   static constexpr unsigned int kind_bits = 8;
+  static constexpr std::uint64_t duplicate_bit = 0x80U;
+
+  [[nodiscard]] const Member* repeated_key() const noexcept;
 
   constexpr Value(const JsonKind kind, const std::size_t size,
                   const Payload payload) noexcept

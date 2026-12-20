@@ -302,6 +302,63 @@ TEST_CASE("JSON input positions agree across parse, decode and bound tools") {
   }
 }
 
+TEST_CASE("typed inputs can reject duplicates in text or a previously parsed view") {
+  constexpr scrydantic::DecodeOptions unique{.coerce_structures = true,
+                                             .reject_duplicate_keys = true};
+  int calls = 0;
+  const auto tool = scrydantic::make_tool<Point>(
+      "mark", "Mark a point",
+      [&](Point point) {
+        ++calls;
+        return point.x;
+      },
+      unique);
+  const auto raw = json("  "
+                        R"({"x":1,"y":3,"\u0078":2})");
+  const auto view = JsonView::parse(raw).value();
+  const auto plain = scrydantic::decode<Point>(view);
+  REQUIRE(plain);
+  CHECK(plain->x == 2);
+  const auto check = [](const auto& result) {
+    REQUIRE_FALSE(result);
+    CHECK(result.error().location == scrydantic::JsonLocation{15, 1, 16});
+    REQUIRE(result.error().issues.size() == 1);
+    CHECK(result.error().issues.front().kind == scrydantic::IssueKind::invalid_json);
+    CHECK(result.error().issues.front().path.empty());
+    CHECK(result.error().model_message.contains(R"(duplicate key "x")"));
+  };
+  check(scrydantic::decode<Point>(raw.text, unique));
+  check(scrydantic::decode<Point>(raw, unique));
+  check(scrydantic::decode<Json>(view, unique));
+  check(tool.invoke(raw.text));
+  check(tool.invoke(raw));
+  check(tool.invoke(view));
+  const auto coerced = tool.invoke(scrydantic::escape_json_string(raw.text));
+  REQUIRE_FALSE(coerced);
+  CHECK(coerced.error().stage == scrydantic::ErrorStage::arguments);
+  CHECK_FALSE(coerced.error().location);
+  CHECK(calls == 0);
+}
+
+TEST_CASE("only the selected subtree must have unique keys") {
+  const auto tally = std::make_shared<Tally>();
+  const auto tools = scrydantic::bind(tally, {.reject_duplicate_keys = true});
+  const auto& add = named(tools, "add");
+  const auto invalid = arguments_of(request_with(R"({"by":5,"by":7})"));
+  const auto rejected = add.invoke(invalid);
+  REQUIRE_FALSE(rejected);
+  CHECK(rejected.error().stage == scrydantic::ErrorStage::arguments);
+  REQUIRE(rejected.error().location);
+  CHECK(rejected.error().location->offset ==
+        request_with(R"({"by":5,"by":7})").rfind(R"("by")"));
+  CHECK_FALSE(add.invoke(R"({"by":5,"by":7})"));
+  const auto valid =
+      arguments_of(R"({"other":{"x":1,"x":2},"call":{"arguments":{"by":3}}})");
+  const auto result = add.invoke(valid);
+  REQUIRE(result);
+  CHECK(result->text == "3");
+}
+
 TEST_CASE("errors without a source position leave it absent") {
   struct Positive {
     [[= scrydantic::range{.min = 1}]] int count;

@@ -39,18 +39,24 @@ detail::json_node::parse(const std::string_view text) {
   return JsonView{std::shared_ptr<const void>{std::move(owner), root}};
 }
 
-Result<JsonView> JsonView::parse(const std::string_view text) {
-  return detail::json_node::parse(text).transform_error(
-      [](const detail::json_parse_error& error) {
-        auto message = "JSON text is not valid: " + error.description;
-        return Error{.message = message,
-                     .model_message = std::move(message),
-                     .location = error.location};
-      });
+Result<JsonView> JsonView::parse(const std::string_view text,
+                                 const JsonParseOptions options) {
+  auto parsed = detail::json_node::parse(text);
+  if (parsed && options.reject_duplicate_keys) {
+    if (auto error = detail::json_node{*parsed}.duplicate_error()) {
+      parsed = std::unexpected(std::move(*error));
+    }
+  }
+  return std::move(parsed).transform_error([](const detail::json_parse_error& error) {
+    auto message = "JSON text is not valid: " + error.description;
+    return Error{.message = message,
+                 .model_message = std::move(message),
+                 .location = error.location};
+  });
 }
 
-Result<JsonView> JsonView::parse(const Json& json) {
-  return parse(std::string_view{json.text});
+Result<JsonView> JsonView::parse(const Json& json, const JsonParseOptions options) {
+  return parse(std::string_view{json.text}, options);
 }
 
 JsonKind JsonView::kind() const noexcept {
@@ -164,6 +170,10 @@ json_node::json_node(const JsonView& view) noexcept
     : value_{view.value_ ? view.value_.get() : &null_value} {}
 
 JsonKind json_node::kind() const noexcept { return node(value_)->kind(); }
+
+std::optional<json_parse_error> json_node::duplicate_error() const {
+  return node(value_)->duplicate_error();
+}
 
 std::optional<bool> json_node::boolean() const noexcept {
   return node(value_)->boolean();

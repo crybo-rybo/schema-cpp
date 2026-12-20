@@ -803,6 +803,37 @@ TEST_CASE("coerce_structures reads a map from a string that spells an object") {
   CHECK(strict.error().model_message == "$ must be an object");
 }
 
+TEST_CASE("duplicate rejection applies when a string becomes a structure") {
+  constexpr DecodeOptions unique{.coerce_structures = true,
+                                 .reject_duplicate_keys = true};
+  using Counts = std::map<std::string, int>;
+  using Alternative = std::variant<int, Counts>;
+  const auto text = quoted(R"({"count":0,"\u0063ount":2})");
+  const auto accepted = scrydantic::decode<Counts>(text, structures);
+  REQUIRE(accepted);
+  CHECK(accepted->at("count") == 2);
+  const auto check = [](const auto& result) {
+    REQUIRE_FALSE(result);
+    CHECK_FALSE(result.error().location);
+    REQUIRE(result.error().issues.size() == 1);
+    CHECK(result.error().issues.front().kind == scrydantic::IssueKind::invalid_json);
+    CHECK(result.error().message.contains(R"(duplicate key "count")"));
+  };
+  check(scrydantic::decode<Counts>(text, unique));
+  check(scrydantic::decode<Alternative>(text, unique));
+  check(scrydantic::decode<std::vector<Counts>>(quoted(R"([{"count":0,"count":1}])"),
+                                                unique));
+  CHECK(scrydantic::decode<std::string>(text, unique));
+
+  struct Request {
+    [[= scrydantic::default_on_error]] Counts data{};
+  };
+  const auto recovered =
+      scrydantic::decode<Request>(R"({"data":)" + text + "}", unique);
+  check(recovered);
+  CHECK(scrydantic::json_path(recovered.error().issues.front().path) == "$.data");
+}
+
 TEST_CASE("a Json member inside a coerced structure keeps its source text") {
   constexpr std::string_view inner =
       R"({"raw": { "z" : 1.50 , "a" : 123456789012345678901234567890 } })";

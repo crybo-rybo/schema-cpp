@@ -47,6 +47,9 @@ public:
   [[nodiscard]] static std::expected<JsonView, json_parse_error>
   parse(std::string_view text);
 
+  /// Check this subtree, with positions relative to the original document.
+  [[nodiscard]] std::optional<json_parse_error> duplicate_error() const;
+
   // Default-constructed view yields null.
   explicit json_node(const JsonView& view) noexcept;
 

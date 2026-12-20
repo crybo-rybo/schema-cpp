@@ -206,6 +206,17 @@ void check_quoting(const std::string_view input) {
   }
 }
 
+void check_duplicates(const json::Value& original, const json::Value& compacted,
+                      const std::string_view input) {
+  const auto duplicate = original.duplicate_error();
+  if (duplicate.has_value() != compacted.duplicate_error().has_value()) {
+    fail("compaction changed duplicate key detection", input);
+  }
+  if (duplicate && input.substr(duplicate->location.offset, 1) != "\"") {
+    fail("duplicate key location does not point to a quote", input);
+  }
+}
+
 // The canonical text of `document` nests exactly as deep as it does: it stands
 // inside as many open containers as that leaves room for, and no more.
 void check_depth(const json::Value& document, const std::string_view input) {
@@ -252,13 +263,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
   if (!reparsed_compact || !same_tree(*parsed, *reparsed_compact)) {
     fail("compacted text describes a different tree", input);
   }
+  check_duplicates(*parsed, *reparsed_compact, input);
   if (scrydantic::compact_json(*compacted) != compacted) {
     fail("compaction is not idempotent", input);
   }
 
   const auto canonical = json::write(*parsed);
   const auto reparsed = json::parse(canonical);
-  if (!reparsed || !json::validate(canonical)) {
+  if (!reparsed || !json::validate(canonical) || reparsed->duplicate_error()) {
     fail("canonical text does not parse", input);
   }
   if (!same_tree(*parsed, *reparsed)) {

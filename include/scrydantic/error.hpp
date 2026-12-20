@@ -15,7 +15,7 @@ namespace scrydantic {
 
 /// Classification of a decode Issue.
 enum class IssueKind : std::uint8_t {
-  /// Input text is not valid JSON (always at `$`, reason from JsonView::parse()).
+  /// Rejected JSON input. The path identifies the root or a coerced string.
   invalid_json,
   wrong_type,
   out_of_range,

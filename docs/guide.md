@@ -883,6 +883,37 @@ while decoding a parsed view have no input position. A malformed structure
 inside a coerced string produces a type issue at the string's path and leaves
 the outer location empty.
 
+**Duplicate keys.** By default the last occurrence of a key wins. To reject
+repetitions, enable `reject_duplicate_keys` on `JsonParseOptions` for direct
+parsing, or on `DecodeOptions` for decoding and typed tool arguments.
+
+```cpp
+constexpr auto text = R"({"degrees":0,"\u0064egrees":3})";
+auto parsed = scrydantic::JsonView::parse(text, {.reject_duplicate_keys = true});
+auto decoded = scrydantic::decode<Reading>(text, {.reject_duplicate_keys = true});
+```
+
+Both calls reject the second `"degrees"`. Names are compared after unescaping
+within each object, including objects nested in arrays and raw `Json` fields.
+Distinct aliases are separate names. Syntax errors take precedence. The check
+visits each object before its children, following sorted keys and array order.
+In the first offending object the diagnostic names the first key to repeat in
+source order and points to the opening quote of that second occurrence.
+
+The same policy works with `Json`, text and previously parsed views. A view
+retains evidence of repeated keys, so only its subtree needs checking and no
+text is reparsed. Positions count from the original document. Passing
+`view.to_json()` instead produces fresh canonical text with unique keys and
+loses that evidence. `view.source()` retains the original spellings.
+
+`decode`, `bind`, `bind_handler` and `make_tool` report an `invalid_json`
+issue at the root before a typed handler can run. A host passing arguments
+directly to a custom raw handler can check them with `JsonView::parse` first.
+With `coerce_structures`, the same check applies when a string becomes an
+array or object. Such an issue points to the string's path, gives the position
+within the decoded string in its message, and leaves `error.location` empty.
+`default_on_error` cannot suppress a duplicate rejection.
+
 **Decoding text-only sources.** Some sources carry every value as text: the
 variables of a URL, the fields of a form, environment variables, command-line
 arguments. Others send a nested value as JSON text inside a string. Strict
@@ -1762,9 +1793,10 @@ result, see [For library authors](#for-library-authors).
 - `compact_json(text)` returns `text` without the whitespace between its
   tokens, keeping key order, duplicate members, string escapes, and number
   spellings as written, or `std::nullopt` when `text` is not exactly one JSON
-  value. It is `constexpr` and accepts the same inputs as `JsonView::parse` and
+  value. It is `constexpr` and accepts the same inputs as default parsing and
   `is_valid_json`.
-- `is_valid_json(text)` checks text without building a document.
+- `is_valid_json(text)` checks text without allocating or building a document.
+  It and `compact_json` check the JSON grammar and accept repeated keys.
 - `escape_json_string(text)` and `format_json_number(value)` spell a string or
   a number exactly as the encoder does, for JSON built by hand.
 

@@ -58,8 +58,12 @@ public:
     return {JsonKind::array, data.size(), {.elements = data.data()}};
   }
 
-  [[nodiscard]] static Value make(const Object data) noexcept {
-    return {JsonKind::object, data.size(), {.members = data.data()}};
+  [[nodiscard]] static Value make(const Object data, const bool repeated) noexcept {
+    Value object{JsonKind::object, data.size(), {.members = data.data()}};
+    if (repeated) {
+      object.meta_ |= Value::duplicate_bit;
+    }
+    return object;
   }
 
   static void set_source(Value& value, const std::string_view source) noexcept {
@@ -235,12 +239,25 @@ void append_utf8(std::string& output, const std::uint32_t code_point) {
                                     }) == members.end();
 }
 
+// Between two values in source order, the first quote opens the latter key.
+// Keep only its decoded name and a slice ending there, even for escaped keys.
+[[nodiscard]] Member repeated_key(const std::span<const Member> members,
+                                  const std::size_t index, const char* const begin) {
+  const std::string_view gap{members[index - 1].value.source().end(),
+                             members[index].value.source().begin()};
+  const std::string_view prefix{begin, gap.data() + gap.find('"')};
+  Member diagnostic{.key = members[index].key};
+  Builder::set_source(diagnostic.value, prefix);
+  return diagnostic;
+}
+
 // Copies members sorted by key (last occurrence wins for duplicates); sorts indices
 // to preserve document order stability without moving Member structs.
-[[nodiscard]] Object stored_object(Arena& arena, const std::span<const Member> members,
-                                   std::vector<std::size_t>& order) {
+[[nodiscard]] Value stored_object(Arena& arena, const std::span<const Member> members,
+                                  std::vector<std::size_t>& order,
+                                  const char* const begin) {
   if (in_key_order(members)) {
-    return stored_contents(arena, members);
+    return Builder::make(stored_contents(arena, members), false);
   }
   order.resize(members.size());
   for (std::size_t position = 0; position < order.size(); ++position) {
@@ -250,19 +267,26 @@ void append_utf8(std::string& output, const std::uint32_t code_point) {
     const auto compared = members[left].key <=> members[right].key;
     return std::is_eq(compared) ? left < right : std::is_lt(compared);
   });
-  // Allocates for all members; slots dropped by duplicate keys stay unused.
   auto* const stored = arena.allocate<Member>(members.size());
   std::size_t kept = 0;
+  std::size_t repeated = members.size();
   for (std::size_t index = 0; index < order.size(); ++index) {
     const Member& member = members[order[index]];
     const bool replaced =
         index + 1 < order.size() && members[order[index + 1]].key == member.key;
-    if (!replaced) {
+    if (replaced) {
+      repeated = std::min(repeated, order[index + 1]);
+    } else {
       std::construct_at(stored + kept, member);
       ++kept;
     }
   }
-  return {stored, kept};
+  // When keys repeat, one already allocated slot after the visible members
+  // can hold the diagnostic. A later view need never reparse the source.
+  if (kept < members.size()) {
+    std::construct_at(stored + kept, repeated_key(members, repeated, begin));
+  }
+  return Builder::make(Object{stored, kept}, kept < members.size());
 }
 
 struct Workspace {
@@ -522,7 +546,7 @@ private:
     --depth_;
     if constexpr (Build) {
       const std::span<const Member> members{work_.members};
-      emit(out, stored_object(*work_.arena, members.subspan(first), work_.order));
+      out = stored_object(*work_.arena, members.subspan(first), work_.order, begin_);
       work_.members.resize(first);
     }
     return true;
@@ -930,7 +954,7 @@ void write_value(const Value& value, std::string& output) {
 } // namespace
 
 JsonKind Value::kind() const noexcept {
-  constexpr std::uint64_t kind_mask = (std::uint64_t{1} << kind_bits) - 1U;
+  constexpr std::uint64_t kind_mask = duplicate_bit - 1U;
   return static_cast<JsonKind>(meta_ & kind_mask);
 }
 
@@ -1097,14 +1121,52 @@ JsonLocation locate(const std::string_view text, const std::size_t offset) noexc
   };
 }
 
-json_parse_error describe(const std::string_view text, const Rejection rejection) {
-  const auto position = locate(text, rejection.offset);
-  std::string description{reason(rejection.fault)};
+namespace {
+
+[[nodiscard]] json_parse_error describe(std::string description,
+                                        const JsonLocation position) {
   description.append(" at line ");
   description.append(std::to_string(position.line));
   description.append(", column ");
   description.append(std::to_string(position.column));
   return {.description = std::move(description), .location = position};
+}
+
+} // namespace
+
+json_parse_error describe(const std::string_view text, const Rejection rejection) {
+  return describe(std::string{reason(rejection.fault)}, locate(text, rejection.offset));
+}
+
+const Member* Value::repeated_key() const noexcept {
+  if ((meta_ & duplicate_bit) != 0) {
+    return payload_.members + extent();
+  }
+  for (const auto& member : members()) {
+    if (member.value.size() != 0) {
+      if (const auto* repeated = member.value.repeated_key()) {
+        return repeated;
+      }
+    }
+  }
+  for (const auto& element : elements()) {
+    if (element.size() != 0) {
+      if (const auto* repeated = element.repeated_key()) {
+        return repeated;
+      }
+    }
+  }
+  return nullptr;
+}
+
+std::optional<json_parse_error> Value::duplicate_error() const {
+  const auto* repeated = repeated_key();
+  if (repeated == nullptr) {
+    return std::nullopt;
+  }
+  const auto prefix = repeated->value.source();
+  return describe("duplicate key " + quote(repeated->key),
+                  locate(prefix, prefix.size()));
 }
 
 void write(const Value& value, std::string& output) { write_value(value, output); }

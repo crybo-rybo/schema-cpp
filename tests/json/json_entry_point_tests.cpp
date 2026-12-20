@@ -160,6 +160,51 @@ TEST_CASE("the JSON core keeps the last of duplicate object keys") {
   CHECK(nested->find("o")->find("k")->unsigned_integer() == 2U);
 }
 
+TEST_CASE("duplicate rejection compares decoded keys within each object") {
+  constexpr scrydantic::JsonParseOptions unique{.reject_duplicate_keys = true};
+  for (const std::string_view text : {
+           R"({"count":0,"\u0063ount":2})",
+           R"({"z":0,"a":1,"z":2,"a":3,"z":4})",
+           R"({"":{"":{},"":[]}})",
+           R"([{"a":0},{"outer":[{"b":1,"b":2}]}])",
+           R"({"\"\\":1,"\u0022\u005c":2})",
+           R"({"\ud83d\ude00":1,"😀":2})",
+           R"({"\u0000":1,"\u0000":2})",
+       }) {
+    CAPTURE(text);
+    CHECK(scrydantic::is_valid_json(text));
+    CHECK(scrydantic::compact_json(text) == text);
+    const auto parsed = JsonView::parse(text);
+    REQUIRE(parsed);
+    CHECK(parsed->source() == text);
+    CHECK(JsonView::parse(parsed->to_json(), unique));
+    const auto rejected = JsonView::parse(text, unique);
+    REQUIRE_FALSE(rejected);
+    CHECK(rejected.error().issues.empty());
+    CHECK(rejected.error().model_message == rejected.error().message);
+    CHECK(rejected.error().message.contains("duplicate key"));
+  }
+  CHECK(JsonView::parse(R"([{"a":1},{"\u0061":2},{"a":{"a":0}}])", unique));
+  CHECK(JsonView::parse(R"({"a":1,"A":2,"":0})", unique));
+}
+
+TEST_CASE("the first repetition in an object points to its second opening quote") {
+  constexpr scrydantic::JsonParseOptions unique{.reject_duplicate_keys = true};
+  const scrydantic::Json text{.text = " \n"
+                                      R"({"z":1,"a":"é", "\u007a":2,"a":3,"z":4})"};
+  const auto parsed = JsonView::parse(text);
+  REQUIRE(parsed);
+  CHECK(parsed->to_json().text == R"({"a":3,"z":4})");
+  const auto rejected = JsonView::parse(text, unique);
+  REQUIRE_FALSE(rejected);
+  CHECK(rejected.error().location == scrydantic::JsonLocation{19, 2, 17});
+  CHECK(rejected.error().message ==
+        R"(JSON text is not valid: duplicate key "z" at line 2, column 17)");
+  const auto broken = JsonView::parse(R"({"x":0,"x":1}?)", unique);
+  REQUIRE_FALSE(broken);
+  CHECK(broken.error().message == JsonView::parse(R"({"x":0,"x":1}?)").error().message);
+}
+
 TEST_CASE("every entry point writes the core's canonical text") {
   // One input per canonical-form rule; core_accepts compares every entry point's
   // output with the document writer's.

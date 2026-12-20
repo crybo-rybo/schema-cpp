@@ -19,6 +19,8 @@ struct DecodeOptions {
   bool coerce_structures{};
   /// Validate model initializers used for missing or recovered members.
   bool validate_defaults{};
+  /// Reject duplicate object keys in text, parsed views and coerced structures.
+  bool reject_duplicate_keys{};
 };
 
 } // namespace scrydantic

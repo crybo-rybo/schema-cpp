@@ -20,6 +20,12 @@ struct Json {
   std::string text{};
 };
 
+/// Optional checks after the JSON grammar has been accepted.
+struct JsonParseOptions {
+  /// Reject repeated decoded names within an object. Otherwise the last wins.
+  bool reject_duplicate_keys{};
+};
+
 /// Kind of a JSON value observed through JsonView.
 enum class JsonKind : std::uint8_t {
   /// JSON null, and the kind of a default-constructed JsonView.
@@ -47,10 +53,12 @@ public:
 
   /// Parses JSON text; on failure returns an Error with 1-based line/code-point column
   /// and empty `issues` (see docs/guide.md for reason strings).
-  [[nodiscard]] static Result<JsonView> parse(std::string_view text);
+  [[nodiscard]] static Result<JsonView> parse(std::string_view text,
+                                              JsonParseOptions options = {});
 
   /// Parses `json.text`, as parse(std::string_view) does.
-  [[nodiscard]] static Result<JsonView> parse(const Json& json);
+  [[nodiscard]] static Result<JsonView> parse(const Json& json,
+                                              JsonParseOptions options = {});
 
   [[nodiscard]] JsonKind kind() const noexcept;
 

@@ -84,6 +84,32 @@ template <typename Type>
   return json_node{here.keep(std::move(*spelled))};
 }
 
+// Positions within a coerced string refer to decoded bytes, not the outer input.
+[[nodiscard]] inline bool check_spelling(const json_node spelled,
+                                         const decode_cursor& here) {
+  if (here.options().reject_duplicate_keys) {
+    if (const auto error = spelled.duplicate_error()) {
+      here.report(IssueKind::invalid_json, "contains " + error->description);
+      return false;
+    }
+  }
+  return true;
+}
+
+[[nodiscard]] inline bool read_structure(json_node& view, const decode_cursor& here,
+                                         const JsonKind kind,
+                                         const std::string_view reason) {
+  if (view.kind() == kind) {
+    return true;
+  }
+  view = spelled_structure(view, here, kind);
+  if (!view) {
+    here.report(IssueKind::wrong_type, reason);
+    return false;
+  }
+  return check_spelling(view, here);
+}
+
 template <typename Integer>
 consteval std::string_view integer_limit_reason(const bool lower) {
   const auto numeric = numeric_type_of(^^Integer);
@@ -266,6 +292,9 @@ template <typename Root, std::meta::info Member, typename Owner>
                                                             here.with_report(trial))) {
         return true;
       }
+      if (trial.options.reject_duplicate_keys && here.propagate_invalid_json(trial)) {
+        return false;
+      }
       if (const auto on_recovery = trial.on_recovery) {
         (*on_recovery)(decode_error(std::move(trial)));
       }
@@ -348,12 +377,8 @@ template <typename Root, typename Flattened>
 template <typename Type, bool Tagged>
 [[nodiscard]] bool read_object(Type& object, json_node view,
                                const decode_cursor& here) {
-  if (view.kind() != JsonKind::object) {
-    view = spelled_structure(view, here, JsonKind::object);
-    if (!view) {
-      here.report(IssueKind::wrong_type, "must be an object");
-      return false;
-    }
+  if (!read_structure(view, here, JsonKind::object, "must be an object")) {
+    return false;
   }
   field_values<Type> found{};
   bool valid = pair_members<Type, Tagged>(view, here, found);
@@ -534,6 +559,9 @@ template <typename Variant>
   if constexpr (!has_kind_v<Variant, string>) {
     if (kind == JsonKind::string) {
       if (const json_node spelled = spelled_alternative<Variant>(view, here)) {
+        if (!check_spelling(spelled, here)) {
+          return decode_failed<Variant>();
+        }
         view = spelled;
         kind = view.kind();
       }
@@ -583,11 +611,8 @@ template <typename Sequence>
                                    : "must be an array";
   // Value-initialize arrays of std::indirect, whose default constructor is explicit.
   Sequence values = Sequence();
-  if (view.kind() != JsonKind::array) {
-    view = spelled_structure(view, here, JsonKind::array);
-    if (!view) {
-      return here.fail(IssueKind::wrong_type, reason);
-    }
+  if (!read_structure(view, here, JsonKind::array, reason)) {
+    return decode_failed<Sequence>();
   }
   const std::size_t size = view.size();
   if constexpr (kind == sequence_kind::exact) {
@@ -626,11 +651,8 @@ template <typename Sequence>
 
 template <typename Map>
 [[nodiscard]] decode_result<Map> read_map(json_node view, const decode_cursor& here) {
-  if (view.kind() != JsonKind::object) {
-    view = spelled_structure(view, here, JsonKind::object);
-    if (!view) {
-      return here.fail(IssueKind::wrong_type, "must be an object");
-    }
+  if (!read_structure(view, here, JsonKind::object, "must be an object")) {
+    return decode_failed<Map>();
   }
   Map values{};
   const std::size_t size = view.size();
@@ -705,8 +727,14 @@ template <typename Type>
 [[nodiscard]] Result<Type> decode(const JsonView& view,
                                   const DecodeOptions& options = {},
                                   std::optional<RecoveryHandler> on_recovery = {}) {
+  const json_node input{view};
+  if (options.reject_duplicate_keys) {
+    if (const auto error = input.duplicate_error()) {
+      return std::unexpected(invalid_json_error("JSON input was rejected", *error));
+    }
+  }
   decode_report report{.options = options, .on_recovery = on_recovery};
-  return read_value<Type>(json_node{view}, decode_cursor{report})
+  return read_value<Type>(input, decode_cursor{report})
       .transform_error(
           [&report](decode_failure) { return decode_error(std::move(report)); });
 }

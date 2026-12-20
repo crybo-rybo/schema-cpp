@@ -142,6 +142,20 @@ public:
 
   [[nodiscard]] bool stopped() const noexcept { return report_->stopped; }
 
+  // A rejected object inside a coerced string is still an input policy
+  // violation. An enclosing default_on_error cannot hide it from the host.
+  [[nodiscard]] bool propagate_invalid_json(decode_report& trial) const {
+    const auto rejected =
+        std::ranges::find(trial.issues, IssueKind::invalid_json, &Issue::kind);
+    if (rejected == trial.issues.end()) {
+      return false;
+    }
+    if (admit()) {
+      report_->issues.push_back(std::move(*rejected));
+    }
+    return true;
+  }
+
   [[nodiscard]] const DecodeOptions& options() const noexcept {
     return report_->options;
   }
