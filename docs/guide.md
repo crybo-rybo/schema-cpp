@@ -112,6 +112,10 @@ Decoding inserts elements in input order. A repeated value, as determined
 by the set's comparison or equality function, produces an issue at the index
 of the repeat. This also applies after coercion. Use `items` to bound the count.
 
+The usual C++ key requirements apply. Supply a strict weak ordering for
+`std::set`, or a hash and matching equality for `std::unordered_set`. This
+includes adapted types, since the container compares the C++ values.
+
 ```cpp
 auto ids = scrydantic::decode<std::unordered_set<int>>("[10,2,3]");
 scrydantic::encode(*ids)->text; // [2,3,10]

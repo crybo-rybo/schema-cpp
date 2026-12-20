@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstddef>
 #include <meta>
 #include <optional>
 #include <scrydantic/annotations.hpp>
@@ -120,17 +119,10 @@ consteval bool generated_array_keyword(const std::meta::info entity,
   if (key != "uniqueItems" && key != "prefixItems") {
     return false;
   }
-  auto type = std::meta::is_type(entity) ? entity : value_type_of(entity);
-  // Stop at the same depth as unwrap_transparent on malformed wrappers.
-  for (std::size_t depth = 0; depth < 64; ++depth) {
-    const auto inner = unwrap_transparent(owned_type(type));
-    if (kind_of(inner) == value_kind::optional) {
-      type = element_of(inner);
-    } else if (inner != type) {
-      type = inner;
-    } else {
-      break;
-    }
+  const auto declared = std::meta::is_type(entity) ? entity : value_type_of(entity);
+  auto type = unwrap_transparent(declared, true);
+  if (kind_of(type) == value_kind::optional) {
+    type = unwrap_transparent(element_of(type), true);
   }
   return key == "uniqueItems" ? sequence_kind_of(type) == sequence_kind::set
                               : kind_of(type) == value_kind::tuple;

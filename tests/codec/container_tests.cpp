@@ -2,6 +2,7 @@
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <compare>
+#include <cstddef>
 #include <flat_map>
 #include <functional>
 #include <limits>
@@ -82,6 +83,8 @@ static_assert(!scrydantic::Decodable<Infinite>);
 static_assert(scrydantic::Encodable<Borrowed>);
 static_assert(scrydantic::Encodable<std::span<int, 2>>);
 static_assert(!scrydantic::SupportedValue<std::span<int>>);
+static_assert(!scrydantic::Decodable<std::span<int>>);
+static_assert(!scrydantic::SupportedValue<std::span<const int>>);
 static_assert(!scrydantic::Decodable<std::span<const int, 3>>);
 static_assert(!scrydantic::Decodable<Borrowed>);
 static_assert(scrydantic::schema_v<Ordered> ==
@@ -252,7 +255,7 @@ static_assert(!std::is_copy_constructible_v<Token>);
 static_assert(scrydantic::SupportedValue<Tokens>);
 
 [[= scrydantic::tool{"Take tokens"}]] void take(Tokens tokens);
-[[= scrydantic::tool{"View tokens"}]] void borrow(std::span<int> tokens);
+[[= scrydantic::tool{"View tokens"}]] void borrow(std::span<int> tokens = {});
 
 struct TokenHash {
   std::size_t operator()(const Token& token) const {
