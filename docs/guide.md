@@ -1095,7 +1095,11 @@ leaves the whole model message empty.
 `IssueKind`), a `path`, and a model-safe `reason`. A failure from checking
 an initializer has `from_default` set. `error.truncated` means at least one
 more issue was discarded. Exactly 64 issues fit without truncation. The same
-limit applies independently to validation and to each recovery report.
+limit applies independently to validation and to each recovery report. When
+the report is full, a failed initializer or a rejected duplicate key still
+appears, in place of the latest other issue, so `from_default` and the empty
+model message stay reliable. Once decoding stops, later members are not read,
+so it cannot report their initializers.
 
 ```cpp
 auto drawing = scrydantic::decode<Drawing>(

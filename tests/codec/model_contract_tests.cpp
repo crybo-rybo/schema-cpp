@@ -3,6 +3,9 @@
 // differences visible even as the defaults and encoding options evolve.
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <algorithm>
+#include <cstddef>
+#include <map>
 #include <optional>
 #include <scrydantic/scrydantic.hpp>
 #include <string>
@@ -269,6 +272,93 @@ TEST_CASE("BadDefault can stop decoding and bound handlers at the initializer",
   CHECK(calls == 0);
   CHECK(handler(R"({"count":1})"));
   CHECK(calls == 1);
+}
+
+struct RecoveredDefault {
+  [[ = scrydantic::default_on_error, = scrydantic::range{.min = 1} ]] int zcount{};
+};
+
+// Unknown keys that sort before every declared key fill the report first.
+std::string with_unknown_keys(const std::size_t count, const std::string_view tail) {
+  std::string input{"{"};
+  for (std::size_t i = 0; i < count; ++i) {
+    input += "\"a" + std::to_string(100 + i) + "\":0,";
+  }
+  input += tail;
+  input += "}";
+  return input;
+}
+
+TEST_CASE("a failed default keeps its provenance in a full issue report",
+          "[contract]") {
+  const auto expect = [](const auto& result, const std::size_t preceding,
+                         const std::string_view path) {
+    CAPTURE(preceding);
+    REQUIRE_FALSE(result);
+    const auto& error = result.error();
+    const bool full = preceding + 1 > scrydantic::max_issues;
+    CHECK(error.issues.size() == (full ? scrydantic::max_issues : preceding + 1));
+    CHECK(error.truncated == full);
+    CHECK(error.model_message.empty());
+    REQUIRE_FALSE(error.issues.empty());
+    const auto& last = error.issues.back();
+    CHECK(last.from_default);
+    CHECK(scrydantic::json_path(last.path) == path);
+    CHECK(std::ranges::count_if(error.issues, &scrydantic::Issue::from_default) == 1);
+    CHECK(error.message.contains("default " + std::string{path}));
+  };
+  int calls = 0;
+  const auto omitted = scrydantic::bind_handler<BadDefault>(
+      [&calls](BadDefault) { return ++calls; }, check_defaults);
+  const auto recovered = scrydantic::bind_handler<RecoveredDefault>(
+      [&calls](RecoveredDefault) { return ++calls; }, check_defaults);
+  for (const std::size_t preceding : {std::size_t{63}, std::size_t{64}}) {
+    const auto missing = with_unknown_keys(preceding, "");
+    const auto omitted_input = missing.substr(0, missing.size() - 2) + "}";
+    expect(scrydantic::decode<BadDefault>(omitted_input, check_defaults), preceding,
+           "$.count");
+    const auto tool = omitted(omitted_input);
+    expect(tool, preceding, "$.count");
+    CHECK(tool.error().stage == scrydantic::ErrorStage::invalid_default);
+
+    const auto bad = with_unknown_keys(preceding, R"("zcount":"x")");
+    expect(scrydantic::decode<RecoveredDefault>(bad, check_defaults), preceding,
+           "$.zcount");
+    const auto recovered_tool = recovered(bad);
+    expect(recovered_tool, preceding, "$.zcount");
+    CHECK(recovered_tool.error().stage == scrydantic::ErrorStage::invalid_default);
+  }
+  CHECK(calls == 0);
+
+  // A report that overflows stops decoding before any default is read.
+  const auto stopped = with_unknown_keys(70, "");
+  const auto early = omitted(stopped.substr(0, stopped.size() - 2) + "}");
+  REQUIRE_FALSE(early);
+  CHECK(early.error().stage == scrydantic::ErrorStage::arguments);
+  CHECK(early.error().truncated);
+  CHECK_FALSE(std::ranges::any_of(early.error().issues, &scrydantic::Issue::from_default));
+
+  // Without the failed default, a full report of input issues stays model-safe.
+  const auto ordinary =
+      scrydantic::decode<RecoveredDefault>(with_unknown_keys(70, R"("zcount":2)"));
+  REQUIRE_FALSE(ordinary);
+  CHECK(ordinary.error().issues.size() == scrydantic::max_issues);
+  CHECK(ordinary.error().truncated);
+  CHECK_FALSE(ordinary.error().model_message.empty());
+}
+
+TEST_CASE("a strict duplicate past a full issue report stays visible", "[contract]") {
+  struct Nested {
+    std::map<std::string, int> zvalues;
+  };
+  const auto input = with_unknown_keys(64, R"("zvalues":"{\"k\":1,\"k\":2}")");
+  const auto decoded = scrydantic::decode<Nested>(
+      input, {.coerce_structures = true, .reject_duplicate_keys = true});
+  REQUIRE_FALSE(decoded);
+  CHECK(decoded.error().issues.size() == scrydantic::max_issues);
+  CHECK(decoded.error().truncated);
+  CHECK(decoded.error().issues.back().kind == IssueKind::invalid_json);
+  CHECK(scrydantic::json_path(decoded.error().issues.back().path) == "$.zvalues");
 }
 
 struct Counters {

@@ -138,16 +138,32 @@ public:
 
   // Mark only the issues added by checking this initializer. The original
   // kind and path still identify the underlying failure.
+  //
+  // The tool stage and the model message depend on whether a default failed,
+  // so a full report still keeps the first issue of a failed default. It sits
+  // past the cap until decode_error trims the report, which keeps it in place
+  // of a later input issue. A recovery attempt discards it with the rest.
   template <typename Check> [[nodiscard]] bool check_default(Check check) const {
     if (!options().validate_defaults) {
       return true;
     }
-    const auto start = report_->issues.size();
-    if (check()) {
+    auto& report = *report_;
+    const auto start = report.issues.size();
+    const bool full = start - report.first_issue >= max_issues;
+    const auto window = full ? std::exchange(report.first_issue, start) : start;
+    const bool passed = check();
+    if (full) {
+      report.first_issue = window;
+    }
+    if (passed) {
       return true;
     }
-    for (std::size_t i = start; i < report_->issues.size(); ++i) {
-      report_->issues[i].from_default = true;
+    if (full && report.issues.size() > start) {
+      report.stopped = true;
+      discard_from(start + 1);
+    }
+    for (std::size_t i = start; i < report.issues.size(); ++i) {
+      report.issues[i].from_default = true;
     }
     return false;
   }
@@ -221,6 +237,14 @@ private:
 
   [[nodiscard]] attempt recover(std::size_t first) const;
 
+  void discard_from(const std::size_t first) const {
+    auto& hosts = report_->host_reasons;
+    hosts.erase(std::ranges::lower_bound(hosts, first, {},
+                                         &std::pair<std::size_t, std::string>::first),
+                hosts.end());
+    report_->issues.resize(first);
+  }
+
   [[nodiscard]] bool admit(const IssueKind kind) const noexcept {
     if (report_->issues.size() - report_->first_issue < max_issues) {
       return true;
@@ -288,11 +312,52 @@ enum class issue_text { model, host, result };
   return text;
 }
 
-[[nodiscard]] inline Error decode_error(decode_report report) {
-  // A strict rejection can occupy one temporary slot beyond the public cap.
-  if (report.issues.size() > max_issues) {
-    report.issues.resize(max_issues);
+// A strict rejection or a failed default decides how a caller must respond,
+// so either survives the cap in place of the latest ordinary issues. The
+// others keep their order, and host reasons follow their issues.
+inline void trim_issues(decode_report& report) {
+  auto& issues = report.issues;
+  if (issues.size() <= max_issues) {
+    return;
   }
+  report.stopped = true;
+  const auto decisive = [](const Issue& issue) {
+    return issue.from_default || issue.kind == IssueKind::invalid_json;
+  };
+  const auto priority =
+      std::min(max_issues, static_cast<std::size_t>(std::ranges::count_if(
+                               issues, decisive)));
+  std::size_t ordinary = max_issues - priority;
+  std::size_t kept_priority = priority;
+  std::size_t kept = 0;
+  auto host = report.host_reasons.begin();
+  auto host_out = report.host_reasons.begin();
+  for (std::size_t index = 0; index < issues.size(); ++index) {
+    auto& slot = decisive(issues[index]) ? kept_priority : ordinary;
+    const bool keep = slot != 0;
+    if (keep) {
+      --slot;
+    }
+    const bool has_host = host != report.host_reasons.end() && host->first == index;
+    if (keep && has_host) {
+      *host_out++ = {kept, std::move(host->second)};
+    }
+    if (has_host) {
+      ++host;
+    }
+    if (keep) {
+      if (kept != index) {
+        issues[kept] = std::move(issues[index]);
+      }
+      ++kept;
+    }
+  }
+  issues.resize(kept);
+  report.host_reasons.erase(host_out, report.host_reasons.end());
+}
+
+[[nodiscard]] inline Error decode_error(decode_report report) {
+  trim_issues(report);
   auto host_text = issue_lines(report, issue_text::host);
   // A client cannot fix an application default, even in a mixed report.
   std::string model_text{};
