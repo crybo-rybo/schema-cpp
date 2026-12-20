@@ -117,8 +117,10 @@ Or install it (`cmake --install build/dev --prefix <prefix>`) and use
 `find_package(scrydantic 0.8 CONFIG REQUIRED)`.
 
 The `scrydantic::scrydantic` target turns on C++26 and `-freflection` for you.
-For a C++23 program that only needs JSON, link `scrydantic::json` and
-include `<scrydantic/json.hpp>`. Scrydantic is pre-1.0, so a minor release
+For a program that only needs JSON, link `scrydantic::json` and include
+`<scrydantic/json.hpp>`, which compiles in C++23 mode without reflection. The
+package still requires GCC 16.2 or newer for every target, so build that
+program with the same compiler. Scrydantic is pre-1.0, so a minor release
 can change the API. [Compatibility and migration](docs/compatibility.md)
 covers public headers, build targets and upgrade checks.
 

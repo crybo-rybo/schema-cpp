@@ -18,7 +18,10 @@ The version macros still identify 0.8.1 until maintainers cut a release.
 ## Public surface
 
 The repository build requires GCC 16.2 or newer and CMake 3.30 or newer.
-Installed packages and subdirectory builds expose the same two targets.
+Installed packages and subdirectory builds expose the same two targets. Both
+check the consumer's compiler too, so a consumer of either target needs GCC
+16.2 or newer. "Compiled C++23" means that `scrydantic::json` accepts
+`-std=c++23` without reflection, not that it supports older toolchains.
 Include the headers below under `scrydantic/`. Use the `scrydantic` namespace.
 
 | Target | Headers | Entry points |
