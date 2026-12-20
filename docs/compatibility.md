@@ -109,7 +109,8 @@ auto checked = scrydantic::decode<Batch>("{}", {.validate_defaults = true});
   spellings. Generated patches still target only declared JSON fields.
 - `literal<"2.0">` gives a fixed `const` field. Use `properties` to bound
   the number of entries in a map. String-keyed `std::flat_map` joins
-  `std::map` and `std::unordered_map`.
+  `std::map` and `std::unordered_map`. For boolean flags, choose an
+  addressable mapped container as described in the [map guide](guide.md#models).
 - Sets produce unique arrays. Review custom comparators and test duplicate
   inputs. Pairs and tuples use `prefixItems` and exact lengths. Check that
   your schema consumer understands this keyword. `std::span` is encode-only.
@@ -130,7 +131,8 @@ number to a C++ scalar already discarded the original spelling.
 a member alone, explicit null clears a nullable value, and a supplied
 object replaces the whole nested object. `omit_field`, `clear_field` and
 `set_field` make these intentions explicit. Pass a reusable patch as an
-lvalue. An rvalue can be consumed even on validation failure.
+lvalue. An rvalue can be consumed even on validation failure. Applying
+a patch to a model with validation checks still requires a copy of the model.
 
 ## Release checks
 

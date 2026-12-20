@@ -1017,11 +1017,11 @@ if (json) {
 }
 ```
 
-Encoding fails only for values that have no JSON form: a NaN or an infinity, an
-enum value that is not a declared enumerator, a string that is not UTF-8, an
-invalid `Json` payload, or nesting deeper than 256 levels. It does not check
-constraints or validators, because the value is the program's own. To check
-them, call [`validate`](#constraints-and-validators).
+Encoding rejects NaN, infinity, undeclared enum values, invalid UTF-8,
+invalid `Json` payloads and nesting deeper than 256 levels. It also rejects
+conflicting extension keys and duplicate set output. A domain adapter can
+refuse to convert a value. To check constraints and validators too, call
+[`validate` or `encode_checked`](#constraints-and-validators).
 
 `encode` re-spells a `Json` member canonically, so keys are sorted, whitespace
 is dropped, and a number in it that a 64-bit integer or `double` cannot hold
@@ -1051,7 +1051,9 @@ contents. Its capacity can grow. An input string or view into the output is
 read before appending, using temporary storage when necessary. Refresh any
 views into the buffer after a call that may grow it. Reserving enough space
 avoids reallocating the output. Canonicalizing a `Json` member and sorting
-unordered map keys can still allocate.
+unordered map keys can still allocate. An adapter may read private state
+that refers to the destination, so appending an adapted value also uses a
+temporary string.
 
 ## Decoding and errors
 
@@ -1445,11 +1447,11 @@ and checks every member, including one that still holds its default.
 It checks a `float` or a `double` once, as the value it is. Decoding also
 checks the number as its text spelled it unless a normalizer changes it.
 
-`validate` reports constraints and validators only. It does not check
-`pattern`, as decoding does not. It leaves to `encode` what `encode` refuses,
-such as an enum value that is not a declared enumerator or a string that is not
-UTF-8, and it takes any type that `encode` takes. A type with no constraints
-and no validators is always valid, and the call compiles to nothing.
+`validate` accepts any type that `encode` takes. It checks constraints,
+validators and [domain conversions](#adapting-a-domain-type). It skips
+schema-only keywords such as `pattern`. Encoding handles JSON representation
+checks such as undeclared enum values and invalid UTF-8. For a type without
+constraints, validators or adapters, the validation call compiles to nothing.
 
 **Checked encoding.** Use `encode_checked` to validate a complete value once
 and write canonical JSON on success. For a raw `Json` field,
@@ -1541,7 +1543,8 @@ parameters, whose positional dependencies prevent independent updates.
 
 `apply_patch` returns a `Status`. For models with checks, it runs `validate`
 on an updated copy, including unchanged fields and class validators.
-A validation failure leaves the original untouched. Supplied members are
+This requires a copy-constructible model, including skipped state and
+extension properties. A validation failure leaves the original untouched. Supplied members are
 checked during both decoding and application. Models without checks update
 only the supplied fields in place and can be patched at compile time.
 
