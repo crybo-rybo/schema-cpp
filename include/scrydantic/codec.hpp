@@ -145,7 +145,8 @@ template <typename Type> [[nodiscard]] Status validate(const Type& value) {
 /// An aggregate with one independently omittable replacement per JSON field.
 template <typename Type> using patch_t = detail::patch_type<Type>;
 
-/// Checks the entire updated model before committing any changes to the original.
+/// Validation failures leave the model unchanged. Models without checks update
+/// in place, so a throwing assignment can leave earlier changes applied.
 template <typename Type>
 [[nodiscard]] constexpr Status apply_patch(Type& value, const patch_t<Type>& changes) {
   if constexpr (detail::has_checks_v<Type>) {

@@ -1027,18 +1027,34 @@ Each JSON field has an outer `std::optional` for presence. With a hand-built
 `change.nickname.emplace()` sends `null`, and `change.nickname = "Ace"`
 sets a nickname. Encoding preserves all three choices, even with `skip_null`.
 
-The patch keeps field names, schema annotations, constraints and member
-checks. Its schema has no required keys or field defaults. The patch itself
-rejects unknown keys and invalid values even when the model uses
-`ignore_unknown` or `default_on_error`. A nested object is a complete
-replacement decoded by its own rules. A `flatten` member holds its own
+`change.nickname = std::nullopt` also omits the key. An explicit `null`
+leaves the outer optional engaged, so `if (change.nickname)` is true.
+In a `for_each_field` visitor, use `if (value)` and `encode(*value)` for
+present fields. The outer optional cannot be encoded on its own when it
+wraps another optional or a variant with `std::monostate`.
+Starting with `UpdateUser change{}` avoids the `-Wmissing-field-initializers`
+warning a partial initializer like `UpdateUser{.age = 32}` can trigger.
+
+The patch keeps JSON names, member schema annotations, constraints and member
+checks. Its schema has no required keys, field defaults or class-level
+annotations such as `title` and `description`. It rejects unknown keys even
+with `ignore_unknown` so that a typo cannot silently discard an update.
+It rejects invalid values even with `default_on_error`. A nested object is
+a complete replacement decoded by its own rules. A `flatten` member holds its own
 patch, so its fields can change independently under their usual keys.
+
+`patch_t<T>` rejects another patch and argument objects with defaulted
+parameters, whose positional dependencies prevent independent updates.
 
 `apply_patch` returns a `Status`. For models with checks, it runs `validate`
 on an updated copy, including unchanged fields and class validators.
 A validation failure leaves the original untouched. Supplied members are
 checked during both decoding and application. Models without checks update
 only the supplied fields in place and can be patched at compile time.
+Both paths copy the supplied values. If an assignment throws during an
+in-place update or the final move into the original, earlier assignments
+may already have taken effect.
+
 The same patch type also works as the argument to `make_tool<UpdateUser>`.
 
 ## Tools
