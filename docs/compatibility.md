@@ -51,6 +51,18 @@ Future stability guarantees and the next version number remain release decisions
    `Issue`, `Error`, `DecodeOptions`, `ToolDescriptor` or `BoundTool`. Handle new
    enumerators in exhaustive switches. Prefer named fields. Review stored
    function pointers if you select a specific overload of `JsonView::parse`.
+   `&scrydantic::apply_patch<Model>` is now ambiguous, because a consuming
+   overload joined the reusable one. Name the reusable form with an explicit
+   pointer type:
+
+   ```cpp
+   using Apply = scrydantic::Status (*)(Model&, const scrydantic::patch_t<Model>&);
+   Apply apply = &scrydantic::apply_patch<Model>;
+   ```
+
+   `Issue` gained `from_default` and `unknown_key`, and its defaulted `==`
+   compares them too. A test that compares a whole `Issue` against one built
+   by hand must set them, or compare `kind`, `path` and `reason` instead.
 2. **Keep current wire settings first.** A missing member uses its initializer
    or is required. An optional accepts null. `skip_null` clears an omitted
    optional and suppresses an empty one on output. `default_on_error` still

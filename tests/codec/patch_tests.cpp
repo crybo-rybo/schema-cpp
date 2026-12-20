@@ -168,6 +168,16 @@ TEST_CASE("applying a patch copies lvalues and consumes rvalue replacements") {
     return scrydantic::apply_patch(target, std::move(changes)) &&
            target.data.text == "new" && target.count == 1;
   }());
+
+  // The migration guide names the reusable overload with an explicit pointer.
+  using Apply =
+      scrydantic::Status (*)(Unchecked&, const scrydantic::patch_t<Unchecked>&);
+  constexpr Apply apply = &scrydantic::apply_patch<Unchecked>;
+  Unchecked target{};
+  scrydantic::patch_t<Unchecked> changes{};
+  scrydantic::set_field(changes.data.text, "kept");
+  REQUIRE(apply(target, changes));
+  CHECK(target.data.text == "kept");
 }
 
 TEST_CASE("a consumed patch cannot commit an invalid candidate") {
