@@ -1053,6 +1053,61 @@ TEST_CASE("a string that is not UTF-8 is refused wherever the value holds it") {
   CHECK(written(std::string_view{"\xed\x9f\xbf\xf4\x8f\xbf\xbf"}) == "accepted");
 }
 
+TEST_CASE("is_valid_utf8 matches encode(std::string)") {
+  constexpr std::array<std::string_view, 14> valid_samples{
+      "",
+      "plain ASCII",
+      "\"quotes\" and \\backslashes\\",
+      "\x01\t\n\r\x1F\x7F",
+      std::string_view{"\0", 1},
+      std::string_view{"a\0b", 3},
+      "\xC2\x80",
+      "\xDF\xBF",
+      "\xE0\xA0\x80",
+      "\xED\x9F\xBF",
+      "\xEE\x80\x80",
+      "\xEF\xBF\xBF",
+      "\xF0\x90\x80\x80",
+      "\xF4\x8F\xBF\xBF",
+  };
+  for (const std::string_view text : valid_samples) {
+    CAPTURE(text);
+    CHECK(schemacpp::is_valid_utf8(text));
+    CHECK(schemacpp::encode(std::string{text}).has_value());
+  }
+
+  constexpr std::array<std::string_view, 21> invalid_samples{
+      "\xC0\x80",
+      "\xC1\xBF",
+      "\xE0\x80\x80",
+      "\xE0\x9F\xBF",
+      "\xF0\x80\x80\x80",
+      "\xF0\x8F\xBF\xBF",
+      "\xC2",
+      "\xE0\xA0",
+      "\xE2\x82 ",
+      "\xF0\x9F\x98",
+      "\x80",
+      "\xBF",
+      "\xC0",
+      "\xF5\x80\x80\x80",
+      "\xF8\x88\x80\x80\x80",
+      "\xFE",
+      "\xFF",
+      "\xED\xA0\x80",
+      "\xED\xBF\xBF",
+      "\xF4\x90\x80\x80",
+      "\xF4\xBF\xBF\xBF",
+  };
+  for (const std::string_view text : invalid_samples) {
+    CAPTURE(text);
+    CHECK_FALSE(schemacpp::is_valid_utf8(text));
+    const auto encoded = schemacpp::encode(std::string{text});
+    REQUIRE_FALSE(encoded);
+    CHECK(encoded.error().message == not_utf8);
+  }
+}
+
 TEST_CASE("a key or a tag that is not UTF-8 is refused") {
   CHECK(written(ByteKey{.value = 1}) == not_utf8);
   CHECK(written(std::vector<ByteKey>{{.value = 1}}) == not_utf8);

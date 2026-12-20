@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <schemacpp/detail/json_compact.hpp>
+#include <schemacpp/detail/json_utf.hpp>
 #include <schemacpp/error.hpp>
 #include <string>
 #include <string_view>
@@ -263,6 +264,12 @@ private:
 /// Checks in one allocation-free pass that `text` is one valid double-representable
 /// JSON value within max_json_depth.
 [[nodiscard]] bool is_valid_json(std::string_view text) noexcept;
+
+/// Checks in one allocation-free pass that `text` is valid UTF-8 (including empty
+/// text, control characters, quotes, and embedded NULs; not a JSON grammar check).
+[[nodiscard]] constexpr bool is_valid_utf8(const std::string_view text) noexcept {
+  return detail::is_utf8(text);
+}
 
 /// Drops whitespace between JSON tokens while preserving keys, duplicates, escapes, and
 /// numbers; returns empty if invalid.
