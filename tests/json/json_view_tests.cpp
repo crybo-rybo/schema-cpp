@@ -659,6 +659,7 @@ TEST_CASE("JsonRef supports indexed member access, random-access iteration, view
   static_assert(schemacpp::to_string(JsonKind::string) == "string");
   static_assert(schemacpp::to_string(JsonKind::array) == "array");
   static_assert(schemacpp::to_string(JsonKind::object) == "object");
+  static_assert(schemacpp::to_string(static_cast<JsonKind>(255)).empty());
 
   const auto doc = parsed_view(R"([{"b":2,"a":1},{"c":3}])");
   const auto elems = doc.elements();

@@ -977,6 +977,7 @@ private:
     bool nonzero{};
     bool plain{true};
     bool exact_mantissa{true};
+    bool capped{};
   };
 
   [[nodiscard]] bool scan_int_part(ScannedNumber& scanned) noexcept {
@@ -1007,7 +1008,12 @@ private:
     }
     scanned.nonzero = true;
     constexpr std::size_t cap = 1'000'000;
-    scanned.top_before_exp = static_cast<int>(std::min(scanned.int_digits, cap));
+    if (scanned.int_digits >= cap) {
+      scanned.capped = true;
+      scanned.top_before_exp = static_cast<int>(cap);
+    } else {
+      scanned.top_before_exp = static_cast<int>(scanned.int_digits);
+    }
     return true;
   }
 
@@ -1021,6 +1027,8 @@ private:
         if (d == 0U) {
           if (lead_zeros < 1'000'000) {
             ++lead_zeros;
+          } else {
+            scanned.capped = true;
           }
           continue;
         }
@@ -1056,11 +1064,16 @@ private:
     while (cursor_ != end_ && is_digit(*cursor_)) {
       if (exp_value < limit) {
         exp_value = (exp_value * 10) + (*cursor_ - '0');
+      } else {
+        scanned.capped = true;
       }
       ++cursor_;
     }
     if (cursor_ == exp_start) {
       return fail_here(Fault::expected_digit);
+    }
+    if (exp_value >= limit) {
+      scanned.capped = true;
     }
     scanned.exp10 = neg_exp ? -exp_value : exp_value;
     scanned.plain = false;
@@ -1133,12 +1146,14 @@ private:
       return true;
     }
     if constexpr (!Build) {
-      const int top = scanned.top_before_exp + scanned.exp10;
-      if (top > -322 && top <= 308) {
-        return true;
-      }
-      if (top > 309 || top < -323) {
-        return fail(Fault::number_out_of_range, scanned.start);
+      if (!scanned.capped) {
+        const int top = scanned.top_before_exp + scanned.exp10;
+        if (top > -322 && top <= 308) {
+          return true;
+        }
+        if (top > 309 || top < -323) {
+          return fail(Fault::number_out_of_range, scanned.start);
+        }
       }
       return finish_fallback_double(scanned.start, out);
     } else {

@@ -87,7 +87,7 @@ inline constexpr std::size_t max_json_depth = 256;
   case JsonKind::object:
     return "object";
   }
-  std::unreachable();
+  return {};
 }
 
 /// A borrowed JSON value yielded by elements() or members(). Keep a JsonView

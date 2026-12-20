@@ -358,6 +358,10 @@ TEST_CASE("json numbers a double cannot hold are rejected") {
   CHECK(canonical("2.4703282292062328e-324") == "5E-324");
   CHECK(canonical("0e99999999999999999999") == "0");
   CHECK(rejected(std::string(400, '9')));
+  // Saturated leading zeros + huge exponent must not cancel in validate().
+  CHECK(rejected("0." + std::string(1'000'000, '0') + "1e1000310"));
+  CHECK(canonical("0." + std::string(1'000'000, '0') + "1e1000309") == "1E308");
+  CHECK(canonical("0." + std::string(1'000'000, '0') + "1e1000001") == "1");
 }
 
 TEST_CASE("json number grammar is RFC 8259's") {
