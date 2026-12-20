@@ -1624,6 +1624,7 @@ TEST_CASE("text that is not JSON is one issue at the root") {
       decode_text<Account>("{\n  \"name\": \"Zo\xC3\xAB\" \"age\": 3\n}");
   REQUIRE_FALSE(decoded);
   const std::string where = "expected ',' or '}' at line 2, column 17";
+  CHECK(decoded.error().location == scrydantic::JsonLocation{19, 2, 17});
   CHECK(decoded.error().issues == Issues{{.kind = IssueKind::invalid_json,
                                           .reason = "is not valid JSON: " + where}});
   CHECK(decoded.error().message == "JSON text is not valid JSON: " + where);

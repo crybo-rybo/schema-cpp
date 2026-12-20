@@ -24,7 +24,7 @@ namespace json = scrydantic::detail::json;
   REQUIRE(diagnosed);
   CHECK(*diagnosed == parsed.error());
   CHECK(parsed.error().offset <= text.size());
-  return json::describe(text, parsed.error());
+  return json::describe(text, parsed.error()).description;
 }
 
 struct Case {
@@ -162,11 +162,10 @@ TEST_CASE("json rejection columns count code points, not bytes") {
        "expected ',' or ']' at line 2, column 7"},
       {"{\"\xC3\xA9\":\"\xC3\xA9\xFF\"}", "invalid UTF-8 at line 1, column 8"},
   });
-  CHECK(json::locate("\xC3\xA9x", 0) == json::Position{.line = 1, .column = 1});
-  CHECK(json::locate("\xC3\xA9x", 2) == json::Position{.line = 1, .column = 2});
-  CHECK(json::locate("\xC3\xA9x", 3) == json::Position{.line = 1, .column = 3});
-  CHECK(json::locate("a\n\xF0\x9F\x98\x80", 6) ==
-        json::Position{.line = 2, .column = 2});
+  CHECK(json::locate("\xC3\xA9x", 0) == scrydantic::JsonLocation{0, 1, 1});
+  CHECK(json::locate("\xC3\xA9x", 2) == scrydantic::JsonLocation{2, 1, 2});
+  CHECK(json::locate("\xC3\xA9x", 3) == scrydantic::JsonLocation{3, 1, 3});
+  CHECK(json::locate("a\n\xF0\x9F\x98\x80", 6) == scrydantic::JsonLocation{6, 2, 2});
 }
 
 TEST_CASE("json fault phrases are fixed") {

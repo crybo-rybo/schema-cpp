@@ -7,6 +7,7 @@
 #include <optional>
 #include <ranges>
 #include <scrydantic/decode_options.hpp>
+#include <scrydantic/detail/json_text.hpp>
 #include <scrydantic/error.hpp>
 #include <scrydantic/json.hpp>
 #include <string>
@@ -321,11 +322,11 @@ template <typename Reason>
 }
 
 [[nodiscard]] inline Error invalid_json_error(const std::string_view verdict,
-                                              const std::string_view description) {
-  const auto explained = [description](const std::string_view what) {
+                                              const json_parse_error& error) {
+  const auto explained = [&error](const std::string_view what) {
     std::string text{what};
     text.append(": ");
-    text.append(description);
+    text.append(error.description);
     return text;
   };
   auto message = explained(verdict);
@@ -334,6 +335,7 @@ template <typename Reason>
       .model_message = std::move(message),
       .issues = {Issue{.kind = IssueKind::invalid_json,
                        .reason = explained("is not valid JSON")}},
+      .location = error.location,
   };
 }
 

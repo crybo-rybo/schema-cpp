@@ -106,6 +106,7 @@ using scrydantic::Result;
   }
   return left.error().message == right.error().message &&
          left.error().model_message == right.error().model_message &&
+         left.error().location == right.error().location &&
          left.error().issues == right.error().issues;
 }
 
@@ -248,6 +249,7 @@ TEST_CASE("text that is not JSON is the text call's failure alone") {
 
   const auto from_text = walk.invoke(json(R"({"steps" 3})"));
   REQUIRE_FALSE(from_text);
+  CHECK(from_text.error().location == scrydantic::JsonLocation{9, 1, 10});
   CHECK(from_text.error().message ==
         "tool arguments are not valid JSON: expected ':' at line 1, column 10");
   CHECK(from_text.error().model_message == from_text.error().message);
@@ -258,7 +260,61 @@ TEST_CASE("text that is not JSON is the text call's failure alone") {
   // view shows as one: it is the wrong type, not text that failed to parse.
   const auto from_view = walk.invoke(arguments_of(request_with(R"("{\"steps\" 3}")")));
   REQUIRE_FALSE(from_view);
+  CHECK_FALSE(from_view.error().location);
   CHECK(from_view.error().model_message == "$ must be an object");
+}
+
+TEST_CASE("JSON input positions agree across parse, decode and bound tools") {
+  const auto tools = scrydantic::bind<^^trail_tools>();
+  const auto& walk = named(tools, "walk");
+  struct Example {
+    std::string_view text;
+    scrydantic::JsonLocation expected;
+  };
+  constexpr Example cases[]{
+      {"", {0, 1, 1}},
+      {"[1,\n", {4, 2, 1}},
+      {"true false", {5, 1, 6}},
+      {"[\n  \"é😀\" x]", {13, 2, 8}},
+      {R"(["\u00e9" x])", {10, 1, 11}},
+      {R"("x\q")", {2, 1, 3}},
+      {R"(["open)", {1, 1, 2}},
+  };
+  for (const auto& [text, expected] : cases) {
+    CAPTURE(text);
+    const auto parsed = JsonView::parse(text);
+    REQUIRE_FALSE(parsed);
+    CHECK(parsed.error().location == expected);
+    CHECK(parsed.error().message.ends_with(" at line " + std::to_string(expected.line) +
+                                           ", column " +
+                                           std::to_string(expected.column)));
+    CHECK(parsed.error().issues.empty());
+    const auto check = [&](const auto& result) {
+      REQUIRE_FALSE(result);
+      CHECK(result.error().location == expected);
+      REQUIRE(result.error().issues.size() == 1);
+      CHECK(result.error().issues.front().kind == scrydantic::IssueKind::invalid_json);
+      CHECK(result.error().issues.front().path.empty());
+    };
+    check(scrydantic::decode<Point>(text));
+    check(scrydantic::decode<Point>(json(std::string{text})));
+    check(walk.invoke(text));
+  }
+}
+
+TEST_CASE("errors without a source position leave it absent") {
+  struct Positive {
+    [[= scrydantic::range{.min = 1}]] int count;
+  };
+  const auto checked = scrydantic::validate(Positive{0});
+  REQUIRE_FALSE(checked);
+  CHECK_FALSE(checked.error().location);
+  const auto written = scrydantic::encode(json("{"));
+  REQUIRE_FALSE(written);
+  CHECK_FALSE(written.error().location);
+  const auto coerced = scrydantic::decode<Point>(R"("{")", {.coerce_structures = true});
+  REQUIRE_FALSE(coerced);
+  CHECK_FALSE(coerced.error().location);
 }
 
 // The host's parser read `1e2` as a number with an exponent, which is not an

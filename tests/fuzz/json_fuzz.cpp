@@ -180,7 +180,8 @@ void check_rejection(const json::Rejection& rejection, const std::string_view in
   if (!json::validate(json::quote(input.substr(0, rejection.offset)))) {
     fail("the bytes before a rejection are not valid UTF-8", input);
   }
-  if (json::describe(input, rejection).empty()) {
+  const auto error = json::describe(input, rejection);
+  if (error.description.empty() || error.location.offset != rejection.offset) {
     fail("a rejection has no description", input);
   }
 }

@@ -5,6 +5,7 @@
 #include <expected>
 #include <optional>
 #include <scrydantic/detail/json_utf.hpp> // IWYU pragma: export
+#include <scrydantic/error.hpp>
 #include <scrydantic/json.hpp>
 #include <string>
 #include <string_view>
@@ -31,13 +32,19 @@ enum class json_validity : std::uint8_t {
 // Appends `text` as a canonical JSON string; returns false (unchanged) if not UTF-8.
 [[nodiscard]] bool append_utf8_json_string(std::string& output, std::string_view text);
 
+// The caller adds its own message prefix and, for decoding, a root issue.
+struct json_parse_error {
+  std::string description{};
+  JsonLocation location{};
+};
+
 // Borrowed handle to a parsed Value; avoids JsonView's two atomic ref-count ops per
 // node. Valid while any JsonView into its Document lives; default-constructed is null.
 class json_node {
 public:
   json_node() noexcept = default;
 
-  [[nodiscard]] static std::expected<JsonView, std::string>
+  [[nodiscard]] static std::expected<JsonView, json_parse_error>
   parse(std::string_view text);
 
   // Default-constructed view yields null.

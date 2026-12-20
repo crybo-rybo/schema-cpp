@@ -28,7 +28,7 @@ namespace {
 JsonView::JsonView(std::shared_ptr<const void> value) noexcept
     : value_(std::move(value)) {}
 
-std::expected<JsonView, std::string>
+std::expected<JsonView, detail::json_parse_error>
 detail::json_node::parse(const std::string_view text) {
   auto document = detail::json::parse(text);
   if (!document) {
@@ -40,10 +40,13 @@ detail::json_node::parse(const std::string_view text) {
 }
 
 Result<JsonView> JsonView::parse(const std::string_view text) {
-  return detail::json_node::parse(text).transform_error([](const std::string& reason) {
-    auto message = "JSON text is not valid: " + reason;
-    return Error{.message = message, .model_message = std::move(message)};
-  });
+  return detail::json_node::parse(text).transform_error(
+      [](const detail::json_parse_error& error) {
+        auto message = "JSON text is not valid: " + error.description;
+        return Error{.message = message,
+                     .model_message = std::move(message),
+                     .location = error.location};
+      });
 }
 
 Result<JsonView> JsonView::parse(const Json& json) {

@@ -852,13 +852,17 @@ key gives `/`, and `a/b~c` followed by index 2 gives `/a~1b~0c/2`. URI
 fragment prefixes and percent encoding are separate steps.
 
 Text that is not JSON at all is one `IssueKind::invalid_json` issue at `$`.
-The message says why and where reading stopped. Lines and columns count from
-1, and a column counts characters (code points), not bytes:
+The parser also supplies `error.location`, an optional `JsonLocation`.
+Its `offset` counts bytes from zero. Its `line` and `column` count from one.
+A line starts after each LF, and each Unicode code point, including a tab,
+occupies one column. The position is in the original text, so each byte in an
+ASCII escape counts separately.
 
 ```cpp
 auto broken = scrydantic::decode<Reading>(R"({"degrees" 3})");
-broken.error().message;
-// JSON text is not valid JSON: expected ':' at line 1, column 12
+if (!broken && broken.error().location) {
+  auto at = *broken.error().location; // offset 11, line 1, column 12
+}
 ```
 
 Tool arguments that are not JSON fail the same way, as
@@ -869,6 +873,15 @@ Tool arguments that are not JSON fail the same way, as
 `expected ',' or '}'`, `expected a digit`, `number out of range`,
 `unterminated string`, `unescaped control character`, `invalid escape`,
 `invalid UTF-8`, and `nesting deeper than 256`.
+
+`JsonView::parse` leaves `issues` empty. All three text entry points report
+the same position for a syntax failure. An unexpected end of input points
+one byte past the last byte (`offset == text.size()`). An unterminated string
+points to its opening quote. The location stores numbers only, so it
+survives the original text. Typed validation, encoding, and ordinary failures
+while decoding a parsed view have no input position. A malformed structure
+inside a coerced string produces a type issue at the string's path and leaves
+the outer location empty.
 
 **Decoding text-only sources.** Some sources carry every value as text: the
 variables of a URL, the fields of a form, environment variables, command-line

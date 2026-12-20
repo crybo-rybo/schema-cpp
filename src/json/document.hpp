@@ -6,6 +6,7 @@
 #include <new>
 #include <optional>
 #include <scrydantic/detail/json_text.hpp>
+#include <scrydantic/error.hpp>
 #include <scrydantic/json.hpp>
 #include <span>
 #include <string>
@@ -225,19 +226,11 @@ using Validity = json_validity;
 
 [[nodiscard]] std::string_view reason(Fault fault) noexcept;
 
-// 1-based line (LF-delimited) and code-point column (tab = 1 column).
-struct Position {
-  std::size_t line{};
-  std::size_t column{};
-
-  [[nodiscard]] bool operator==(const Position&) const = default;
-};
-
 // Counts non-continuation UTF-8 bytes (valid for the UTF-8 prefix before rejection).
-[[nodiscard]] Position locate(std::string_view text, std::size_t offset) noexcept;
+[[nodiscard]] JsonLocation locate(std::string_view text, std::size_t offset) noexcept;
 
 // Formats "<reason> at line <line>, column <column>".
-[[nodiscard]] std::string describe(std::string_view text, Rejection rejection);
+[[nodiscard]] json_parse_error describe(std::string_view text, Rejection rejection);
 
 void write(const Value& value, std::string& output);
 

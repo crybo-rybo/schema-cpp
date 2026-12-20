@@ -121,8 +121,8 @@ template <typename Type>
 decode(const std::string_view text, const DecodeOptions& options = {},
        std::optional<RecoveryHandler> on_recovery = {}) {
   return detail::json_node::parse(text)
-      .transform_error([](const std::string& reason) {
-        return detail::invalid_json_error("JSON text is not valid JSON", reason);
+      .transform_error([](const detail::json_parse_error& error) {
+        return detail::invalid_json_error("JSON text is not valid JSON", error);
       })
       .and_then([&options, on_recovery](const JsonView& view) {
         return decode<Type>(view, options, on_recovery);

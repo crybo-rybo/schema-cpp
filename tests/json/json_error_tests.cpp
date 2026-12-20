@@ -60,7 +60,9 @@ TEST_CASE("failures other than decoding carry no issues") {
   const auto parsed = scrydantic::JsonView::parse(scrydantic::Json{.text = "{"});
   REQUIRE_FALSE(parsed);
   CHECK(parsed.error().issues.empty());
+  CHECK(parsed.error().location == scrydantic::JsonLocation{1, 1, 2});
   CHECK(scrydantic::tool_error("not today").issues.empty());
+  CHECK_FALSE(scrydantic::tool_error("not today").location);
 }
 
 TEST_CASE("rejection tells the host the model's text unless it is given its own") {

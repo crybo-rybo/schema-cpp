@@ -40,8 +40,9 @@ namespace core = scrydantic::detail;
   REQUIRE(canonicalized == document.has_value());
   if (!document) {
     // The whole error: the document's rejection, for the host and the model.
-    const auto description = json::describe(input, document.error());
-    CHECK(viewed.error().message == "JSON text is not valid: " + description);
+    const auto error = json::describe(input, document.error());
+    CHECK(viewed.error().message == "JSON text is not valid: " + error.description);
+    CHECK(viewed.error().location == error.location);
     CHECK(viewed.error().model_message == viewed.error().message);
     CHECK(viewed.error().issues.empty());
     CHECK(appended.empty());

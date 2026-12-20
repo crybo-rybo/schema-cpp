@@ -17,6 +17,7 @@
 #include <new>
 #include <optional>
 #include <scrydantic/detail/json_text.hpp>
+#include <scrydantic/error.hpp>
 #include <scrydantic/json.hpp>
 #include <span>
 #include <string>
@@ -1083,26 +1084,27 @@ std::string_view reason(const Fault fault) noexcept {
   return fault_reasons[std::to_underlying(fault)];
 }
 
-Position locate(const std::string_view text, const std::size_t offset) noexcept {
+JsonLocation locate(const std::string_view text, const std::size_t offset) noexcept {
   const auto before = text.substr(0, offset);
   const auto line_feed = before.rfind('\n');
   const auto line =
       line_feed == std::string_view::npos ? before : before.substr(line_feed + 1);
   return {
+      .offset = offset,
       .line = 1U + static_cast<std::size_t>(std::ranges::count(before, '\n')),
       .column = 1U + static_cast<std::size_t>(std::ranges::count_if(
                          line, [](const char byte) { return !is_continuation(byte); })),
   };
 }
 
-std::string describe(const std::string_view text, const Rejection rejection) {
+json_parse_error describe(const std::string_view text, const Rejection rejection) {
   const auto position = locate(text, rejection.offset);
   std::string description{reason(rejection.fault)};
   description.append(" at line ");
   description.append(std::to_string(position.line));
   description.append(", column ");
   description.append(std::to_string(position.column));
-  return description;
+  return {.description = std::move(description), .location = position};
 }
 
 void write(const Value& value, std::string& output) { write_value(value, output); }

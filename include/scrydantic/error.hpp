@@ -72,6 +72,16 @@ enum class ErrorStage : std::uint8_t {
   result_encoding,
 };
 
+/// Position in JSON input. The byte offset starts at zero. Lines and Unicode
+/// code-point columns start at one, with LF starting a new line.
+struct JsonLocation {
+  std::size_t offset{};
+  std::size_t line{};
+  std::size_t column{};
+
+  [[nodiscard]] bool operator==(const JsonLocation&) const = default;
+};
+
 /// Error value returned by fallible Scrydantic operations.
 struct Error {
   /// Host-side diagnostic (uses validator `message` for failed_check when non-empty).
@@ -83,6 +93,8 @@ struct Error {
   ErrorStage stage{};
   /// True only when the report discarded at least one further issue.
   bool truncated{};
+  /// Present for input parser failures. End of input has offset text.size().
+  std::optional<JsonLocation> location{};
 };
 
 /// Builds a validator rejection or tool refusal Error; empty host_message copies
