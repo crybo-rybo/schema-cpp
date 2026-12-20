@@ -402,13 +402,25 @@ TEST_CASE("require_all_members distinguishes absent keys from bad values under "
   CHECK(recs == 0);
   CHECK(issue_lines(cls_miss.error()) == missing_at({"$.n", "$.tag", "$.child"}));
 
+  constexpr std::string_view partial = R"({"n":1,"tag":null,"child":{"v":1}})";
+  for (const auto options : {strict, strict_val}) {
+    expect_fail_all<ClassRecover>(partial, options, missing_at({"$.child.s"}));
+    const auto inner_miss =
+        sc::decode<ClassRecover>(partial, options, [&](const sc::Error&) { ++recs; });
+    REQUIRE_FALSE(inner_miss);
+    CHECK(recs == 0);
+  }
+
+  expect_fail_all<ClassRecover>(R"({"n":1,"tag":null,"child":{}})", strict,
+                                missing_at({"$.child.v", "$.child.s"}));
+
   log.clear();
-  const auto inner_miss = sc::decode<ClassRecover>(
-      R"({"n":1,"tag":null,"child":{"v":1}})", strict,
+  const auto invalid = sc::decode<ClassRecover>(
+      R"({"n":1,"tag":null,"child":{"v":1,"s":42}})", strict,
       [&](const sc::Error& e) { log.push_back(e.model_message); });
-  REQUIRE(inner_miss);
-  CHECK(inner_miss->child == Leaf{.v = 11, .s = "fb"});
-  CHECK(log == Lines{"$.child.s is a required member"});
+  REQUIRE(invalid);
+  CHECK(invalid->child == Leaf{.v = 11, .s = "fb"});
+  CHECK(log == Lines{"$.child.s must be a string"});
 
   const auto relaxed = sc::decode<Recoverable>("{}", {.validate_defaults = true});
   REQUIRE_FALSE(relaxed);

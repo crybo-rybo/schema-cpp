@@ -250,9 +250,10 @@ private:
       return true;
     }
     report_->stopped = true;
-    // Keep a rejected coerced structure until all enclosing default_on_error
-    // attempts have seen it. Its rejection must survive a full issue list.
-    return kind == IssueKind::invalid_json;
+    // Strict failures must reach enclosing default_on_error attempts even
+    // when the issue list is full.
+    return kind == IssueKind::invalid_json ||
+           (options().require_all_members && kind == IssueKind::missing_member);
   }
 
   [[nodiscard]] std::vector<PathSegment> path() const {
@@ -376,6 +377,14 @@ inline void trim_issues(decode_report& report) {
 decode_cursor::recover(const std::size_t first) const {
   auto& report = *report_;
   const auto issues = std::span{report.issues}.subspan(first);
+  // A fallback for the enclosing value cannot supply missing wire members.
+  if (report.options.require_all_members &&
+      std::ranges::contains(issues, IssueKind::missing_member, &Issue::kind)) {
+    if (report.issues.size() - report.first_issue > max_issues) {
+      report.stopped = true;
+    }
+    return attempt::rejected;
+  }
   auto& hosts = report.host_reasons;
   const auto reasons = std::ranges::lower_bound(
       hosts, first, {}, &std::pair<std::size_t, std::string>::first);

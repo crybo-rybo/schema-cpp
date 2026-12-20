@@ -1198,10 +1198,10 @@ changing `schema_v`, `input_schema_v`, or `fields_v`:
   structs' wire members are required.
 - `std::optional` members — both regular and `skip_null` — require the key to
   be present; explicit `null` satisfies presence and decodes to `std::nullopt`.
-- Under `default_on_error`, an absent key fails with `missing_member` and never
-  invokes `on_recovery`, whereas a supplied invalid value still falls back to
-  its default, invokes `on_recovery` once, and runs default validation when
-  `validate_defaults = true`.
+- A missing key fails with `missing_member` even when an enclosing member has
+  `default_on_error`. No recovery callback runs for that failure. Other errors
+  in a supplied value still trigger fallback, invoke `on_recovery` once, and
+  run default validation when `validate_defaults = true`.
 - Under `validate_defaults = true`, omitted keys fail immediately with
   `missing_member` before default validation.
 - On bound tools with C++ default arguments, each omitted parameter reports one
