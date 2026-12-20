@@ -105,7 +105,9 @@ TEST_CASE("tools and tool sets accept plain string_view JSON text directly") {
   CHECK(literal_call->text == R"("Oslo:3:C")");
 
   const std::string owned{R"({"city":"Lima","days":2,"metric":false})"};
-  const auto string_call = set->find("forecast")->invoke(owned);
+  const auto* forecast = set->find("forecast");
+  REQUIRE(forecast != nullptr);
+  const auto string_call = forecast->invoke(owned);
   REQUIRE(string_call);
   CHECK(string_call->text == R"("Lima:2:F")");
 

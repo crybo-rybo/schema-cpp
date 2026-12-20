@@ -288,7 +288,9 @@ TEST_CASE("a view call decodes the document the host parsed, not a copy of it") 
 TEST_CASE("arguments spelled in braces are text") {
   const auto set = scrydantic::ToolSet<>::make(scrydantic::bind<^^trail_tools>());
   REQUIRE(set);
-  const auto direct = set->find("walk")->invoke({.text = R"({"steps":1})"});
+  const auto* walk = set->find("walk");
+  REQUIRE(walk != nullptr);
+  const auto direct = walk->invoke({.text = R"({"steps":1})"});
   REQUIRE(direct);
   CHECK(direct->text == "2");
   const auto by_name = set->invoke("walk", {R"({"steps":2})"});
