@@ -3667,3 +3667,73 @@ TEST_CASE("encode_into with EncodeOptions handles aliased output buffers safely"
   CHECK(bad_num.payload.text == R"({ "ok" : true })");
   CHECK(bad_num_status.error().message == "$.value must be finite");
 }
+
+TEST_CASE("decode accepts borrowed JsonRef values from JsonView traversal") {
+  struct RefItem {
+    std::string name{};
+    [[= schemacpp::default_on_error]] int count{7};
+  };
+
+  const auto doc = schemacpp::JsonView::parse(
+      R"({"items":[{"count":3,"name":"alpha"},{"count":"4","name":"beta"}],"nested":{"count":"bad","name":"gamma"},"scalar":42})");
+  REQUIRE(doc);
+
+  const auto items_view = doc->find("items");
+  REQUIRE(items_view);
+  std::vector<RefItem> decoded_items{};
+  for (const schemacpp::JsonRef elem : items_view->elements()) {
+    const auto item = schemacpp::decode<RefItem>(
+        elem, schemacpp::DecodeOptions{.coerce_scalars = true});
+    REQUIRE(item);
+    decoded_items.push_back(*item);
+  }
+  REQUIRE(decoded_items.size() == 2);
+  CHECK(decoded_items[0].name == "alpha");
+  CHECK(decoded_items[0].count == 3);
+  CHECK(decoded_items[1].name == "beta");
+  CHECK(decoded_items[1].count == 4);
+
+  bool saw_nested = false;
+  for (const auto [key, value] : doc->members()) {
+    if (key == "scalar") {
+      const auto n = schemacpp::decode<int>(value);
+      REQUIRE(n);
+      CHECK(*n == 42);
+    } else if (key == "nested") {
+      saw_nested = true;
+      std::size_t recoveries = 0;
+      const auto recovered = schemacpp::decode<RefItem>(
+          value, {}, [&](const schemacpp::Error&) { ++recoveries; });
+      REQUIRE(recovered);
+      CHECK(recovered->name == "gamma");
+      CHECK(recovered->count == 7);
+      CHECK(recoveries == 1);
+
+      const auto child = value.find("name");
+      REQUIRE(child);
+      const auto wrong = schemacpp::decode<int>(*child);
+      REQUIRE_FALSE(wrong);
+      CHECK(wrong.error().issues.size() == 1);
+      CHECK(wrong.error().issues[0].kind == schemacpp::IssueKind::wrong_type);
+      CHECK(wrong.error().message == "$ must be an integer");
+    }
+  }
+  CHECK(saw_nested);
+
+  // Verify JsonRef errors (including duplicate keys) match JsonView and existing
+  // overloads remain unambiguous.
+  const auto dup_doc = schemacpp::JsonView::parse(R"({"dup":{"name":"a","name":"b"}})");
+  REQUIRE(dup_doc);
+  for (const auto [key, value] : dup_doc->members()) {
+    CHECK(key == "dup");
+    const auto dup_err = schemacpp::decode<RefItem>(
+        value, schemacpp::DecodeOptions{.reject_duplicate_keys = true});
+    const auto view_err = schemacpp::decode<RefItem>(
+        *dup_doc->find("dup"), schemacpp::DecodeOptions{.reject_duplicate_keys = true});
+    REQUIRE_FALSE(dup_err);
+    REQUIRE_FALSE(view_err);
+    CHECK(dup_err.error().message == view_err.error().message);
+  }
+  CHECK(schemacpp::decode<int>("123").value() == 123);
+  CHECK(schemacpp::decode<int>(schemacpp::Json{.text = "456"}).value() == 456);
+}

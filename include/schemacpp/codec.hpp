@@ -195,6 +195,19 @@ decode(const JsonView& view, const DecodeOptions& options = {},
   }
 }
 
+/// Decodes a borrowed JSON value yielded by JsonView/JsonRef traversal into a
+/// reflected value, checking constraints and validators.
+template <typename Type>
+[[nodiscard]] detail::decoded_t<Type>
+decode(const JsonRef ref, const DecodeOptions& options = {},
+       std::optional<RecoveryHandler> on_recovery = {}) {
+  if constexpr (!detail::decode_target<Type>::problem.empty()) {
+    return std::unexpected(Error{});
+  } else {
+    return detail::decode<Type>(detail::json_node{ref}, options, on_recovery);
+  }
+}
+
 /// Parses JSON text and decodes it into a reflected value.
 template <typename Type>
 [[nodiscard]] detail::decoded_t<Type>
