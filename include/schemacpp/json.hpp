@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
-#include <memory>
 #include <optional>
 #include <schemacpp/detail/json_bytes.hpp>
 #include <schemacpp/detail/json_compact.hpp>
@@ -20,6 +19,9 @@ namespace schemacpp {
 
 namespace detail {
 class json_node;
+struct json_document_header;
+void retain_json_document(json_document_header* owner) noexcept;
+void release_json_document(json_document_header* owner) noexcept;
 } // namespace detail
 
 /// Unvalidated serialized JSON boundary value (validated by consuming operations).
@@ -184,7 +186,44 @@ inline auto JsonRef::members() const {
 /// lexicographic order).
 class JsonView final {
 public:
-  JsonView() = default;
+  JsonView() noexcept = default;
+  JsonView(const JsonView& other) noexcept
+      : value_{other.value_}, owner_{other.owner_} {
+    if (owner_ != nullptr) {
+      detail::retain_json_document(owner_);
+    }
+  }
+  JsonView(JsonView&& other) noexcept
+      : value_{std::exchange(other.value_, nullptr)},
+        owner_{std::exchange(other.owner_, nullptr)} {}
+  JsonView& operator=(const JsonView& other) noexcept {
+    if (this != &other) {
+      if (other.owner_ != nullptr) {
+        detail::retain_json_document(other.owner_);
+      }
+      if (owner_ != nullptr) {
+        detail::release_json_document(owner_);
+      }
+      value_ = other.value_;
+      owner_ = other.owner_;
+    }
+    return *this;
+  }
+  JsonView& operator=(JsonView&& other) noexcept {
+    if (this != &other) {
+      if (owner_ != nullptr) {
+        detail::release_json_document(owner_);
+      }
+      value_ = std::exchange(other.value_, nullptr);
+      owner_ = std::exchange(other.owner_, nullptr);
+    }
+    return *this;
+  }
+  ~JsonView() {
+    if (owner_ != nullptr) {
+      detail::release_json_document(owner_);
+    }
+  }
 
   /// Parses JSON text; on failure returns an Error with 1-based line/code-point column
   /// and empty `issues` (see docs/guide.md for reason strings).
@@ -261,12 +300,14 @@ private:
   friend class detail::json_node;
   friend class JsonRef;
 
-  explicit JsonView(std::shared_ptr<const void> value) noexcept;
-  [[nodiscard]] JsonRef ref() const noexcept { return JsonRef{value_.get()}; }
+  JsonView(const void* value, detail::json_document_header* owner) noexcept
+      : value_{value}, owner_{owner} {}
+  [[nodiscard]] JsonRef ref() const noexcept { return JsonRef{value_}; }
   [[nodiscard]] std::optional<JsonView>
   own(std::optional<JsonRef> child) const noexcept;
 
-  std::shared_ptr<const void> value_{};
+  const void* value_{};
+  detail::json_document_header* owner_{};
 };
 
 /// Quotes and escapes UTF-8 text as a JSON string literal.

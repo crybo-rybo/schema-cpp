@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <compare>
 #include <cstddef>
@@ -80,11 +81,22 @@ void* Arena::take(const std::size_t bytes, const std::align_val_t alignment) {
   const auto multiple = static_cast<std::size_t>(alignment);
   std::size_t start = (used_ + multiple - 1U) & ~(multiple - 1U);
   if (start > capacity_ || bytes > capacity_ - start) {
+    if (bytes > next_chunk_) {
+      return allocate_oversized(bytes);
+    }
     add_chunk(bytes);
     start = 0;
   }
   used_ = start + bytes;
   return base_ + start;
+}
+
+void* Arena::allocate_oversized(const std::size_t bytes) {
+  // Exact-sized side chunk: keeps the active chunk's remaining slack and does
+  // not inflate next_chunk_ for later small allocations.
+  void* const memory = ::operator new(sizeof(Chunk) + bytes);
+  chunks_.reset(::new (memory) Chunk{.next = chunks_.release()});
+  return static_cast<char*>(memory) + sizeof(Chunk);
 }
 
 void Arena::add_chunk(const std::size_t bytes) {
@@ -162,10 +174,36 @@ constexpr std::uint64_t byte_highs = 0x8080808080808080U;
   return (word & byte_highs) == 0 && !word_needs_escape(word);
 }
 
-// 3x input covers the input copy plus parsed values/unescaped strings in one chunk.
-[[nodiscard]] std::size_t first_chunk_for(const std::size_t size) noexcept {
-  constexpr std::size_t smallest = 256;
-  constexpr std::size_t largest = std::size_t{1} << 16U;
+// Sizing for owning parses (input copy + nodes + unescaped strings in one chunk).
+[[nodiscard]] std::size_t first_chunk_for_owned(const std::size_t size) noexcept {
+  constexpr std::size_t smallest = 128;
+  constexpr std::size_t small_limit = 256;
+  constexpr std::size_t medium_limit = std::size_t{512} << 10U;
+  constexpr std::size_t slack = std::size_t{64} << 10U;
+  if (size <= small_limit) {
+    return std::max(size * 5U, smallest);
+  }
+  if (size <= medium_limit) {
+    return (size * 4U) + 64U;
+  }
+  return size + slack;
+}
+
+[[nodiscard]] std::size_t next_chunk_for_owned(const std::size_t size,
+                                               const std::size_t first) noexcept {
+  constexpr std::size_t medium_limit = std::size_t{512} << 10U;
+  constexpr std::size_t large_step = std::size_t{64} << 10U;
+  constexpr std::size_t max_step = std::size_t{1} << 20U;
+  if (size > medium_limit) {
+    return large_step;
+  }
+  return std::clamp(first / 2U, std::size_t{256}, max_step);
+}
+
+// Sizing for borrowed parses (input is not copied; local stack handles small inputs).
+[[nodiscard]] std::size_t first_chunk_for_borrowed(const std::size_t size) noexcept {
+  constexpr std::size_t smallest = 512;
+  constexpr std::size_t largest = std::size_t{1} << 20U;
   constexpr std::size_t scale = 3U;
   if (size >= largest / scale) {
     return largest;
@@ -196,7 +234,7 @@ template <class T>
   return {stored, values.size()};
 }
 
-void append_utf8(std::string& output, const std::uint32_t code_point) {
+template <class Sink> void append_utf8(Sink& output, const std::uint32_t code_point) {
   const auto byte = [](const std::uint32_t value) { return static_cast<char>(value); };
   if (code_point < 0x80U) {
     output.push_back(byte(code_point));
@@ -255,65 +293,97 @@ void append_utf8(std::string& output, const std::uint32_t code_point) {
   return diagnostic;
 }
 
-// Open containers use stacks of trivial items. Pop returns the tail slice
-// for copying to the document before another push can overwrite it. The sort
-// indices only need reserve(), as they are rebuilt from scratch for each object.
-template <typename T> class Buffer {
-public:
-  explicit Buffer(Arena& scratch) noexcept : scratch_{&scratch} {}
+// Stack-first scratch buffer for trivial items; frees old heap storage on growth
+// instead of leaking prior capacities into a bump arena.
+template <typename T, std::size_t InlineCapacity> class ScratchStack {
+  static_assert(std::is_trivially_copyable_v<T>);
+  static_assert(std::is_trivially_destructible_v<T>);
+  static_assert(alignof(T) <= alignof(std::max_align_t));
 
+public:
+  ScratchStack() noexcept = default;
+  ~ScratchStack() noexcept { ::operator delete(heap_); }
+  ScratchStack(const ScratchStack&) = delete;
+  ScratchStack& operator=(const ScratchStack&) = delete;
+
+  [[nodiscard]] const T* data() const noexcept { return data_; }
   [[nodiscard]] std::size_t size() const noexcept { return size_; }
 
+  void clear() noexcept { size_ = 0; }
+
   [[nodiscard]] std::span<T> reserve(const std::size_t count) {
-    if (count > slots_.size()) {
+    if (count > capacity_) [[unlikely]] {
       grow(count);
     }
-    return slots_.first(count);
+    return {data_, count};
   }
 
   void push(const T& value) {
-    const auto slots = reserve(size_ + 1);
-    std::construct_at(slots.data() + size_, value);
+    if (size_ == capacity_) [[unlikely]] {
+      grow(size_ + 1);
+    }
+    std::construct_at(data_ + size_, value);
     ++size_;
+  }
+
+  void push_back(const T value) { push(value); }
+
+  void append(const T* const first, const T* const last) {
+    const auto count = static_cast<std::size_t>(last - first);
+    if (count == 0) {
+      return;
+    }
+    const std::size_t next_size = size_ + count;
+    if (next_size > capacity_) [[unlikely]] {
+      grow(next_size);
+    }
+    std::uninitialized_copy_n(first, count, data_ + size_);
+    size_ = next_size;
   }
 
   [[nodiscard]] std::span<const T> pop(const std::size_t first) noexcept {
     const auto end = std::exchange(size_, first);
-    return slots_.subspan(first, end - first);
+    return {data_ + first, end - first};
   }
 
 private:
-  void grow(const std::size_t count) {
-    constexpr std::size_t initial = 16;
-    const auto capacity = std::max({count, initial, 2 * slots_.size()});
-    auto* next = scratch_->allocate<T>(capacity);
+  void grow(const std::size_t needed) {
+    const std::size_t next_cap = std::max(needed, capacity_ * 2U);
+    auto* const next = static_cast<T*>(::operator new(next_cap * sizeof(T)));
     if (size_ != 0) {
-      std::uninitialized_copy_n(slots_.data(), size_, next);
+      std::uninitialized_copy_n(data_, size_, next);
     }
-    slots_ = {next, capacity};
+    ::operator delete(heap_);
+    heap_ = next;
+    data_ = next;
+    capacity_ = next_cap;
   }
 
-  Arena* scratch_;
-  std::span<T> slots_{};
+  // Deliberately uninitialized so scalar-only parses do not memset scratch storage.
+  alignas(T) std::array<char, InlineCapacity * sizeof(T)> local_;
+  T* data_{reinterpret_cast<T*>(local_.data())};
+  T* heap_{};
   std::size_t size_{};
+  std::size_t capacity_{InlineCapacity};
 };
 
 // Copies members sorted by key (last occurrence wins for duplicates); sorts indices
 // to preserve document order stability without moving Member structs.
 [[nodiscard]] Value stored_object(Arena& arena, const std::span<const Member> members,
-                                  Buffer<std::size_t>& indices,
+                                  ScratchStack<std::uint32_t, 32>& indices,
                                   const char* const begin) {
   if (in_key_order(members)) {
     return Builder::make(stored_contents(arena, members), false);
   }
   const auto order = indices.reserve(members.size());
   for (std::size_t position = 0; position < order.size(); ++position) {
-    std::construct_at(order.data() + position, position);
+    std::construct_at(order.data() + position, static_cast<std::uint32_t>(position));
   }
-  std::ranges::sort(order, [members](const std::size_t left, const std::size_t right) {
-    const auto compared = members[left].key <=> members[right].key;
-    return std::is_eq(compared) ? left < right : std::is_lt(compared);
-  });
+  std::ranges::sort(order,
+                    [members](const std::uint32_t left, const std::uint32_t right) {
+                      const auto compared = members[left].key <=> members[right].key;
+                      return std::is_eq(compared) ? left < right : std::is_lt(compared);
+                    });
   auto* const stored = arena.allocate<Member>(members.size());
   std::size_t kept = 0;
   std::size_t repeated = members.size();
@@ -322,7 +392,7 @@ private:
     const bool replaced =
         index + 1 < order.size() && members[order[index + 1]].key == member.key;
     if (replaced) {
-      repeated = std::min(repeated, order[index + 1]);
+      repeated = std::min(repeated, static_cast<std::size_t>(order[index + 1]));
     } else {
       std::construct_at(stored + kept, member);
       ++kept;
@@ -340,16 +410,12 @@ struct Workspace {
   explicit Workspace(Arena& document_arena) noexcept : arena{&document_arena} {}
 
   Arena* arena;
-  // Deliberately uninitialized, including on the scalar-only path. The
-  // buffers share scratch space that is freed as soon as parsing finishes.
-  alignas(std::max_align_t) std::array<char, 2048> local;
-  Arena scratch{2 * sizeof(local), local};
   // Stacks of open container items; finished containers pop their tail slice.
-  Buffer<Value> values{scratch};
-  Buffer<Member> members{scratch};
-  Buffer<std::size_t> order{scratch};
+  ScratchStack<Value, 32> values{};
+  ScratchStack<Member, 32> members{};
+  ScratchStack<std::uint32_t, 32> order{};
   // Scratch buffer for unescaping a string.
-  std::string text{};
+  ScratchStack<char, 256> text{};
 };
 
 // Shared recursive-descent grammar for parser (Build=true) and allocation-free
@@ -1030,7 +1096,7 @@ std::expected<Document, Rejection> parse(const std::string_view text) {
   if (text.empty()) {
     return std::unexpected(Rejection{.fault = Fault::empty_input, .offset = 0});
   }
-  Arena arena{first_chunk_for(text.size())};
+  Arena arena{first_chunk_for_owned(text.size())};
   // Copy input once into the arena so source spans and unescaped strings borrow it.
   const std::string_view owned =
       stored_text(arena, text.data(), text.data() + text.size());
@@ -1223,9 +1289,66 @@ std::string quote(const std::string_view text) {
 
 namespace schemacpp::detail {
 
+// Single-allocation owner for JsonView: header + root Value + inline initial chunk.
+struct alignas(std::max_align_t) json_document_header {
+  std::atomic<std::size_t> refs{1};
+  json::Chunks chunks{};
+  json::Value root{};
+};
+
+void retain_json_document(json_document_header* const owner) noexcept {
+  owner->refs.fetch_add(1U, std::memory_order_relaxed);
+}
+
+void release_json_document(json_document_header* const owner) noexcept {
+  if (owner->refs.fetch_sub(1U, std::memory_order_acq_rel) == 1U) {
+    owner->~json_document_header();
+    ::operator delete(owner);
+  }
+}
+
+namespace json {
+
+namespace {
+
+struct DestroyHeader {
+  void operator()(json_document_header* const header) const noexcept {
+    header->~json_document_header();
+    ::operator delete(header);
+  }
+};
+
+} // namespace
+
+std::expected<std::pair<const Value*, json_document_header*>, Rejection>
+parse_shared(const std::string_view text) {
+  if (text.empty()) {
+    return std::unexpected(Rejection{.fault = Fault::empty_input, .offset = 0});
+  }
+  const std::size_t first_cap = first_chunk_for_owned(text.size());
+  const std::size_t next_cap = next_chunk_for_owned(text.size(), first_cap);
+  void* const raw = ::operator new(sizeof(json_document_header) + first_cap);
+  std::unique_ptr<json_document_header, DestroyHeader> header{
+      ::new (raw) json_document_header{}};
+  auto* const inline_base = static_cast<char*>(raw) + sizeof(json_document_header);
+  Arena arena{next_cap, {inline_base, first_cap}};
+  const std::string_view owned =
+      stored_text(arena, text.data(), text.data() + text.size());
+  Workspace workspace{arena};
+  Reader<true> reader{owned, &workspace};
+  if (!reader.document(header->root)) {
+    return std::unexpected(reader.rejection());
+  }
+  header->chunks = std::move(arena).take_chunks();
+  auto* const owned_header = header.release();
+  return std::pair{&owned_header->root, owned_header};
+}
+
+} // namespace json
+
 std::expected<json_node, json_parse_error>
 json_input::parse(const std::string_view text) & {
-  json::Arena arena{json::first_chunk_for(text.size()), local_};
+  json::Arena arena{json::first_chunk_for_borrowed(text.size()), local_};
   json::Workspace workspace{arena};
   json::Reader<true> reader{text, &workspace};
   if (!reader.document(root_)) {

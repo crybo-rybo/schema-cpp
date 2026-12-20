@@ -63,6 +63,7 @@ private:
   static constexpr std::size_t chunk_alignment = alignof(std::max_align_t);
 
   [[nodiscard]] void* take(std::size_t bytes, std::align_val_t alignment);
+  [[nodiscard]] void* allocate_oversized(std::size_t bytes);
   void add_chunk(std::size_t bytes);
 
   Chunks chunks_{};
@@ -118,6 +119,11 @@ struct Rejection {
 };
 
 [[nodiscard]] std::expected<Document, Rejection> parse(std::string_view text);
+
+// Parses into a single reference-counted allocation (header + initial chunk).
+// Returns (root Value pointer, refcount header with count == 1).
+[[nodiscard]] std::expected<std::pair<const Value*, json_document_header*>, Rejection>
+parse_shared(std::string_view text);
 
 // Allocation-free check matching parse(text).has_value().
 [[nodiscard]] bool validate(std::string_view text) noexcept;

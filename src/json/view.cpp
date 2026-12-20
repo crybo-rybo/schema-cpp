@@ -8,7 +8,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <memory>
 #include <optional>
 #include <schemacpp/detail/json_text.hpp>
 #include <schemacpp/error.hpp>
@@ -121,18 +120,13 @@ pointer_index(const std::string_view token) noexcept {
 
 } // namespace
 
-JsonView::JsonView(std::shared_ptr<const void> value) noexcept
-    : value_(std::move(value)) {}
-
 std::expected<JsonView, detail::json_parse_error>
 detail::json_node::parse(const std::string_view text) {
-  auto document = detail::json::parse(text);
-  if (!document) {
-    return std::unexpected(detail::json::describe(text, document.error()));
+  auto parsed = detail::json::parse_shared(text);
+  if (!parsed) {
+    return std::unexpected(detail::json::describe(text, parsed.error()));
   }
-  auto owner = std::make_shared<const detail::json::Document>(std::move(*document));
-  const detail::json::Value* const root = owner.get();
-  return JsonView{std::shared_ptr<const void>{std::move(owner), root}};
+  return JsonView{parsed->first, parsed->second};
 }
 
 Result<JsonView> JsonView::parse(const std::string_view text,
@@ -242,7 +236,10 @@ JsonView::own(const std::optional<JsonRef> child) const noexcept {
   if (!child) {
     return std::nullopt;
   }
-  return JsonView{std::shared_ptr<const void>{value_, child->value_}};
+  if (owner_ != nullptr) {
+    detail::retain_json_document(owner_);
+  }
+  return JsonView{child->value_, owner_};
 }
 
 std::optional<JsonView> JsonView::at(const std::size_t index) const noexcept {
@@ -251,7 +248,7 @@ std::optional<JsonView> JsonView::at(const std::size_t index) const noexcept {
 
 std::optional<std::string_view>
 JsonView::key_at(const std::size_t index) const noexcept {
-  const auto entries = node(value_.get()).members();
+  const auto entries = node(value_).members();
   if (index >= entries.size()) {
     return std::nullopt;
   }
@@ -259,7 +256,7 @@ JsonView::key_at(const std::size_t index) const noexcept {
 }
 
 std::optional<JsonView> JsonView::value_at(const std::size_t index) const noexcept {
-  if (index >= node(value_.get()).members().size()) {
+  if (index >= node(value_).members().size()) {
     return std::nullopt;
   }
   return own(ref().member(index).second);
@@ -297,8 +294,7 @@ std::string escape_json_string(const std::string_view value) {
 
 namespace detail {
 
-json_node::json_node(const JsonView& view) noexcept
-    : value_{&node(view.value_.get())} {}
+json_node::json_node(const JsonView& view) noexcept : value_{&node(view.value_)} {}
 
 Json json_node::to_json() const { return Json{.text = json::write(*value_)}; }
 
