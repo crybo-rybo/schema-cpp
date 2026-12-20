@@ -812,14 +812,16 @@ required member, an unknown member, an unknown enumerator or tag, and an array
 of the wrong length are all errors. Decoding does not stop at the first one.
 It reports up to 64 (`max_issues`), and then stops.
 
-A failure is an `Error` with three parts:
+In an `Error`, `message` gives one line per issue for the host log.
+`model_message` uses words from the schema, the input, or a validator's
+model-facing text. Keep host messages private. An invalid model initializer
+leaves the whole model message empty.
 
-- `message`: one line for each issue, for your logs.
-- `model_message`: the same lines, safe to send back to a model. Every word in
-  it comes from the schema, the input, or a validator's model-facing text.
-- `issues`: the same issues as data. Each `Issue` has a `kind` (an
-  `IssueKind`), a `path`, and a `reason`. `json_path(issue.path)` spells the
-  path, such as `$.shapes[0].radius`.
+`issues` holds the structured report. Each `Issue` has a `kind` (an
+`IssueKind`), a `path`, and a model-safe `reason`. A failure from checking
+an initializer has `from_default` set. `error.truncated` means at least one
+more issue was discarded. Exactly 64 issues fit without truncation. The same
+limit applies independently to validation and to each recovery report.
 
 ```cpp
 auto drawing = scrydantic::decode<Drawing>(
@@ -829,6 +831,25 @@ drawing.error().message;
 // $.shapes[0].radius must be a number
 // $.shapes[1].type must be one of: circle, square
 ```
+
+Here the first issue's path is the parent object. Its `unknown_key` owns
+the decoded string `"extra"`, even after the input document is gone. An
+empty key is an engaged optional holding `""`. Other issue kinds leave it
+empty. To address that member directly, append the key to a copy of the path.
+
+```cpp
+const auto& issues = drawing.error().issues;
+scrydantic::json_path(issues[1].path);     // $.shapes[0].radius
+scrydantic::json_pointer(issues[1].path);  // /shapes/0/radius
+auto path = issues[0].path;
+path.emplace_back(*issues[0].unknown_key);
+scrydantic::json_pointer(path);            // /extra
+```
+
+Both formatters are available from `<scrydantic/error.hpp>` in C++23.
+`json_pointer` produces the RFC 6901 string form. The root is `""`, an empty
+key gives `/`, and `a/b~c` followed by index 2 gives `/a~1b~0c/2`. URI
+fragment prefixes and percent encoding are separate steps.
 
 Text that is not JSON at all is one `IssueKind::invalid_json` issue at `$`.
 The message says why and where reading stopped. Lines and columns count from
@@ -1383,16 +1404,25 @@ result that fails is a bug in the tool, which the model cannot fix, so `invoke`
 reports it to the host alone: see **Failures**. A result type with no
 constraints and no validators is not checked, and costs nothing.
 
-**Failures.** `invoke` returns the same `Error` type for three kinds of
-failure. A host tells them apart by `issues` and `model_message`:
+**Failures.** Route a bound call by `error.stage` (an `ErrorStage`).
+A handler may itself return a decode error with a full set of issues.
+The outer stage is still `handler`. Its issues, messages and truncation flag
+remain available, so a host can inspect them without asking the caller to
+change valid arguments.
 
-| Failure | `issues` | `model_message` |
-|---|---|---|
-| The arguments did not decode, or a validator rejected them. | not empty | describes the issues |
-| The tool refused the call with `fail()`. | empty | the tool's text for the model |
-| The result broke a constraint or failed a validator of its own type, or could not be encoded. This is a host-side bug. | empty | empty |
+| Stage | What failed |
+|---|---|
+| `unknown_tool` | Name lookup in the set. |
+| `arguments` | Parsing, decoding or checking the arguments. |
+| `invalid_default` | Checking an initializer while decoding the arguments. |
+| `supplier` | A context supplier returned a failure. |
+| `handler` | The function or callable returned a failure. |
+| `result_validation` | A constraint or validator rejected the return value. |
+| `result_encoding` | Writing the return value as JSON failed. |
+| `unspecified` | No stage was set, as for an ordinary `Error` built by hand. |
 
-`message` has the host's text. For example:
+Only send `model_message` to the caller, and only when the host permits it.
+`message` can include private details. For example, consider this tool.
 
 ```cpp
 namespace notes {
@@ -1407,31 +1437,19 @@ scrydantic::Result<std::string> read(std::int32_t id) {
 ```
 
 ```text
-arguments     issues  model_message            message
-{"id":"one"}  1       $.id must be an integer  $.id must be an integer
-{"id":0}      0       no note has id 0         notes table has no row 0
-{"id":1}      0                                the value holds a string that is not valid UTF-8, so it cannot be JSON
+arguments     stage            model_message            message
+{"id":"one"}  arguments        $.id must be an integer  $.id must be an integer
+{"id":0}      handler          no note has id 0         notes table has no row 0
+{"id":1}      result_encoding                           the value holds a string that is not valid UTF-8, so it cannot be JSON
 ```
 
-A result that breaks its own constraints fails the third way too, and its
-`message` gives each path in the result and the reason. A tool that returns a
-`Booking` with nine guests fails with:
+Invalid defaults and result failures have no model message. A result that
+breaks its own constraints has a host message with the path and reason,
+for example `result $.guests must be at most 8`.
 
-```text
-result $.guests must be at most 8
-```
-
-The table covers returned errors only. A handler does not catch: an exception
-thrown by the tool, or by a validator that throws although it must not, leaves
-`invoke`, and `ToolSet::invoke` after it, with its type and message intact. A
-host that calls tools for a model catches around the call, or the first tool
-that throws ends the host.
-
-Such a host reports all three, and a thrown exception, as a failed call. It
-returns the model's text for the first two, and logs the third as a failure of
-its own. For a tool that threw, the model gets a fixed message and the log gets
-the exception's text, which was written for a developer and can say what the
-model should not be told:
+Exceptions thrown by tools or suppliers propagate through `invoke`. A host
+can catch around the call and send a fixed failure message. Keep the text
+of an exception in the log too.
 
 ```cpp
 struct Reply { std::string text; bool is_error{}; };
@@ -1449,16 +1467,15 @@ Reply call(const scrydantic::BoundTool<>& tool, scrydantic::Json arguments) {
     return {.text = result->text};
   }
   const scrydantic::Error& error = result.error();
-  if (!error.issues.empty()) {
-    // Bad arguments: the model can correct them and call again.
+  using scrydantic::ErrorStage;
+  if (error.stage == ErrorStage::arguments) {
     return {.text = error.model_message, .is_error = true};
   }
-  if (!error.model_message.empty()) {
-    // The tool refused. `message` can say more than the model is told.
+  if ((error.stage == ErrorStage::supplier || error.stage == ErrorStage::handler) &&
+      !error.model_message.empty()) {
     std::clog << "refused: " << error.message << '\n';
     return {.text = error.model_message, .is_error = true};
   }
-  // The result was not valid, or could not be encoded.
   std::cerr << "tool failed: " << error.message << '\n';
   return {.text = "the tool failed", .is_error = true};
 }
@@ -1467,11 +1484,15 @@ Reply call(const scrydantic::BoundTool<>& tool, scrydantic::Json arguments) {
 A tool may throw a type that does not derive from `std::exception`. A host that
 runs tools it did not write adds `catch (...)`.
 
-`invoke` returns a tool's own `Error` unchanged, so the table holds only when a
-tool refuses with `fail()` and gives the model some text. If a tool returns
-the error from its own `decode` call, it looks like bad arguments. If it calls
-`fail("")`, it looks like a host-side bug. To avoid this, return `fail()` with
-text of your own.
+A custom raw handler that accepts a `JsonView` directly owns its failure
+policy. Scrydantic can identify a text parse failure before calling it.
+Once called, the handler chooses its own stage or leaves it `unspecified`.
+`bind` and `bind_handler` assign the stages for their typed calls.
+
+The new `Error` and `Issue` members have trailing defaults. Short aggregate
+initializers still work. Update structured bindings that list every field
+and rebuild consumers with the matching JSON library. Issue equality
+compares the new fields too.
 
 **Toolboxes.** `bind(std::shared_ptr<T>)` binds the tool member functions of
 an object. Each handler keeps the object alive:
@@ -1610,21 +1631,27 @@ set->tools();                       // every tool, in the order given, to list
 A set does not change once it is made. To add or remove tools, take them back
 with `release()`, which leaves the set empty, and make a new set from them.
 
-**Parsed arguments.** A host usually receives a tool call inside a larger
-message, and parses the message to find the tool's name. Pass the arguments as
-the `JsonView` that you already have. The handler decodes that part of your
-document where it is, so nothing is written out as text and parsed a second
-time:
+**Parsed arguments.** The [tool envelope example](../examples/tool_envelope.cpp)
+checks the message, name and arguments before invoking a tool. It handles a
+missing name, malformed input, refusal, success and host-only failures.
+For a host with a validated set named `tools`, the core of the dispatch is
 
 ```cpp
-auto message = scrydantic::JsonView::parse(
-    R"({"id":7,"call":{"name":"forecast","arguments":{"city":"Oslo","days":2}}})");
-auto call = message->find("call");
-auto arguments = call->find("arguments");
-
-set->invoke(*call->find("name")->string(), *arguments); // by name
-set->find("forecast")->invoke(*arguments);              // one tool
+auto message = scrydantic::JsonView::parse(text);
+if (message && message->kind() == scrydantic::JsonKind::object) {
+  auto name = message->find("name");
+  auto args = message->find("arguments");
+  if (name && name->string() && args && args->kind() == scrydantic::JsonKind::object) {
+    auto answer = tools.invoke(*name->string(), *args);
+    // Handle the result here.
+  }
+}
 ```
+
+A `JsonView` keeps its document alive. Strings read through it borrow
+storage from that document, so keep a view alive while using the name.
+Passing the arguments subtree directly avoids writing it out and parsing
+it again. If all you receive is argument text, pass that text to `invoke`.
 
 A view goes wherever `invoke` takes a `Json`: after the context if there is
 one, in a `ToolSet`, and in a `bind_handler` handler. Both calls return the same

@@ -40,31 +40,32 @@ template <typename Value> [[nodiscard]] Status check_result(const Value& value) 
   return {};
 }
 
-// Validates and encodes handler return value; elided when !has_checks_v.
+template <typename Value>
+[[nodiscard]] Result<Json> encode_tool_value(const Value& value) {
+  if constexpr (has_checks_v<Value>) {
+    if (auto valid = check_result<Value>(value); !valid) {
+      return std::unexpected(std::move(valid.error()));
+    }
+  }
+  auto encoded = encode_value<Value>(value);
+  if (!encoded) {
+    encoded.error().stage = ErrorStage::result_encoding;
+  }
+  return encoded;
+}
+
 template <typename Return>
   requires(result_type_problem(^^std::remove_cvref_t<Return>).empty() &&
            !is_acknowledgment(^^Return))
 [[nodiscard]] Result<Json> encode_handler_result(Return&& result) {
   using ResultType = std::remove_cvref_t<Return>;
   if constexpr (expected_traits<ResultType>::recognized) {
-    // Result<const T> encodes as T.
-    using Value = std::remove_cv_t<typename expected_traits<ResultType>::value_type>;
     if (!result) {
-      return std::unexpected(std::forward<Return>(result).error());
+      return tool_failure(std::forward<Return>(result).error(), ErrorStage::handler);
     }
-    if constexpr (has_checks_v<Value>) {
-      if (auto valid = check_result<Value>(*result); !valid) {
-        return std::unexpected(std::move(valid.error()));
-      }
-    }
-    return encode_value<Value>(*result);
+    return encode_tool_value(*result);
   } else {
-    if constexpr (has_checks_v<ResultType>) {
-      if (auto valid = check_result<ResultType>(result); !valid) {
-        return std::unexpected(std::move(valid.error()));
-      }
-    }
-    return encode_value<ResultType>(result);
+    return encode_tool_value(result);
   }
 }
 
@@ -78,7 +79,7 @@ template <typename Body> [[nodiscard]] Result<Json> run_tool(Body&& body) {
   } else if constexpr (is_acknowledgment(^^Return)) {
     auto status = std::forward<Body>(body)();
     if (!status) {
-      return std::unexpected(std::move(status).error());
+      return tool_failure(std::move(status).error(), ErrorStage::handler);
     }
     return acknowledgment();
   } else {
@@ -119,7 +120,7 @@ make_tool_handler(Handler&& handler, const DecodeOptions& options = {}) {
                 const JsonView& input) -> Result<Json> {
         auto arguments = detail::decode<Args>(input, options);
         if (!arguments) {
-          return std::unexpected(std::move(arguments.error()));
+          return argument_failure(std::move(arguments.error()));
         }
         return run_tool([&]() -> decltype(auto) {
           if constexpr (takes_context_first<Callable, Context, Args>) {
@@ -159,7 +160,7 @@ Return supply_then([[maybe_unused]] const context_argument_t<Context>& context,
     using Value = decltype(value);
     if constexpr (is_result_type(^^Value)) {
       if (!value) {
-        return std::unexpected(std::forward<Value>(value).error());
+        return tool_failure(std::forward<Value>(value).error(), ErrorStage::supplier);
       }
       return supply_then<Function, Context, Return, Next + 1>(
           context, std::forward<Use>(use), std::forward<Supplied>(supplied)...,
@@ -359,7 +360,7 @@ make_function_handler(std::shared_ptr<Object> object,
                                             const JsonView& input) -> Result<Json> {
         auto arguments = detail::decode<Args>(input, options);
         if (!arguments) {
-          return std::unexpected(std::move(arguments.error()));
+          return argument_failure(std::move(arguments.error()));
         }
         return supply_then<Binding::function, Context, Result<Json>>(
             context, [&](auto&&... supplied) -> Result<Json> {

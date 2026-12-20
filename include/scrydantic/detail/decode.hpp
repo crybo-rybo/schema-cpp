@@ -193,7 +193,7 @@ using field_values = std::array<json_node, field_layouts_v<Type>.size()>;
 inline void report_unknown_key(const std::string_view key, const decode_cursor& here) {
   std::string reason{"contains unknown member "};
   append_json_string(reason, key);
-  here.report(IssueKind::unknown_member, reason);
+  here.report(IssueKind::unknown_member, reason, key);
 }
 
 // Linear merge of sorted object keys and sorted field_layouts_v<Type>.

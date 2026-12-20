@@ -5,6 +5,7 @@
 
 #include "mentions.hpp"
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
@@ -454,7 +455,8 @@ TEST_CASE("a patch keeps explicit nulls and rejects invalid nested replacements"
 }
 
 TEST_CASE("required members beside default_on_error still fail cleanly without leaks") {
-  for (const auto count : {scrydantic::max_issues, scrydantic::max_issues + 1}) {
+  for (const auto count : {scrydantic::max_issues - 1, scrydantic::max_issues,
+                           scrydantic::max_issues + 1}) {
     INFO(count << " invalid elements");
     std::string big_bad = R"({"required_name":123,"even":3,"many":[)";
     for (std::size_t index = 0; index < count; ++index) {
@@ -478,14 +480,18 @@ TEST_CASE("required members beside default_on_error still fail cleanly without l
     CHECK(even.model_message == "$.even must be even");
 
     const auto& many = recovered.back();
-    REQUIRE(many.issues.size() == scrydantic::max_issues);
-    CHECK(scrydantic::json_path(many.issues.back().path) == "$.many[63]");
+    REQUIRE(many.issues.size() == std::min(count, scrydantic::max_issues));
+    CHECK(many.truncated == (count > scrydantic::max_issues));
+    CHECK_FALSE(even.truncated);
+    CHECK(scrydantic::json_path(many.issues.back().path) ==
+          "$.many[" + std::to_string(many.issues.size() - 1) + "]");
     CHECK(many.message.ends_with(
               "\nfurther issues past the first 64 were not reported") ==
           (count > scrydantic::max_issues));
     CHECK(many.model_message == many.message);
 
     REQUIRE_FALSE(result.has_value());
+    CHECK_FALSE(result.error().truncated);
     REQUIRE(result.error().issues.size() == 1U);
     CHECK(result.error().issues[0].kind == scrydantic::IssueKind::wrong_type);
     CHECK(scrydantic::json_path(result.error().issues[0].path) == "$.required_name");

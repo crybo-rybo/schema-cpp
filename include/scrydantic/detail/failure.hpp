@@ -168,10 +168,14 @@ public:
     return kept.emplace_back(level, std::move(value)).value;
   }
 
-  void report(const IssueKind kind, const std::string_view reason) const {
+  void report(const IssueKind kind, const std::string_view reason,
+              const std::optional<std::string_view> unknown_key = {}) const {
     if (admit()) {
       report_->issues.push_back(
-          Issue{.kind = kind, .path = path(), .reason = std::string{reason}});
+          Issue{.kind = kind,
+                .path = path(),
+                .reason = std::string{reason},
+                .unknown_key = std::optional<std::string>{unknown_key}});
     }
   }
 
@@ -275,6 +279,7 @@ template <typename Reason>
       .message = std::move(host_text),
       .model_message = std::move(model_text),
       .issues = std::move(report.issues),
+      .truncated = report.stopped,
   };
 }
 
@@ -295,7 +300,24 @@ template <typename Reason>
     message.append("\nfurther issues past the first " + std::to_string(max_issues) +
                    " were not reported");
   }
-  return Error{.message = std::move(message)};
+  return Error{.message = std::move(message),
+               .stage = ErrorStage::result_validation,
+               .truncated = report.stopped};
+}
+
+// A handler can itself run a decoder or another tool. Its error still
+// belongs to the outer invocation stage, with all inner details intact.
+[[nodiscard]] inline std::unexpected<Error> tool_failure(Error error,
+                                                         ErrorStage stage) {
+  error.stage = stage;
+  return std::unexpected(std::move(error));
+}
+
+[[nodiscard]] inline std::unexpected<Error> argument_failure(Error error) {
+  const auto stage = std::ranges::any_of(error.issues, &Issue::from_default)
+                         ? ErrorStage::invalid_default
+                         : ErrorStage::arguments;
+  return tool_failure(std::move(error), stage);
 }
 
 [[nodiscard]] inline Error invalid_json_error(const std::string_view verdict,

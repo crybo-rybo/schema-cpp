@@ -433,7 +433,9 @@ TEST_CASE("Reflected tools check models but cannot inspect C++ default arguments
   const auto tools = scrydantic::bind<^^contract_tools>(check_defaults);
   REQUIRE(tools.size() == 2);
   contract_tools::calls = 0;
-  REQUIRE_FALSE(tools[0].invoke("{}"));
+  const auto rejected = tools[0].invoke("{}");
+  REQUIRE_FALSE(rejected);
+  CHECK(rejected.error().stage == scrydantic::ErrorStage::invalid_default);
   CHECK(contract_tools::calls == 0);
   CHECK(tools[0].invoke(R"({"count":2})"));
   CHECK(contract_tools::calls == 1);

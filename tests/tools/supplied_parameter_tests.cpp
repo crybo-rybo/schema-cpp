@@ -798,10 +798,18 @@ TEST_CASE("a supplier that refuses ends the call before the function runs") {
     const Session session{.user = "bob", .trace = &trace};
     const auto refused = tools[0].invoke(session, json(R"({"name":"q3"})"));
     REQUIRE_FALSE(refused);
+    CHECK(refused.error().stage == scrydantic::ErrorStage::supplier);
     CHECK(refused.error().message == "caller bob is no administrator");
     CHECK(refused.error().model_message == "only an administrator may do this");
     CHECK(refused.error().issues.empty());
     CHECK(trace == "a");
+    const auto view = scrydantic::JsonView::parse(R"({"name":"q3"})");
+    REQUIRE(view);
+    const auto parsed = tools[0].invoke(session, *view);
+    REQUIRE_FALSE(parsed);
+    CHECK(parsed.error().stage == scrydantic::ErrorStage::supplier);
+    CHECK(parsed.error().message == refused.error().message);
+    CHECK(trace == "aa");
   }
 
   SECTION("a later supplier refuses after an earlier one supplied") {

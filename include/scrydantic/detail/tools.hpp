@@ -1050,7 +1050,7 @@ private:
                                                const std::string_view arguments) const {
     const auto view = json_node::parse(arguments);
     if (!view) {
-      return std::unexpected(
+      return argument_failure(
           invalid_json_error("tool arguments are not valid JSON", view.error()));
     }
     return view_(leading..., *view);

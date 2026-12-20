@@ -8,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <scrydantic/scrydantic.hpp>
@@ -462,6 +463,7 @@ TEST_CASE("bound handlers report decode and handler failures as Errors") {
 
   const auto refused = tools[2].invoke(json("{}"));
   REQUIRE_FALSE(refused);
+  CHECK(refused.error().stage == scrydantic::ErrorStage::handler);
   CHECK(refused.error().message == "refused a call");
   CHECK(refused.error().model_message == "not today");
 }
@@ -479,7 +481,8 @@ TEST_CASE("bound handlers give the model every issue in their arguments") {
   CHECK(sum.error().message == listed);
   CHECK(sum.error().issues == std::vector<scrydantic::Issue>{
                                   {.kind = scrydantic::IssueKind::unknown_member,
-                                   .reason = R"(contains unknown member "extra")"},
+                                   .reason = R"(contains unknown member "extra")",
+                                   .unknown_key = "extra"},
                                   {.kind = scrydantic::IssueKind::wrong_type,
                                    .path = {"left"},
                                    .reason = "must be an integer"},
@@ -921,4 +924,71 @@ TEST_CASE("a tool's validators reject arguments without telling the model the "
   CHECK(full.error().issues ==
         std::vector<scrydantic::Issue>{
             {.kind = scrydantic::IssueKind::failed_check, .reason = "is not valid"}});
+}
+
+TEST_CASE("invocation stages distinguish nested failures from invalid arguments") {
+  using scrydantic::ErrorStage;
+  struct Request {
+    int action;
+  };
+  struct Reply {
+    [[= scrydantic::range{.min = 1}]] int count;
+    double rate;
+  };
+  int calls = 0;
+  const auto run = [&calls](Request input) -> scrydantic::Result<Reply> {
+    ++calls;
+    if (input.action == 0) {
+      return scrydantic::decode<Reply>(R"({"count":"bad","rate":1})");
+    }
+    if (input.action == 1) {
+      return Reply{.count = 0, .rate = 1};
+    }
+    return Reply{.count = 1, .rate = std::numeric_limits<double>::quiet_NaN()};
+  };
+  const auto direct = scrydantic::bind_handler<Request>(run);
+  std::vector<scrydantic::BoundTool<>> tools{};
+  tools.push_back(scrydantic::make_tool<Request>("run", "Run an action", run));
+  const auto set = scrydantic::ToolSet<>::make(std::move(tools));
+  REQUIRE(set);
+  CHECK(scrydantic::rejection("no").stage == ErrorStage::unspecified);
+  const auto missing = set->invoke("none", "{}");
+  REQUIRE_FALSE(missing);
+  CHECK(missing.error().stage == ErrorStage::unknown_tool);
+  const auto syntax = direct("{");
+  REQUIRE_FALSE(syntax);
+  CHECK(syntax.error().stage == ErrorStage::arguments);
+  CHECK(calls == 0);
+
+  struct Case {
+    std::string_view arguments;
+    ErrorStage stage;
+  };
+  for (const auto& [input, stage] : {
+           Case{"{}", ErrorStage::arguments},
+           Case{R"({"action":0})", ErrorStage::handler},
+           Case{R"({"action":1})", ErrorStage::result_validation},
+           Case{R"({"action":2})", ErrorStage::result_encoding},
+       }) {
+    const auto view = scrydantic::JsonView::parse(input);
+    REQUIRE(view);
+    calls = 0;
+    for (const auto& result : {direct(input), direct(*view), set->invoke("run", input),
+                               set->invoke("run", *view)}) {
+      REQUIRE_FALSE(result);
+      const auto& error = result.error();
+      CHECK(error.stage == stage);
+      if (stage == ErrorStage::handler) {
+        REQUIRE(error.issues.size() == 1);
+        CHECK(scrydantic::json_pointer(error.issues[0].path) == "/count");
+        CHECK(error.issues[0].kind == scrydantic::IssueKind::wrong_type);
+      }
+      if (stage == ErrorStage::result_validation ||
+          stage == ErrorStage::result_encoding) {
+        CHECK(error.model_message.empty());
+        CHECK_FALSE(error.message.empty());
+      }
+    }
+    CHECK(calls == (stage == ErrorStage::arguments ? 0 : 4));
+  }
 }

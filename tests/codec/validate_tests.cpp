@@ -792,6 +792,7 @@ TEST_CASE("validate stops past max_issues, as decoding does") {
   const Status status = validate(many);
   REQUIRE_FALSE(status);
   CHECK(status.error().issues.size() == scrydantic::max_issues);
+  CHECK(status.error().truncated);
   CHECK(
       status.error().issues.back().path ==
       std::vector<scrydantic::PathSegment>{"rows", scrydantic::max_issues - 1, "age"});
@@ -804,6 +805,9 @@ TEST_CASE("validate stops past max_issues, as decoding does") {
   many.rows.pop_back();
   CHECK(violations(many).size() == scrydantic::max_issues);
   CHECK(validate(many).error().message.ends_with("$.rows[63].age must be at least 0"));
+  CHECK_FALSE(validate(many).error().truncated);
+  many.rows.pop_back();
+  CHECK_FALSE(validate(many).error().truncated);
 }
 
 TEST_CASE("validate stops walking once its report is full") {

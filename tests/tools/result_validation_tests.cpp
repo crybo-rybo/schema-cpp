@@ -265,6 +265,8 @@ TEST_CASE("a result past max_issues says that the rest were not reported") {
       "result $[63].v must be at least 0\n"
       "further issues past the first 64 were not reported"));
   CHECK(listed.error().issues.empty());
+  CHECK(listed.error().truncated);
+  CHECK(listed.error().stage == scrydantic::ErrorStage::result_validation);
 }
 
 TEST_CASE("a result is checked before it is encoded") {

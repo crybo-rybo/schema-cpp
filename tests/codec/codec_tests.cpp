@@ -1372,7 +1372,8 @@ TEST_CASE("decoding reports every issue in an object, in declaration order") {
   CHECK(decoded.error().issues ==
         Issues{
             {.kind = IssueKind::unknown_member,
-             .reason = R"(contains unknown member "extra")"},
+             .reason = R"(contains unknown member "extra")",
+             .unknown_key = "extra"},
             {.kind = IssueKind::wrong_type,
              .path = {"name"},
              .reason = "must be a string"},
@@ -1401,9 +1402,11 @@ TEST_CASE("decoding reports every issue in an object, in declaration order") {
   REQUIRE_FALSE(sparse);
   CHECK(sparse.error().issues == Issues{
                                      {.kind = IssueKind::unknown_member,
-                                      .reason = R"(contains unknown member "a")"},
+                                      .reason = R"(contains unknown member "a")",
+                                      .unknown_key = "a"},
                                      {.kind = IssueKind::unknown_member,
-                                      .reason = R"(contains unknown member "b")"},
+                                      .reason = R"(contains unknown member "b")",
+                                      .unknown_key = "b"},
                                      {.kind = IssueKind::missing_member,
                                       .path = {"name"},
                                       .reason = "is a required member"},
@@ -1573,7 +1576,8 @@ TEST_CASE("a variant reports its alternative's issues, or one issue for its tag"
         Issues{
             {.kind = IssueKind::unknown_member,
              .path = {"shapes", 0UZ},
-             .reason = R"(contains unknown member "side")"},
+             .reason = R"(contains unknown member "side")",
+             .unknown_key = "side"},
             {.kind = IssueKind::wrong_type,
              .path = {"shapes", 0UZ, "radius"},
              .reason = "must be a number"},
@@ -1703,7 +1707,8 @@ TEST_CASE("paths quote keys that are not identifiers") {
   REQUIRE_FALSE(decoded);
   CHECK(decoded.error().issues == Issues{
                                       {.kind = IssueKind::unknown_member,
-                                       .reason = R"(contains unknown member "x.y")"},
+                                       .reason = R"(contains unknown member "x.y")",
+                                       .unknown_key = "x.y"},
                                       {.kind = IssueKind::wrong_type,
                                        .path = {"content-type"},
                                        .reason = "must be a string"},
@@ -1741,6 +1746,7 @@ TEST_CASE("decoding reports at most max_issues issues, then says it stopped") {
     const auto& error = decoded.error();
     const std::size_t reported = std::min(count, scrydantic::max_issues);
     REQUIRE(error.issues.size() == reported);
+    CHECK(error.truncated == (count > scrydantic::max_issues));
     for (std::size_t index = 0; index < reported; ++index) {
       CHECK(error.issues[index] == scrydantic::Issue{.kind = IssueKind::wrong_type,
                                                      .path = {"values", index},
@@ -1796,7 +1802,8 @@ TEST_CASE("an issue past max_issues stops the whole decode") {
   REQUIRE(crowded.error().issues.size() == scrydantic::max_issues);
   CHECK(crowded.error().issues.back() ==
         scrydantic::Issue{.kind = IssueKind::unknown_member,
-                          .reason = R"(contains unknown member "k163")"});
+                          .reason = R"(contains unknown member "k163")",
+                          .unknown_key = "k163"});
   CHECK(crowded.error().message.ends_with("\n$ contains unknown member \"k163\"\n" +
                                           std::string{stopped_line}));
 }
@@ -2717,4 +2724,39 @@ TEST_CASE("whatever the encoders write, the parser reads") {
   // Both outcomes are common, so the loop tests what it means to.
   CHECK(tally.accepted > 2000);
   CHECK(tally.refused > 2000);
+}
+
+TEST_CASE("unknown member issues retain decoded keys and point to the owning object") {
+  struct Renamed {
+    [[= scrydantic::name{"token"}]] int id{};
+  };
+  struct Record {
+    [[= scrydantic::flatten]] Renamed joined;
+  };
+  struct Request {
+    [[= scrydantic::name{"a/b~c"}]] std::vector<Record> rows;
+  };
+  const auto error = [] {
+    auto view = scrydantic::JsonView::parse(
+        R"({"a/b~c":[{},{"":0,"id":1,"a\u0000.\"/~星":2,"token":"bad"}]})");
+    REQUIRE(view);
+    auto failed = scrydantic::decode<Request>(*view);
+    REQUIRE_FALSE(failed);
+    return failed.error();
+  }();
+  REQUIRE(error.issues.size() == 4);
+  CHECK(error.issues[0].unknown_key == "");
+  CHECK(error.issues[1].unknown_key == std::string{"a\0.\"/~星", 9});
+  CHECK(error.issues[2].unknown_key == "id");
+  for (const auto& issue : error.issues) {
+    if (issue.kind == scrydantic::IssueKind::unknown_member) {
+      REQUIRE(issue.unknown_key.has_value());
+      CHECK(scrydantic::json_pointer(issue.path) == "/a~1b~0c/1");
+      CHECK(issue.reason == "contains unknown member " +
+                                scrydantic::escape_json_string(*issue.unknown_key));
+    } else {
+      CHECK_FALSE(issue.unknown_key);
+      CHECK(scrydantic::json_pointer(issue.path) == "/a~1b~0c/1/token");
+    }
+  }
 }
