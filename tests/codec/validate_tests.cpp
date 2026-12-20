@@ -1181,19 +1181,30 @@ TEST_CASE("encode_checked validates once and preserves either JSON spelling") {
 
   struct Reply {
     Policy policy;
+    double step{};
     schemacpp::Json raw;
   };
-  Reply reply{.policy = {.count = 2, .skipped = {}}, .raw = {.text = "[ 1.0 ]"}};
+  Reply reply{
+      .policy = {.count = 2, .skipped = {}}, .step = 1e-7, .raw = {.text = "[ 1.0 ]"}};
   checks = {};
   const auto canonical = schemacpp::encode_checked(reply);
   const auto verbatim = schemacpp::encode_verbatim_checked(reply);
+  const auto mixed =
+      schemacpp::encode_checked(reply, {.json = schemacpp::JsonSpelling::verbatim});
   REQUIRE(canonical);
   REQUIRE(verbatim);
-  CHECK(checks.member == 2);
-  CHECK(checks.inner == 2);
+  REQUIRE(mixed);
+  CHECK(checks.member == 3);
+  CHECK(checks.inner == 3);
   CHECK(canonical->text == schemacpp::encode(reply).value().text);
   CHECK(verbatim->text == schemacpp::encode_verbatim(reply).value().text);
+  CHECK(mixed->text ==
+        schemacpp::encode(reply, {.json = schemacpp::JsonSpelling::verbatim})
+            .value()
+            .text);
   CHECK(canonical->text != verbatim->text);
+  CHECK(mixed->text != canonical->text);
+  CHECK(mixed->text != verbatim->text);
   reply.policy.count = -1;
   const auto rejected = schemacpp::encode_checked(reply);
   REQUIRE_FALSE(rejected);

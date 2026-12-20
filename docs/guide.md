@@ -960,14 +960,46 @@ refuse to convert a value. To check constraints and validators too, call
 
 `encode` re-spells a `Json` member canonically, so keys are sorted, whitespace
 is dropped, and a number in it that a 64-bit integer or `double` cannot hold
-exactly loses digits. `encode_verbatim(value)` is the same, except that a
-`Json` member is copied byte for byte, preserving payloads built by your
-program or decoded from input. Tool results are encoded this way.
+exactly loses digits. To choose typed floating-point spelling and embedded
+`Json` spelling independently, pass `EncodeOptions`:
+
+```cpp
+struct Payload {
+  double eps;
+  schemacpp::Json raw;
+};
+
+Payload p{.eps = 1e-7, .raw = {.text = R"({ "z" : 1.50 , "a" : 1 })"}};
+
+// Canonicalize the entire document (the default):
+schemacpp::encode(p)->text;
+// {"eps":1E-7,"raw":{"a":1,"z":1.5}}
+
+// Canonical typed fields while keeping embedded Json bytes verbatim:
+schemacpp::encode(p, {.json = schemacpp::JsonSpelling::verbatim})->text;
+// {"eps":1E-7,"raw":{ "z" : 1.50 , "a" : 1 }}
+
+// Shortest std::to_chars floats and verbatim embedded Json (same as encode_verbatim):
+schemacpp::encode_verbatim(p)->text;
+// {"eps":1e-07,"raw":{ "z" : 1.50 , "a" : 1 }}
+```
+
+`EncodeOptions` carries `NumberSpelling numbers` (`canonical` or `shortest`,
+default `canonical`) and `JsonSpelling json` (`canonical` or `verbatim`,
+default `canonical`). Use `encode(value)` when you want the whole document in
+canonical form, and `encode(value, {.json = schemacpp::JsonSpelling::verbatim})`
+when you want canonical typed fields (including canonical floating-point
+spelling) without rewriting embedded `Json` payloads built by your program or
+decoded from input. `encode_verbatim(value)` is shorthand for
+`{.numbers = schemacpp::NumberSpelling::shortest, .json = schemacpp::JsonSpelling::verbatim}`:
+it formats typed floating-point values with `std::to_chars`'s shortest
+round-trip spelling and copies validated `Json` members byte for byte. Tool
+results are encoded this way.
 
 To reuse an output buffer across calls, pass a `std::string&` to
-`encode_into(value, output)` or `encode_verbatim_into(value, output)`. Both
-append one value, return `Status`, and restore the buffer's prior contents on
-failure. Clear the buffer between calls to reuse capacity. Inputs that alias
+`encode_into(value, output, options)` or `encode_verbatim_into(value, output)`.
+Both append one value, return `Status`, and restore the buffer's prior contents
+on failure. Clear the buffer between calls to reuse capacity. Inputs that alias
 the output buffer are handled safely via temporary storage when needed.
 
 ## Decoding and errors
@@ -1377,7 +1409,7 @@ schema-only keywords such as `pattern`. Encoding handles JSON representation
 checks such as undeclared enum values and invalid UTF-8. For a type without
 constraints, validators or adapters, the validation call compiles to nothing.
 
-**Checked encoding.** `encode_checked(value)` and
+**Checked encoding.** `encode_checked(value, options)` and
 `encode_verbatim_checked(value)` run `validate` before encoding, returning the
 validation error (with `issues` and `model_message`) if invalid or an encoding
 error if the value cannot be serialized. Ordinary `encode` and
@@ -2056,7 +2088,9 @@ result, see [For library authors](#for-library-authors).
   text, quotes, control characters, and embedded NULs). Unlike
   `is_valid_json(text)`, it checks UTF-8 encoding rather than the JSON grammar.
 - `escape_json_string(text)` and `format_json_number(value)` spell a string or
-  a number exactly as the encoder does, for JSON built by hand.
+  a number for JSON built by hand. For some whole doubles at or above 2^53 in
+  magnitude, `encode(value)` keeps the integer digits where `format_json_number`
+  uses an exponent.
 
 ## Field visitation and metadata
 

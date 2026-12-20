@@ -24,9 +24,11 @@
 #include <schemacpp/error.hpp>
 #include <schemacpp/json.hpp>
 #include <schemacpp/tools.hpp>
+#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -3402,4 +3404,266 @@ TEST_CASE("canonicalize_json honors reject_duplicate_keys before canonicalizing"
       dup_coerced, {.coerce_structures = true, .canonicalize_json = true});
   REQUIRE(coerced_accepted);
   CHECK(coerced_accepted->inner.body.text == R"({"a":3,"z":1})");
+}
+
+namespace encode_options_cases {
+
+struct Sample {
+  double value{};
+  schemacpp::Json payload;
+};
+
+struct[[= schemacpp::transparent]] Rate {
+  double value{};
+};
+
+class ScaledDouble {
+public:
+  explicit ScaledDouble(const double value = 0.0) : value_{value} {}
+  [[nodiscard]] double value() const noexcept { return value_; }
+
+private:
+  double value_{};
+};
+
+struct SetEntry {
+  double value{};
+  schemacpp::Json note;
+  bool operator<(const SetEntry& other) const {
+    return std::tie(value, note.text) < std::tie(other.value, other.note.text);
+  }
+};
+
+struct RichEnvelope {
+  double neg_zero{};
+  float small_float{};
+  std::vector<double> values;
+  std::map<std::string, double> metrics;
+  std::variant<double, std::string> choice;
+  std::optional<double> maybe;
+  std::set<double> scalar_set;
+  std::set<SetEntry> object_set;
+  Rate rate{};
+  ScaledDouble scaled{};
+  schemacpp::Json payload;
+  [[= schemacpp::extra]] std::map<std::string, schemacpp::Json> extras;
+};
+
+} // namespace encode_options_cases
+
+template <> struct schemacpp::adapter<encode_options_cases::ScaledDouble> {
+  using wire_type = double;
+  static schemacpp::Result<encode_options_cases::ScaledDouble>
+  from_wire(const double value) {
+    return encode_options_cases::ScaledDouble{value};
+  }
+  static schemacpp::Result<double>
+  to_wire(const encode_options_cases::ScaledDouble& value) {
+    return value.value();
+  }
+};
+
+TEST_CASE("EncodeOptions selects number and embedded Json spellings independently") {
+  using encode_options_cases::Sample;
+  using schemacpp::EncodeOptions;
+  using schemacpp::JsonSpelling;
+  using schemacpp::NumberSpelling;
+
+  constexpr EncodeOptions defaults{};
+  static_assert(defaults.numbers == NumberSpelling::canonical);
+  static_assert(defaults.json == JsonSpelling::canonical);
+
+  const Sample sample{
+      .value = 1e-7,
+      .payload = {.text = R"({ "z" : 12345678901234567890123 , "a" : 1.50 })"},
+  };
+  constexpr std::string_view canonical_json = R"({"a":1.5,"z":1.2345678901234568E22})";
+  constexpr std::string_view verbatim_json =
+      R"({ "z" : 12345678901234567890123 , "a" : 1.50 })";
+
+  struct Expectation {
+    EncodeOptions options;
+    std::string expected;
+  };
+  const std::array cases{
+      Expectation{{NumberSpelling::canonical, JsonSpelling::canonical},
+                  std::string{R"({"payload":)"} + std::string{canonical_json} +
+                      R"(,"value":1E-7})"},
+      Expectation{{NumberSpelling::canonical, JsonSpelling::verbatim},
+                  std::string{R"({"payload":)"} + std::string{verbatim_json} +
+                      R"(,"value":1E-7})"},
+      Expectation{{NumberSpelling::shortest, JsonSpelling::canonical},
+                  std::string{R"({"payload":)"} + std::string{canonical_json} +
+                      R"(,"value":1e-07})"},
+      Expectation{{NumberSpelling::shortest, JsonSpelling::verbatim},
+                  std::string{R"({"payload":)"} + std::string{verbatim_json} +
+                      R"(,"value":1e-07})"},
+  };
+
+  for (const auto& [options, expected] : cases) {
+    const auto encoded = schemacpp::encode(sample, options);
+    REQUIRE(encoded);
+    CHECK(encoded->text == expected);
+
+    std::string buffer{"["};
+    REQUIRE(schemacpp::encode_into(sample, buffer, options));
+    CHECK(buffer == "[" + expected);
+  }
+
+  // Existing v0.9.0 entry points preserve their exact defaults.
+  CHECK(schemacpp::encode(sample)->text == cases[0].expected);
+  CHECK(schemacpp::encode_verbatim(sample)->text == cases[3].expected);
+  std::string out{};
+  REQUIRE(schemacpp::encode_into(sample, out));
+  CHECK(out == cases[0].expected);
+  out.clear();
+  REQUIRE(schemacpp::encode_verbatim_into(sample, out));
+  CHECK(out == cases[3].expected);
+}
+
+TEST_CASE("EncodeOptions canonical numbers match encode() across boundaries and "
+          "nested types") {
+  using namespace encode_options_cases;
+  using schemacpp::EncodeOptions;
+  using schemacpp::JsonSpelling;
+  using schemacpp::NumberSpelling;
+
+  constexpr EncodeOptions canonical_typed{.numbers = NumberSpelling::canonical,
+                                          .json = JsonSpelling::verbatim};
+  constexpr EncodeOptions shortest_canonical_json{.numbers = NumberSpelling::shortest,
+                                                  .json = JsonSpelling::canonical};
+
+  for (const double value : {1e-7, 1e16, 1e-5, 0.0001, -0.0, 0.0, 0x1p53, 1e20,
+                             std::numeric_limits<double>::max(),
+                             std::numeric_limits<double>::denorm_min()}) {
+    CHECK(schemacpp::encode(value, canonical_typed)->text ==
+          schemacpp::encode(value)->text);
+    CHECK(schemacpp::encode(value, shortest_canonical_json)->text ==
+          schemacpp::encode_verbatim(value)->text);
+  }
+  for (const float value : {1e-7f, 1e16f, 1e-5f, 0.0001f, -0.0f, 0x1p24f,
+                            std::numeric_limits<float>::max()}) {
+    CHECK(schemacpp::encode(value, canonical_typed)->text ==
+          schemacpp::encode(value)->text);
+    CHECK(schemacpp::encode(value, shortest_canonical_json)->text ==
+          schemacpp::encode_verbatim(value)->text);
+  }
+
+  const RichEnvelope envelope{
+      .neg_zero = -0.0,
+      .small_float = 1e-7f,
+      .values = {1e-7, 1e16, 1e-5, 0.0001, 0x1p53, 1e20},
+      .metrics = {{"big", std::numeric_limits<double>::max()}, {"tiny", 1e-7}},
+      .choice = 1e-5,
+      .maybe = 1e16,
+      .scalar_set = {-0.0, 1e-7, 1e16},
+      .object_set = {SetEntry{.value = 1e-7, .note = {.text = R"({ "k" : 1.00 })"}}},
+      .rate = Rate{1e-7},
+      .scaled = ScaledDouble{1e16},
+      .payload = {.text = R"({ "b" : 2.50 , "a" : 12345678901234567890123 })"},
+      .extras = {{"z_raw", schemacpp::Json{.text = R"([ 1.0 , 2.00 ])"}}},
+  };
+  const auto encoded = schemacpp::encode(envelope, canonical_typed);
+  REQUIRE(encoded);
+  const std::string expected =
+      R"({"choice":1E-5,"maybe":1E16,"metrics":{"big":)" +
+      schemacpp::encode(std::numeric_limits<double>::max())->text +
+      R"(,"tiny":1E-7},"neg_zero":-0,"object_set":[{"note":{ "k" : 1.00 },"value":1E-7}],)"
+      R"("payload":{ "b" : 2.50 , "a" : 12345678901234567890123 },"rate":1E-7,)"
+      R"("scalar_set":[-0,1E-7,1E16],"scaled":1E16,"small_float":)" +
+      schemacpp::encode(1e-7f)->text +
+      R"(,"values":[1E-7,1E16,1E-5,0.0001,9007199254740992,1E20],"z_raw":[ 1.0 , 2.00 ]})";
+  CHECK(encoded->text == expected);
+
+  // Set deduplication follows the chosen JsonSpelling while keeping canonical floats.
+  const std::set<SetEntry> equivalent_json{
+      SetEntry{.value = 1e-7, .note = {.text = R"({ "a" : 1 })"}},
+      SetEntry{.value = 1e-7, .note = {.text = R"({"a":1})"}},
+  };
+  CHECK_FALSE(schemacpp::encode(equivalent_json));
+  const auto kept = schemacpp::encode(equivalent_json, canonical_typed);
+  REQUIRE(kept);
+  CHECK(kept->text ==
+        R"([{"note":{ "a" : 1 },"value":1E-7},{"note":{"a":1},"value":1E-7}])");
+}
+
+TEST_CASE("EncodeOptions rejects invalid Json, excessive depth, and non-finite "
+          "numbers with rollback") {
+  using encode_options_cases::Sample;
+  using schemacpp::EncodeOptions;
+  using schemacpp::JsonSpelling;
+  using schemacpp::NumberSpelling;
+
+  const std::array all_options{
+      EncodeOptions{NumberSpelling::canonical, JsonSpelling::canonical},
+      EncodeOptions{NumberSpelling::canonical, JsonSpelling::verbatim},
+      EncodeOptions{NumberSpelling::shortest, JsonSpelling::canonical},
+      EncodeOptions{NumberSpelling::shortest, JsonSpelling::verbatim},
+  };
+  const auto check_failure = [&](const auto& value, const std::string_view message) {
+    for (const auto options : all_options) {
+      const auto result = schemacpp::encode(value, options);
+      REQUIRE_FALSE(result);
+      CHECK(result.error().message == message);
+      CHECK(result.error().model_message.empty());
+
+      std::string out{"prefix"};
+      const auto status = schemacpp::encode_into(value, out, options);
+      REQUIRE_FALSE(status);
+      CHECK(out == "prefix");
+      CHECK(status.error().message == message);
+    }
+  };
+
+  check_failure(Sample{.value = 1e-7, .payload = {.text = "{"}},
+                "$.payload is not valid JSON");
+  const auto depth = schemacpp::max_json_depth;
+  check_failure(
+      Sample{.value = 1e-7,
+             .payload = {.text = std::string(depth, '[') + std::string(depth, ']')}},
+      "the value nests arrays and objects more than 256 deep, so it cannot be JSON");
+  check_failure(Sample{.value = std::numeric_limits<double>::quiet_NaN(),
+                       .payload = {.text = "1"}},
+                "$.value must be finite");
+  check_failure(Sample{.value = std::numeric_limits<double>::infinity(),
+                       .payload = {.text = "1"}},
+                "$.value must be finite");
+  check_failure(Sample{.value = -std::numeric_limits<double>::infinity(),
+                       .payload = {.text = "1"}},
+                "$.value must be finite");
+  check_failure(std::numeric_limits<float>::quiet_NaN(), "$ must be finite");
+}
+
+TEST_CASE("encode_into with EncodeOptions handles aliased output buffers safely") {
+  using encode_options_cases::Sample;
+  using schemacpp::EncodeOptions;
+  using schemacpp::JsonSpelling;
+  using schemacpp::NumberSpelling;
+
+  for (const auto options :
+       {EncodeOptions{NumberSpelling::canonical, JsonSpelling::verbatim},
+        EncodeOptions{NumberSpelling::shortest, JsonSpelling::canonical}}) {
+    Sample aliased{.value = 1e-7, .payload = {.text = R"({ "z" : 1.50 })"}};
+    const auto expected =
+        aliased.payload.text + schemacpp::encode(aliased, options)->text;
+    REQUIRE(schemacpp::encode_into(aliased, aliased.payload.text, options));
+    CHECK(aliased.payload.text == expected);
+  }
+
+  constexpr EncodeOptions canonical_typed{.numbers = NumberSpelling::canonical,
+                                          .json = JsonSpelling::verbatim};
+  Sample bad_json{.value = 1e-7, .payload = {.text = "[1"}};
+  const auto bad_json_status =
+      schemacpp::encode_into(bad_json, bad_json.payload.text, canonical_typed);
+  REQUIRE_FALSE(bad_json_status);
+  CHECK(bad_json.payload.text == "[1");
+  CHECK(bad_json_status.error().message == "$.payload is not valid JSON");
+
+  Sample bad_num{.value = std::numeric_limits<double>::quiet_NaN(),
+                 .payload = {.text = R"({ "ok" : true })"}};
+  const auto bad_num_status =
+      schemacpp::encode_into(bad_num, bad_num.payload.text, canonical_typed);
+  REQUIRE_FALSE(bad_num_status);
+  CHECK(bad_num.payload.text == R"({ "ok" : true })");
+  CHECK(bad_num_status.error().message == "$.value must be finite");
 }

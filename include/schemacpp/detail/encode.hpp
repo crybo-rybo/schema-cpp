@@ -29,13 +29,7 @@
 // Reflected JSON encoder emitting canonical key order and validated UTF-8/depth.
 namespace schemacpp::detail {
 
-// verbatim: to_chars floats & raw Json; canonical: matches JsonView::to_json().
-enum class spelling : std::uint8_t {
-  verbatim,
-  canonical,
-};
-
-template <typename Type, spelling Spelling = spelling::verbatim>
+template <typename Type>
 [[nodiscard]] bool write_value(encode_sink& sink, const Type& value, std::size_t depth);
 
 [[nodiscard]] inline bool nested_too_deep(encode_sink& sink) {
@@ -90,19 +84,19 @@ void append_canonical_float(std::string& output, const Float value,
   append_canonical_json_number(output, number);
 }
 
-template <spelling Spelling, typename Number>
+template <typename Number>
 [[nodiscard]] bool write_number(encode_sink& sink, const Number value) {
   if constexpr (std::floating_point<Number>) {
     if (!std::isfinite(value)) {
       return sink.fail("must be finite");
     }
-  }
-  if constexpr (Spelling == spelling::canonical && std::same_as<Number, double>) {
-    // Fast path below 2^53: format once without to_chars + respell.
-    constexpr double max_exact_whole = 0x1p53;
-    if (std::fabs(value) < max_exact_whole) {
-      append_canonical_json_number(sink.output, value);
-      return true;
+    if constexpr (std::same_as<Number, double>) {
+      // Fast path below 2^53: format once without to_chars + respell.
+      constexpr double max_exact_whole = 0x1p53;
+      if (sink.spelling.canonical_numbers && std::fabs(value) < max_exact_whole) {
+        append_canonical_json_number(sink.output, value);
+        return true;
+      }
     }
   }
   // 32 bytes fits any 64-bit integer or shortest round-trip double (<= 24 chars).
@@ -110,11 +104,13 @@ template <spelling Spelling, typename Number>
   const auto written =
       std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
   const std::string_view text{buffer.data(), written.ptr};
-  if constexpr (Spelling == spelling::canonical && std::floating_point<Number>) {
-    append_canonical_float(sink.output, value, text);
-  } else {
-    sink.output.append(text);
+  if constexpr (std::floating_point<Number>) {
+    if (sink.spelling.canonical_numbers) {
+      append_canonical_float(sink.output, value, text);
+      return true;
+    }
   }
+  sink.output.append(text);
   return true;
 }
 
@@ -145,11 +141,10 @@ template <typename Enum>
   return sink.fail("is not a declared enumerator value");
 }
 
-template <spelling Spelling>
-[[nodiscard]] bool write_json_value(encode_sink& sink, const Json& value,
-                                    const std::size_t depth) {
+[[nodiscard]] inline bool write_json_value(encode_sink& sink, const Json& value,
+                                           const std::size_t depth) {
   json_validity validity{};
-  if constexpr (Spelling == spelling::canonical) {
+  if (sink.spelling.canonical_json) {
     validity = append_canonical_json(sink.output, value.text, depth);
   } else {
     validity = check_json(value.text, depth);
@@ -215,7 +210,7 @@ template <typename Set, typename Write>
   return true;
 }
 
-template <spelling Spelling, typename Set, typename Write>
+template <typename Set, typename Write>
 [[nodiscard]] bool write_set_items(encode_sink& sink, const Set& values,
                                    const std::size_t depth, Write write) {
   using Item = typename Set::value_type;
@@ -228,8 +223,8 @@ template <spelling Spelling, typename Set, typename Write>
     std::vector<std::string> encoded;
     encoded.reserve(values.size());
     for (const auto& item : values) {
-      encode_sink part{.output = encoded.emplace_back()};
-      if (!write_value<Item, Spelling>(part, item, depth)) {
+      encode_sink part{.output = encoded.emplace_back(), .spelling = sink.spelling};
+      if (!write_value<Item>(part, item, depth)) {
         sink.failure = std::move(part.failure);
         return sink.at_element(encoded.size() - 1);
       }
@@ -248,7 +243,7 @@ template <spelling Spelling, typename Set, typename Write>
   }
 }
 
-template <spelling Spelling, typename Sequence>
+template <typename Sequence>
 [[nodiscard]] bool write_sequence(encode_sink& sink, const Sequence& value,
                                   const std::size_t depth) {
   if (depth == max_json_depth) [[unlikely]] {
@@ -270,13 +265,13 @@ template <spelling Spelling, typename Sequence>
     if (index != 0) {
       sink.output.push_back(',');
     }
-    if (!write_value<Item, Spelling>(sink, item, depth + 1)) [[unlikely]] {
+    if (!write_value<Item>(sink, item, depth + 1)) [[unlikely]] {
       return sink.at_element(index);
     }
     return true;
   };
   if constexpr (sequence_kind_of(^^Sequence) == sequence_kind::set) {
-    if (!write_set_items<Spelling>(sink, value, depth + 1, write)) {
+    if (!write_set_items(sink, value, depth + 1, write)) {
       return false;
     }
   } else if (!visit_positions(value, write)) {
@@ -286,27 +281,26 @@ template <spelling Spelling, typename Sequence>
   return true;
 }
 
-template <spelling Spelling>
-[[nodiscard]] auto write_entry(encode_sink& sink, const std::size_t depth) {
+[[nodiscard]] inline auto write_entry(encode_sink& sink, const std::size_t depth) {
   return [&sink, depth]<typename Member>(std::string_view key, const Member& mapped) {
     if (!write_string(sink, key)) [[unlikely]] {
       return false;
     }
     sink.output.push_back(':');
-    if (!write_value<Member, Spelling>(sink, mapped, depth + 1)) [[unlikely]] {
+    if (!write_value<Member>(sink, mapped, depth + 1)) [[unlikely]] {
       return sink.at_member(key);
     }
     return true;
   };
 }
 
-template <spelling Spelling, typename Map>
+template <typename Map>
 [[nodiscard]] bool write_map(encode_sink& sink, const Map& value,
                              const std::size_t depth) {
   if (depth == max_json_depth) [[unlikely]] {
     return nested_too_deep(sink);
   }
-  return append_map_entries(sink.output, value, write_entry<Spelling>(sink, depth));
+  return append_map_entries(sink.output, value, write_entry(sink, depth));
 }
 
 template <typename Type, bool Tagged>
@@ -349,7 +343,7 @@ member_prefix(const std::optional<std::string_view> opening, const std::string_v
   return static_string(text);
 }
 
-template <typename Type, bool Tagged, spelling Spelling>
+template <typename Type, bool Tagged>
 [[nodiscard]] bool write_fixed_object(encode_sink& sink, const Type& value,
                                       const std::size_t depth) {
   constexpr auto opening = opening_key<Type, Tagged>();
@@ -389,8 +383,7 @@ template <typename Type, bool Tagged, spelling Spelling>
     if (present) {
       emit(member_prefix(opening, key));
       using Member = std::remove_cvref_t<decltype(owner.[:member:])>;
-      if (!write_value<Member, Spelling>(sink, owner.[:member:], depth + 1))
-          [[unlikely]] {
+      if (!write_value<Member>(sink, owner.[:member:], depth + 1)) [[unlikely]] {
         return sink.at_member(key);
       }
     }
@@ -402,7 +395,7 @@ template <typename Type, bool Tagged, spelling Spelling>
   return true;
 }
 
-template <typename Type, bool Tagged, spelling Spelling>
+template <typename Type, bool Tagged>
 [[nodiscard]] bool write_object(encode_sink& sink, const Type& value,
                                 const std::size_t depth) {
   if (depth == max_json_depth) [[unlikely]] {
@@ -413,17 +406,17 @@ template <typename Type, bool Tagged, spelling Spelling>
   }
   if constexpr (has_extra_v<Type>) {
     return append_object_entries<Type, Tagged>(
-        sink.output, value, write_entry<Spelling>(sink, depth),
+        sink.output, value, write_entry(sink, depth),
         [&sink](const std::string_view key) {
           static_cast<void>(sink.fail("conflicts with a declared JSON key"));
           return sink.at_member(key);
         });
   } else {
-    return write_fixed_object<Type, Tagged, Spelling>(sink, value, depth);
+    return write_fixed_object<Type, Tagged>(sink, value, depth);
   }
 }
 
-template <spelling Spelling, typename Variant>
+template <typename Variant>
 [[nodiscard]] bool write_variant(encode_sink& sink, const Variant& value,
                                  const std::size_t depth) {
   if (value.valueless_by_exception()) {
@@ -432,37 +425,37 @@ template <spelling Spelling, typename Variant>
   return std::visit(
       [&sink, depth]<typename Alternative>(const Alternative& alternative) -> bool {
         if constexpr (is_tagged_alternative(^^Alternative)) {
-          return write_object<Alternative, true, Spelling>(sink, alternative, depth);
+          return write_object<Alternative, true>(sink, alternative, depth);
         } else if constexpr (std::same_as<Alternative, std::monostate>) {
           sink.output.append("null");
           return true;
         } else {
-          return write_value<Alternative, Spelling>(sink, alternative, depth);
+          return write_value<Alternative>(sink, alternative, depth);
         }
       },
       value);
 }
 
-template <spelling Spelling, typename Optional>
+template <typename Optional>
 [[nodiscard]] bool write_optional(encode_sink& sink, const Optional& value,
                                   const std::size_t depth) {
   if (!value.has_value()) {
     sink.output.append("null");
     return true;
   }
-  return write_value<typename Optional::value_type, Spelling>(sink, *value, depth);
+  return write_value<typename Optional::value_type>(sink, *value, depth);
 }
 
-template <spelling Spelling, typename Indirect>
+template <typename Indirect>
 [[nodiscard]] bool write_indirect(encode_sink& sink, const Indirect& value,
                                   const std::size_t depth) {
   if (value.valueless_after_move()) {
     return sink.fail("is a std::indirect left valueless by a move");
   }
-  return write_value<typename Indirect::value_type, Spelling>(sink, *value, depth);
+  return write_value<typename Indirect::value_type>(sink, *value, depth);
 }
 
-template <typename Type, spelling Spelling>
+template <typename Type>
 [[nodiscard]] bool write_leaf(encode_sink& sink, const Type& value,
                               const std::size_t depth) {
   constexpr auto kind = kind_of(^^Type);
@@ -470,34 +463,34 @@ template <typename Type, spelling Spelling>
     sink.output.append(value ? "true" : "false");
     return true;
   } else if constexpr (kind == value_kind::integer || kind == value_kind::floating) {
-    return write_number<Spelling>(sink, value);
+    return write_number(sink, value);
   } else if constexpr (kind == value_kind::string || kind == value_kind::string_view) {
     return write_string(sink, value);
   } else if constexpr (kind == value_kind::literal) {
     sink.output.append(literal_json_v<Type>);
     return true;
   } else if constexpr (kind == value_kind::json) {
-    return write_json_value<Spelling>(sink, value, depth);
+    return write_json_value(sink, value, depth);
   } else {
     return write_enum(sink, value);
   }
 }
 
-template <typename Type, spelling Spelling>
+template <typename Type>
 bool write_value(encode_sink& sink, const Type& value, const std::size_t depth) {
   constexpr auto kind = kind_of(^^Type);
   if constexpr (kind <= value_kind::enumeration) {
-    return write_leaf<Type, Spelling>(sink, value, depth);
+    return write_leaf<Type>(sink, value, depth);
   } else if constexpr (kind == value_kind::optional) {
-    return write_optional<Spelling>(sink, value, depth);
+    return write_optional(sink, value, depth);
   } else if constexpr (kind == value_kind::indirect) {
-    return write_indirect<Spelling>(sink, value, depth);
+    return write_indirect(sink, value, depth);
   } else if constexpr (kind == value_kind::sequence || kind == value_kind::tuple) {
-    return write_sequence<Spelling>(sink, value, depth);
+    return write_sequence(sink, value, depth);
   } else if constexpr (kind == value_kind::map) {
-    return write_map<Spelling>(sink, value, depth);
+    return write_map(sink, value, depth);
   } else if constexpr (kind == value_kind::variant) {
-    return write_variant<Spelling>(sink, value, depth);
+    return write_variant(sink, value, depth);
   } else if constexpr (kind == value_kind::adapted) {
     auto wire = adapter<Type>::to_wire(value);
     if (!wire) {
@@ -505,26 +498,27 @@ bool write_value(encode_sink& sink, const Type& value, const std::size_t depth) 
       return sink.fail(error.message.empty() ? std::string{unexplained_rejection}
                                              : std::move(error.message));
     }
-    return write_value<typename adapter<Type>::wire_type, Spelling>(sink, *wire, depth);
+    return write_value<typename adapter<Type>::wire_type>(sink, *wire, depth);
   } else if constexpr (kind == value_kind::transparent) {
     constexpr std::meta::info member = transparent_member_of(^^Type);
     using Inner = std::remove_cvref_t<decltype(value.[:member:])>;
-    return write_value<Inner, Spelling>(sink, value.[:member:], depth);
+    return write_value<Inner>(sink, value.[:member:], depth);
   } else {
-    return write_object<Type, false, Spelling>(sink, value, depth);
+    return write_object<Type, false>(sink, value, depth);
   }
 }
 
 // `Type` is cv/ref-stripped for value writers; failures are host-only.
-template <typename Type, spelling Spelling = spelling::verbatim>
-[[nodiscard]] Result<Json> encode_value(const Type& value) {
+template <typename Type>
+[[nodiscard]] Result<Json> encode_value(const Type& value,
+                                        const encode_spelling spelling = {}) {
   using Value = std::remove_cvref_t<Type>;
   std::string output{};
   if constexpr (kind_of(^^Value) == value_kind::aggregate) {
     output.reserve(minimum_object_size<Value>());
   }
-  encode_sink sink{.output = output};
-  if (!write_value<Value, Spelling>(sink, value, 0)) [[unlikely]] {
+  encode_sink sink{.output = output, .spelling = spelling};
+  if (!write_value<Value>(sink, value, 0)) [[unlikely]] {
     return std::unexpected(std::move(sink).error());
   }
   return Json{.text = std::move(output)};
@@ -602,10 +596,12 @@ template <typename Type>
   }
 }
 
-template <spelling Spelling, typename Type>
-[[nodiscard]] Status append_value(const Type& value, std::string& output) {
+template <typename Type>
+[[nodiscard]] Status append_value(const Type& value, std::string& output,
+                                  const encode_spelling spelling = {}) {
+  using Value = std::remove_cvref_t<Type>;
   if (references_output(value, output, 0)) [[unlikely]] {
-    auto encoded = encode_value<Type, Spelling>(value);
+    auto encoded = encode_value<Value>(value, spelling);
     if (!encoded) {
       return std::unexpected(std::move(encoded).error());
     }
@@ -614,9 +610,9 @@ template <spelling Spelling, typename Type>
   }
 
   const auto start = output.size();
-  encode_sink sink{.output = output};
+  encode_sink sink{.output = output, .spelling = spelling};
   try {
-    if (write_value<Type, Spelling>(sink, value, 0)) [[likely]] {
+    if (write_value<Value>(sink, value, 0)) [[likely]] {
       return {};
     }
   } catch (...) {
