@@ -52,13 +52,19 @@ concept Decodable =
 template <typename Type>
 concept ToolArguments = detail::tool_arguments_problem(^^Type).empty();
 
+/// The standard mode references only recursive objects. Compact mode also shares
+/// repeated submodels in local $defs.
+enum class SchemaMode { standard, compact };
+
 /// Canonical JSON Schema generated for any SupportedValue.
-template <typename Value>
-inline constexpr std::string_view schema_v = detail::checked_schema<Value>();
+template <typename Value, SchemaMode Mode = SchemaMode::standard>
+inline constexpr std::string_view schema_v =
+    detail::checked_schema<Value>(Mode == SchemaMode::compact);
 
 /// Canonical JSON Schema generated for a reflected ToolArguments aggregate.
-template <typename Args>
-inline constexpr std::string_view input_schema_v = detail::checked_input_schema<Args>();
+template <typename Args, SchemaMode Mode = SchemaMode::standard>
+inline constexpr std::string_view input_schema_v =
+    detail::checked_input_schema<Args>(Mode == SchemaMode::compact);
 
 /// Encodes a reflected value as canonical JSON without checking constraints or
 /// validators.

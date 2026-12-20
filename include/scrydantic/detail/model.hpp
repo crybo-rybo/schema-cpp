@@ -795,62 +795,122 @@ struct schema_node {
   bool operator==(const schema_node&) const = default;
 };
 
-consteval void append_held_nodes(std::vector<schema_node>& nodes,
-                                 const std::meta::info type) {
-  const auto plain = plain_type(type);
-  switch (kind_of(plain)) {
-  case value_kind::optional:
-  case value_kind::indirect:
-  case value_kind::sequence:
-    return append_held_nodes(nodes, element_of(plain));
-  case value_kind::map:
-    return append_held_nodes(nodes, mapped_of(plain));
-  case value_kind::variant:
-    for (const auto alternative : alternatives_of(plain)) {
-      if (is_tagged_alternative(alternative)) {
-        nodes.push_back({.type = plain_type(alternative), .tagged = true});
-      } else if (alternative_kind_of(alternative) != alternative_kind::null) {
-        append_held_nodes(nodes, alternative);
+consteval bool is_custom_keyword(const std::meta::info annotation) {
+  return annotation_matches(annotation, ^^keyword) ||
+         annotation_matches(annotation, ^^keyword_string);
+}
+
+// Count direct uses of each object form while finding recursive components. Each
+// object is reflected once per walk even when many paths reach the same type.
+struct schema_graph {
+  struct entry {
+    schema_node node{};
+    std::size_t uses{1};
+    bool active{true};
+    bool recursive{};
+  };
+
+  std::vector<entry> nodes{};
+  bool compact{};
+
+  explicit consteval schema_graph(const bool share = false) : compact{share} {}
+
+  consteval void add(const std::meta::info type) { visit_value(type); }
+
+  consteval std::vector<schema_node>
+  recursive_nodes(const std::optional<schema_node> root = {}) const {
+    std::vector<schema_node> recursive{};
+    // Preserve the original stack order in collision diagnostics.
+    for (const auto& item : std::views::reverse(nodes)) {
+      if (item.recursive && item.node != root) {
+        recursive.push_back(item.node);
       }
     }
-    return;
-  case value_kind::transparent:
-    if (const auto member = transparent_member_of(plain); member != std::meta::info{}) {
-      return append_held_nodes(nodes, std::meta::type_of(member));
-    }
-    return;
-  case value_kind::aggregate:
-    nodes.push_back({.type = plain, .tagged = false});
-    return;
-  default:
-    return;
+    return recursive;
   }
-}
 
-consteval std::vector<schema_node> links_of(const schema_node node) {
-  std::vector<schema_node> links{};
-  for (const auto& field : declared_fields_of(node.type)) {
-    append_held_nodes(links, std::meta::type_of(field.member));
-  }
-  return links;
-}
+private:
+  std::vector<std::size_t> stack{};
 
-consteval std::vector<schema_node> reachable_from(std::vector<schema_node> pending) {
-  std::vector<schema_node> reached{};
-  while (!pending.empty()) {
-    const auto node = pending.back();
-    pending.pop_back();
-    if (!std::ranges::contains(reached, node)) {
-      reached.push_back(node);
-      pending.append_range(links_of(node));
+  // A custom keyword could change URI scope or refer to an inline location.
+  consteval void check_scope(const std::meta::info entity) {
+    if (compact &&
+        std::ranges::any_of(std::meta::annotations_of(entity), is_custom_keyword)) {
+      compact = false;
     }
   }
-  return reached;
-}
 
-consteval bool is_recursive(const schema_node node) {
-  return std::ranges::contains(reachable_from(links_of(node)), node);
-}
+  consteval std::size_t visit_value(const std::meta::info type) {
+    const auto plain = plain_type(type);
+    switch (kind_of(plain)) {
+    case value_kind::optional:
+    case value_kind::indirect:
+    case value_kind::sequence:
+      return visit_value(element_of(plain));
+    case value_kind::map:
+      return visit_value(mapped_of(plain));
+    case value_kind::variant: {
+      auto low = nodes.size();
+      for (const auto alternative : alternatives_of(plain)) {
+        if (is_tagged_alternative(alternative)) {
+          low = std::min(low, visit({.type = plain_type(alternative), .tagged = true}));
+        } else if (alternative_kind_of(alternative) != alternative_kind::null) {
+          low = std::min(low, visit_value(alternative));
+        }
+      }
+      return low;
+    }
+    case value_kind::transparent: {
+      const auto member = transparent_member_of(plain);
+      check_scope(plain);
+      check_scope(member);
+      return visit_value(std::meta::type_of(member));
+    }
+    case value_kind::aggregate:
+      return visit({.type = plain, .tagged = false});
+    case value_kind::enumeration:
+      check_scope(plain);
+      return nodes.size();
+    default:
+      return nodes.size();
+    }
+  }
+
+  // Tarjan's low link is the earliest active index reachable through this subtree.
+  // A finished component cannot lead back to an active one.
+  consteval std::size_t visit(const schema_node node) {
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+      auto& item = nodes[i];
+      if (item.node == node) {
+        ++item.uses;
+        if (!item.active) {
+          return nodes.size();
+        }
+        item.recursive = true;
+        return i;
+      }
+    }
+    const auto index = nodes.size();
+    nodes.push_back({.node = node});
+    stack.push_back(index);
+    auto low = index;
+    check_scope(node.type);
+    for (const auto& field : declared_fields_of(node.type)) {
+      check_scope(field.member);
+      low = std::min(low, visit_value(std::meta::type_of(field.member)));
+    }
+    if (low == index) {
+      while (stack.back() != index) {
+        nodes[stack.back()].active = false;
+        nodes[stack.back()].recursive = true;
+        stack.pop_back();
+      }
+      nodes[index].active = false;
+      stack.pop_back();
+    }
+    return low;
+  }
+};
 
 consteval std::optional<schema_node> root_node(const std::meta::info type) {
   const auto owned = owned_type(type);
@@ -1099,27 +1159,6 @@ consteval name_result definition_name(const schema_node node) {
     name->append("-untagged");
   }
   return name;
-}
-
-consteval std::vector<schema_node>
-recursive_nodes(std::vector<schema_node> start, const std::optional<schema_node> root) {
-  std::vector<schema_node> recursive{};
-  for (const auto node : reachable_from(std::move(start))) {
-    if (node != root && is_recursive(node)) {
-      recursive.push_back(node);
-    }
-  }
-  return recursive;
-}
-
-consteval std::vector<schema_node> definitions_of(const std::meta::info type) {
-  std::vector<schema_node> start{};
-  append_held_nodes(start, type);
-  auto definitions = recursive_nodes(std::move(start), root_node(type));
-  std::ranges::sort(definitions, {}, [](const schema_node node) {
-    return definition_name(node).value();
-  });
-  return definitions;
 }
 
 } // namespace scrydantic::detail

@@ -731,11 +731,11 @@ consteval std::string arguments_problem(const std::meta::info function,
     return reason;
   }
   // Check merged $defs name collisions across all synthesized parameters.
-  std::vector<schema_node> held{};
+  schema_graph graph{};
   for (const auto value : values) {
-    append_held_nodes(held, std::meta::type_of(value));
+    graph.add(std::meta::type_of(value));
   }
-  const auto reason = definition_names_problem(recursive_nodes(std::move(held), {}));
+  const auto reason = definition_names_problem(graph.recursive_nodes());
   return reason.empty() ? std::string{} : "has, among its parameters, " + reason;
 }
 

@@ -142,6 +142,7 @@ add_executable(
   codec/codec_boundary_tests.cpp
   codec/codec_tests.cpp
   codec/coercion_tests.cpp
+  codec/compact_schema_tests.cpp
   codec/constraint_tests.cpp
   codec/default_diagnostic_tests.cpp
   codec/default_on_error_tests.cpp

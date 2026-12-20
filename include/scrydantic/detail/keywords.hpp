@@ -36,11 +36,6 @@ consteval std::string_view extra_keyword_name(const std::meta::info annotation) 
   return {};
 }
 
-consteval bool is_custom_keyword(const std::meta::info annotation) {
-  return annotation_matches(annotation, ^^keyword) ||
-         annotation_matches(annotation, ^^keyword_string);
-}
-
 // Annotations emitting fixed or custom keys that participate in duplicate-key checks.
 consteval bool is_keyed_extra_annotation(const std::meta::info annotation) {
   return is_custom_keyword(annotation) || annotation_matches(annotation, ^^format) ||

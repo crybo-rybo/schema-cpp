@@ -19,15 +19,20 @@
 #include <utility>
 #include <vector>
 
-// Consteval JSON Schema generator; writes non-recursive schemas inline and recursive
-// schemas via "$defs" (or "#" for a recursive root).
+// Consteval JSON Schema generator. Each document owns its references and inline cache.
 namespace scrydantic::detail {
 
 using schema_keywords = std::vector<schema_keyword>;
 
+struct schema_definition {
+  schema_node node{};
+  std::string name{};
+  bool shared{};
+};
+
 struct schema_references {
   std::optional<schema_node> root{};
-  std::vector<schema_node> definitions{};
+  std::vector<schema_definition> definitions{};
   // Inline schemas may contain references to this root. Never reuse them across roots.
   std::vector<std::pair<schema_node, std::string>> inlined{};
 };
@@ -236,7 +241,7 @@ consteval void append_field_schema(std::vector<char>& output, const field_layout
 
 // default_tag alternative keeps its tag property but omits tag_key from "required".
 consteval void append_object_keys(std::vector<char>& output, const schema_node node,
-                                  const std::vector<field_layout>& fields,
+                                  const std::span<const field_layout> fields,
                                   const bool required_only,
                                   schema_references& references) {
   const auto key_of_tag = tag_key_of(node.type);
@@ -275,8 +280,9 @@ consteval void append_object_keys(std::vector<char>& output, const schema_node n
 }
 
 // Each defaulted argument depends on its predecessor, transitively.
-consteval void append_argument_dependencies(schema_keywords& keywords,
-                                            const std::vector<field_layout>& fields) {
+consteval void
+append_argument_dependencies(schema_keywords& keywords,
+                             const std::span<const field_layout> fields) {
   std::vector<const field_layout*> defaults{};
   for (const auto& field : fields) {
     if (field.depth == 0 && field.omit_null && is_defaulted_argument(field.member)) {
@@ -299,11 +305,31 @@ consteval void append_argument_dependencies(schema_keywords& keywords,
       }));
 }
 
+// extract() needs a structural type. A pointer and size let a reflected node
+// reuse the codec's cached layouts.
+struct field_span {
+  const field_layout* data{};
+  std::size_t size{};
+};
+
+template <typename Type>
+inline constexpr field_span schema_fields_v{field_layouts_v<Type>.data(),
+                                            field_layouts_v<Type>.size()};
+
+consteval std::span<const field_layout> schema_fields_of(const std::meta::info type) {
+  const auto fields = std::meta::extract<field_span>(
+      std::meta::substitute((^^schema_fields_v), {type}));
+  return {fields.data, fields.size};
+}
+
 consteval void append_object_schema(std::vector<char>& output, const schema_node node,
                                     schema_keywords keywords,
-                                    schema_references& references) {
-  append_type_keywords(keywords, node.type);
-  const auto fields = fields_of(node.type);
+                                    schema_references& references,
+                                    const bool shared = false) {
+  if (!shared) {
+    append_type_keywords(keywords, node.type);
+  }
+  const auto fields = schema_fields_of(node.type);
   append_argument_dependencies(keywords, fields);
   keywords.push_back({.key = "additionalProperties", .value = "false"});
   keywords.push_back(written_keyword("properties", [&](std::vector<char>& properties) {
@@ -332,9 +358,15 @@ consteval void append_node(std::vector<char>& output, const schema_node node,
   if (references.root == node) {
     return append_reference(output, "#", std::move(keywords));
   }
-  if (std::ranges::contains(references.definitions, node)) {
-    return append_reference(output, "#/$defs/" + definition_name(node).value(),
-                            std::move(keywords));
+  for (const auto& definition : references.definitions) {
+    if (definition.node != node) {
+      continue;
+    }
+    // Move metadata to the reference so member overrides still replace class values.
+    if (definition.shared) {
+      append_type_keywords(keywords, node.type);
+    }
+    return append_reference(output, "#/$defs/" + definition.name, std::move(keywords));
   }
   if (!keywords.empty()) {
     return append_object_schema(output, node, std::move(keywords), references);
@@ -489,13 +521,13 @@ consteval void append_definitions(std::vector<char>& output,
                                   schema_references& references) {
   output.push_back('{');
   bool first = true;
-  for (const auto node : references.definitions) {
+  for (const auto& definition : references.definitions) {
     if (!first) {
       output.push_back(',');
     }
-    append_json_string(output, definition_name(node).value());
+    append_json_string(output, definition.name);
     output.push_back(':');
-    append_object_schema(output, node, {}, references);
+    append_object_schema(output, definition.node, {}, references, definition.shared);
     first = false;
   }
   output.push_back('}');
@@ -505,12 +537,38 @@ consteval std::string_view static_schema(const std::vector<char>& text) {
   return {std::define_static_string(text), text.size()};
 }
 
-consteval schema_references references_of(const std::meta::info type) {
-  return {.root = root_node(type), .definitions = definitions_of(type)};
+consteval schema_references references_of(const std::meta::info type,
+                                          const bool compact = false) {
+  schema_references references{.root = root_node(type)};
+  schema_graph graph{compact};
+  graph.add(type);
+  auto& definitions = references.definitions;
+  std::size_t next = 0;
+  for (const auto& entry : graph.nodes) {
+    if (entry.node == references.root) {
+      continue;
+    }
+    if (entry.recursive) {
+      definitions.push_back(
+          {.node = entry.node, .name = definition_name(entry.node).value()});
+    } else if (graph.compact && entry.uses > 1) {
+      // Decimal names cannot collide with recursive C++ names. Even an empty
+      // object saves 76 bytes on its second use. Two refs and a new $defs cost
+      // at most 52 + 3 * digits, including separators.
+      auto name = decimal(next++);
+      if (name.size() <= 7) {
+        definitions.push_back(
+            {.node = entry.node, .name = std::move(name), .shared = true});
+      }
+    }
+  }
+  std::sort(definitions.begin(), definitions.end(),
+            [](const auto& left, const auto& right) { return left.name < right.name; });
+  return references;
 }
 
-consteval std::string_view make_schema(const std::meta::info type) {
-  auto references = references_of(type);
+consteval std::string_view make_schema(const std::meta::info type, const bool compact) {
+  auto references = references_of(type, compact);
   schema_keywords keywords{};
   if (!references.definitions.empty()) {
     keywords.push_back(written_keyword("$defs", [&](std::vector<char>& definitions) {
@@ -526,21 +584,23 @@ consteval std::string_view make_schema(const std::meta::info type) {
   return static_schema(output);
 }
 
-template <typename Value> consteval std::string_view checked_schema() {
+template <typename Value>
+consteval std::string_view checked_schema(const bool compact) {
   constexpr std::string_view problem = supported_diagnostic<Value>();
   static_assert(problem.empty(), problem);
   if constexpr (problem.empty()) {
-    return make_schema(^^Value);
+    return make_schema(^^Value, compact);
   } else {
     return {};
   }
 }
 
-template <typename Args> consteval std::string_view checked_input_schema() {
+template <typename Args>
+consteval std::string_view checked_input_schema(const bool compact) {
   constexpr std::string_view problem = tool_arguments_diagnostic<Args>();
   static_assert(problem.empty(), problem);
   if constexpr (problem.empty()) {
-    return make_schema(^^Args);
+    return make_schema(^^Args, compact);
   } else {
     return {};
   }

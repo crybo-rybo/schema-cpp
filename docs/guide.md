@@ -705,8 +705,8 @@ struct Routed {
 // "region":{"type":"string","x-header":"Region"}
 ```
 
-A schema is written in place, with no `$ref`, unless the type is recursive.
-Then every type that contains itself is defined once under `$defs`, and a
+**References.** By default, a schema is written in place unless the type is
+recursive. Nested recursive types are defined once under `$defs`, and a
 recursive root refers to itself as `{"$ref":"#"}`:
 
 ```cpp
@@ -720,6 +720,35 @@ scrydantic::schema_v<Comment>
 A member whose type is recursive states its own `description`, `default`,
 `title`, and custom keywords beside the `$ref`. JSON Schema 2019-09 and later
 read a keyword there, and draft-07 ignores it.
+
+**Compact schemas.** If the reader understands local `$defs`, `$ref` and
+sibling keywords (JSON Schema 2019-09 or later), opt into sharing repeated
+objects at compile time. This can reduce both the schema size and the compiler
+work needed to build it.
+
+```cpp
+struct Place { std::string city; int postal_code; };
+struct Trip { Place from; Place to; };
+
+using scrydantic::SchemaMode::compact;
+constexpr auto trip = scrydantic::schema_v<Trip, compact>;
+// One definition under "$defs" and two uses of {"$ref":"#/$defs/0"}.
+static_assert(trip.size() < scrydantic::schema_v<Trip>.size());
+```
+
+Each document numbers repeated object shapes in depth-first declaration order.
+A tagged variant alternative and a plain use count separately. Recursive
+references keep their usual names and a recursive root still uses `#`. Resolve
+each reference in its own document, since the numbers can change when the
+model changes.
+
+The generator shares an object body only when the references and definition
+save space. For a shared body it places class metadata next to each reference,
+with the same member overrides as the inline schema. A custom `keyword` or
+`keyword_string` used by the schema keeps the document in standard mode,
+because it can change reference scope or point at an inline location.
+`input_schema_v<Args, compact>` uses the same rules. The option affects only
+schema generation. Field descriptors still refer to `schema_v<T>`.
 
 A `Json` can hold any JSON value, so its schema is the empty schema `{}`, which
 accepts every value. It has one wherever it sits: as a member, an element, a

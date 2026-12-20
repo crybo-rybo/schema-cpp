@@ -336,11 +336,11 @@ template <typename Owner> consteval std::string_view object_default_problem() {
 }
 
 consteval auto default_owners(std::meta::info type) {
-  std::vector<schema_node> start{};
-  append_held_nodes(start, type);
+  schema_graph graph{};
+  graph.add(type);
   std::vector<std::meta::info> owners{};
-  for (const auto node : reachable_from(std::move(start))) {
-    owners.push_back(node.type);
+  for (const auto& entry : graph.nodes) {
+    owners.push_back(entry.node.type);
   }
   return std::define_static_array(owners);
 }

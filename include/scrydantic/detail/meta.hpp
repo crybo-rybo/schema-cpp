@@ -999,10 +999,10 @@ private:
   }
 
   static consteval std::string check_definition_names(const std::meta::info type) {
-    std::vector<schema_node> start{};
-    append_held_nodes(start, type);
+    schema_graph graph{};
+    graph.add(type);
     const auto reason =
-        definition_names_problem(recursive_nodes(std::move(start), root_node(type)));
+        definition_names_problem(graph.recursive_nodes(root_node(type)));
     return reason.empty() ? std::string{} : problem({}, type, "has " + reason);
   }
 };
