@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <iterator>
 #include <optional>
 #include <ranges>
 #include <scrydantic/decode_options.hpp>
@@ -11,6 +12,7 @@
 #include <scrydantic/detail/json_value.hpp>
 #include <scrydantic/error.hpp>
 #include <scrydantic/json.hpp>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -76,6 +78,8 @@ struct decode_report {
   std::vector<Issue> issues{};
   // Host-only validator messages keyed by issue index when distinct from model_message.
   std::vector<std::pair<std::size_t, std::string>> host_reasons{};
+  // Start of the current default_on_error attempt, with its own issue cap.
+  std::size_t first_issue{};
   bool stopped{};
   DecodeOptions options{};
   std::optional<RecoveryHandler> on_recovery{};
@@ -122,11 +126,16 @@ public:
   }
   decode_cursor element(std::size_t index) const&& = delete;
 
-  // Redirects issues to a trial report while preserving parent_ for depth().
-  [[nodiscard]] decode_cursor with_report(decode_report& report) const& noexcept {
-    return decode_cursor{&report, parent_, key_, index_};
+  enum class attempt : std::uint8_t { accepted, fallback, rejected };
+
+  // The successful path only checkpoints the shared issue list. Nested
+  // attempts restore their parent's limit before falling back.
+  template <typename Read> [[nodiscard]] attempt try_member(Read read) const {
+    const auto previous = std::exchange(report_->first_issue, report_->issues.size());
+    const bool accepted = read();
+    const auto first = std::exchange(report_->first_issue, previous);
+    return accepted ? attempt::accepted : recover(first);
   }
-  decode_cursor with_report(decode_report& report) const&& = delete;
 
   // Mark only the issues added by checking this initializer. The original
   // kind and path still identify the underlying failure.
@@ -146,26 +155,8 @@ public:
 
   [[nodiscard]] bool stopped() const noexcept { return report_->stopped; }
 
-  // A rejected object inside a coerced string is still an input policy
-  // violation. An enclosing default_on_error cannot hide it from the host.
-  [[nodiscard]] bool propagate_invalid_json(decode_report& trial) const {
-    const auto rejected =
-        std::ranges::find(trial.issues, IssueKind::invalid_json, &Issue::kind);
-    if (rejected == trial.issues.end()) {
-      return false;
-    }
-    if (admit()) {
-      report_->issues.push_back(std::move(*rejected));
-    }
-    return true;
-  }
-
   [[nodiscard]] const DecodeOptions& options() const noexcept {
     return report_->options;
-  }
-
-  [[nodiscard]] std::optional<RecoveryHandler> on_recovery() const noexcept {
-    return report_->on_recovery;
   }
 
   [[nodiscard]] std::size_t depth() const noexcept {
@@ -229,8 +220,10 @@ private:
                 const std::string_view key, const std::size_t index) noexcept
       : report_{report}, parent_{parent}, key_{key}, index_{index} {}
 
+  [[nodiscard]] attempt recover(std::size_t first) const;
+
   [[nodiscard]] bool admit() const noexcept {
-    if (report_->issues.size() < max_issues) {
+    if (report_->issues.size() - report_->first_issue < max_issues) {
       return true;
     }
     report_->stopped = true;
@@ -304,6 +297,43 @@ template <typename Reason>
       .issues = std::move(report.issues),
       .truncated = report.stopped,
   };
+}
+
+[[gnu::cold]] inline decode_cursor::attempt
+decode_cursor::recover(const std::size_t first) const {
+  auto& report = *report_;
+  const auto issues = std::span{report.issues}.subspan(first);
+  auto& hosts = report.host_reasons;
+  const auto reasons = std::ranges::lower_bound(
+      hosts, first, {}, &std::pair<std::size_t, std::string>::first);
+  const bool truncated = std::exchange(report.stopped, false);
+
+  // An enclosing default cannot suppress a duplicate key in coerced input.
+  std::optional<Issue> rejected;
+  if (report.options.reject_duplicate_keys) {
+    const auto found = std::ranges::find(issues, IssueKind::invalid_json, &Issue::kind);
+    if (found != issues.end()) {
+      rejected.emplace(std::move(*found));
+    }
+  }
+  if (!rejected && report.on_recovery) {
+    decode_report trial{.stopped = truncated};
+    trial.issues.assign(std::make_move_iterator(issues.begin()),
+                        std::make_move_iterator(issues.end()));
+    for (auto it = reasons; it != hosts.end(); ++it) {
+      trial.host_reasons.emplace_back(it->first - first, std::move(it->second));
+    }
+    (*report.on_recovery)(decode_error(std::move(trial)));
+  }
+  report.issues.resize(first);
+  hosts.erase(reasons, hosts.end());
+  if (rejected) {
+    if (admit()) {
+      report.issues.push_back(std::move(*rejected));
+    }
+    return attempt::rejected;
+  }
+  return attempt::fallback;
 }
 
 // Built inline rather than via issue_lines(): modifying issue_lines() altered GCC 16

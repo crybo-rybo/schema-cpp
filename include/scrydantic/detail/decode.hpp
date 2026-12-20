@@ -249,12 +249,26 @@ template <typename Type, bool Tagged>
 template <std::meta::info Member, typename Value, typename Target>
 [[nodiscard]] bool read_member_value(Target& target, const json_node found,
                                      const decode_cursor& here) {
+  // Write owning text directly only when no later check can reject it.
+  // A recoverable field must retain its initializer on every failure path.
+  constexpr bool checked =
+      !checked_constraints_v<Member>.empty() || !validators_v<Member>.empty();
+  if constexpr (std::same_as<Target, Value> && !checked) {
+    if constexpr (std::same_as<Value, std::string>) {
+      if (const auto text = found.string()) {
+        target.assign(*text);
+        return true;
+      }
+    } else if constexpr (std::same_as<Value, Json>) {
+      target.text.assign(found.source());
+      return true;
+    }
+  }
   auto decoded = read_value<Value>(found, here);
   if (!decoded) {
     return false;
   }
-  if constexpr (!checked_constraints_v<Member>.empty() ||
-                !validators_v<Member>.empty()) {
+  if constexpr (checked) {
     if (!accepts_decoded_member<Member>(*decoded, found, here)) {
       return false;
     }
@@ -272,17 +286,11 @@ template <typename Root, std::meta::info Member, typename Owner>
   const decode_cursor here = parent.member(key);
   if (found) {
     if constexpr (field.default_on_error) {
-      decode_report trial{.options = parent.options(),
-                          .on_recovery = parent.on_recovery()};
-      if (read_member_value<Member, Value>(object.[:Member:], found,
-                                                            here.with_report(trial))) {
-        return true;
-      }
-      if (trial.options.reject_duplicate_keys && here.propagate_invalid_json(trial)) {
-        return false;
-      }
-      if (const auto on_recovery = trial.on_recovery) {
-        (*on_recovery)(decode_error(std::move(trial)));
+      const auto outcome = here.try_member([&] {
+        return read_member_value<Member, Value>(object.[:Member:], found, here);
+      });
+      if (outcome != decode_cursor::attempt::fallback) {
+        return outcome == decode_cursor::attempt::accepted;
       }
     } else {
       return read_member_value<Member, Value>(object.[:Member:], found, here);
@@ -608,6 +616,35 @@ template <typename Wrapper>
 }
 
 template <typename Sequence>
+[[nodiscard]] bool read_element(Sequence& values, const std::size_t index,
+                                const json_node element, const decode_cursor& here) {
+  using Element = typename Sequence::value_type;
+  constexpr auto kind = sequence_kind_of(^^Sequence);
+  // Construct nontrivial rows directly in the reserved result vector.
+  if constexpr (kind == sequence_kind::dynamic &&
+                !std::is_trivially_copyable_v<Element> &&
+                kind_of(^^Element) == value_kind::aggregate) {
+    if (!read_object<Element, false>(values.emplace_back(), element, here)) {
+      values.pop_back();
+      return false;
+    }
+  } else {
+    auto decoded = read_value<Element>(element, here);
+    if (!decoded) {
+      return false;
+    }
+    if constexpr (kind == sequence_kind::exact) {
+      values[index] = std::move(*decoded);
+    } else if constexpr (kind == sequence_kind::bounded) {
+      values.unchecked_push_back(std::move(*decoded));
+    } else {
+      values.push_back(std::move(*decoded));
+    }
+  }
+  return true;
+}
+
+template <typename Sequence>
 [[nodiscard]] decode_result<Sequence> read_sequence(json_node view,
                                                     const decode_cursor& here) {
   constexpr auto kind = sequence_kind_of(^^Sequence);
@@ -635,16 +672,7 @@ template <typename Sequence>
   }
   bool valid = true;
   for (std::size_t index = 0; index < size && !here.stopped(); ++index) {
-    if (auto decoded = read_value<typename Sequence::value_type>(view.at(index),
-                                                                 here.element(index))) {
-      if constexpr (kind == sequence_kind::exact) {
-        values[index] = std::move(*decoded);
-      } else if constexpr (kind == sequence_kind::bounded) {
-        values.unchecked_push_back(std::move(*decoded));
-      } else {
-        values.push_back(std::move(*decoded));
-      }
-    } else {
+    if (!read_element(values, index, view.at(index), here.element(index))) {
       valid = false;
     }
   }

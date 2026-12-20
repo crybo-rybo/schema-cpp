@@ -506,6 +506,35 @@ TEST_CASE("required members beside default_on_error still fail cleanly without l
   CHECK(scrydantic::json_path(missing.error().issues[0].path) == "$.required_name");
 }
 
+TEST_CASE("nested recovery keeps host reasons indexed within each report") {
+  struct Child {
+    [[= check<&must_be_even>]] int first;
+    [[ = default_on_error, = check<&must_be_even> ]] int middle = 4;
+    [[= check<&must_be_even>]] int last;
+  };
+  struct Parent {
+    [[= check<&must_be_even>]] int before;
+    [[= default_on_error]] Child child{};
+    [[= check<&must_be_even>]] int after;
+  };
+  std::vector<scrydantic::Error> reports;
+  const auto answer = scrydantic::decode<Parent>(
+      R"({"before":1,"child":{"first":3,"middle":5,"last":7},"after":9})", {},
+      [&](const scrydantic::Error& error) { reports.push_back(error); });
+  REQUIRE_FALSE(answer);
+  REQUIRE(reports.size() == 2);
+  CHECK(reports[0].model_message == "$.child.middle must be even");
+  CHECK(reports[1].model_message ==
+        "$.child.first must be even\n$.child.last must be even");
+  CHECK(answer.error().model_message == "$.before must be even\n$.after must be even");
+  for (const auto* report : std::array<const scrydantic::Error*, 3>{
+           &reports[0], &reports[1], &answer.error()}) {
+    CHECK_FALSE(report->truncated);
+    CHECK_FALSE(report->message.contains("must be even"));
+    CHECK(report->message.contains("host detail"));
+  }
+}
+
 TEST_CASE("class-level default_on_error covers optional members and keeps required "
           "members strict") {
   const auto ok = scrydantic::decode<ClassLevel>(R"({
