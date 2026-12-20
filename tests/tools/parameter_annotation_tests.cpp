@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <meta>
 #include <optional>
@@ -162,6 +163,14 @@ int crossed_range([[= scrydantic::range{.min = 10, .max = 1}]] int level);
   return query + page.title;
 }
 
+[[= scrydantic::tool{"Skip"}]] inline int skipped_param([[= scrydantic::skip]] int x = 1) {
+  return x;
+}
+[[= scrydantic::tool{"Extra"}]] inline std::size_t
+    extra_param([[= scrydantic::extra]] std::map<std::string, int> rest) {
+  return rest.size();
+}
+
 } // namespace invalid_parameters
 
 namespace {
@@ -231,6 +240,20 @@ static_assert(
     mentions(scrydantic::tools_diagnostic<^^invalid_parameters::flattened_param>(),
              "carries scrydantic::flatten, which applies to data members; a parameter "
              "is one argument under one key"));
+
+// A data-member annotation on a parameter names the public spelling and the
+// reason it cannot apply, never an internal tag type.
+static_assert(
+    mentions(scrydantic::tools_diagnostic<^^invalid_parameters::skipped_param>(),
+             "carries scrydantic::skip, which applies to data members; every "
+             "parameter is an argument"));
+static_assert(
+    mentions(scrydantic::tools_diagnostic<^^invalid_parameters::extra_param>(),
+             "carries scrydantic::extra, which applies to data members; collect "
+             "extension properties in a member of an argument struct"));
+static_assert(
+    !mentions(scrydantic::tools_diagnostic<^^invalid_parameters::skipped_param>(),
+              "_t"));
 
 TEST_CASE("a parameter's description and range are in the schema and checked") {
   const auto tools = scrydantic::bind<^^catalog::search>();

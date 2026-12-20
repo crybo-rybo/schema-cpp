@@ -721,6 +721,17 @@ consteval std::string arguments_problem(const std::meta::info function,
              ": carries scrydantic::emit_null, which undoes a class's skip_null for "
              "one member; a parameter list has no skip_null to undo";
     }
+    if (annotations.has<^^skip_t>()) {
+      return "has " + label +
+             ": carries scrydantic::skip, which applies to data members; every "
+             "parameter is an argument, so supply internal state from the "
+             "context instead";
+    }
+    if (annotations.has<^^extra_t>()) {
+      return "has " + label +
+             ": carries scrydantic::extra, which applies to data members; collect "
+             "extension properties in a member of an argument struct";
+    }
     if (annotations.has<^^default_on_error_t>() &&
         std::meta::has_default_argument(values[index])) {
       return "has " + label +
