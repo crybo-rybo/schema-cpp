@@ -6,6 +6,7 @@
 #include "mentions.hpp"
 
 #include <algorithm>
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -172,6 +173,24 @@ int crossed_range([[= scrydantic::range{.min = 10, .max = 1}]] int level);
 }
 
 } // namespace invalid_parameters
+
+// A function's own rename_all never renames its arguments, so the diagnostic
+// and the synthesized arguments agree on each key.
+namespace renamed_function {
+[[= scrydantic::rename_all{scrydantic::camel_case}]]
+inline int sum(int first_arg, [[= scrydantic::alias{"first_arg"}]] int other) {
+  return first_arg + other;
+}
+[[= scrydantic::rename_all{scrydantic::camel_case}]] inline int pair(int a_b, int aB) {
+  return a_b + aB;
+}
+} // namespace renamed_function
+
+static_assert(mentions(scrydantic::arguments_diagnostic<^^renamed_function::sum>(),
+                       "which both map to the JSON key \"first_arg\""));
+static_assert(scrydantic::arguments_diagnostic<^^renamed_function::pair>().empty());
+static_assert(scrydantic::keys_v<scrydantic::arguments_t<^^renamed_function::pair>> ==
+              std::array<std::string_view, 2>{"aB", "a_b"});
 
 namespace {
 

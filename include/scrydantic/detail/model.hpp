@@ -476,9 +476,13 @@ consteval std::optional<naming_rule> naming_rule_of(const std::meta::info scope)
 }
 
 // rename_all applies only to its declaring class/enum, not flattened or nested types.
+// A parameter's parent is a function, which never renames its arguments, even
+// when a rename_all there is diagnosed only on tool functions.
 consteval std::string_view declared_name_of(const std::meta::info entity) {
   const auto identifier = std::meta::identifier_of(entity);
-  const auto rule = naming_rule_of(std::meta::parent_of(entity));
+  const auto parent = std::meta::parent_of(entity);
+  const auto rule =
+      std::meta::is_type(parent) ? naming_rule_of(parent) : std::optional<naming_rule>{};
   if (!rule) {
     return identifier;
   }
