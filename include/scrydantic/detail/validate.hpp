@@ -161,7 +161,7 @@ bool validate_value([[maybe_unused]] const Type& value,
   }
 }
 
-template <typename Type> [[nodiscard]] Status validate(const Type& value) {
+template <typename Type> [[nodiscard]] Status validate_root(const Type& value) {
   if constexpr (has_checks_v<Type>) {
     decode_report report{};
     if (!validate_value(value, decode_cursor{report}, 0)) {

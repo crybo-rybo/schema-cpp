@@ -423,6 +423,71 @@ static_assert(!scrydantic::detail::has_checks_v<scrydantic::Json>);
 static_assert(!scrydantic::detail::has_checks_v<std::map<std::string, Folder>>);
 static_assert(!scrydantic::detail::has_checks_v<Digits>);
 
+static_assert([] {
+  Folder root{"old", {{"child", {}}}};
+  const auto* children = root.folders.data();
+  scrydantic::patch_t<Folder> rename{};
+  rename.name = "new";
+  return scrydantic::apply_patch(root, rename) && root.name == "new" &&
+         root.folders.data() == children;
+}());
+
+TEST_CASE("a patch distinguishes omission, replacement and explicit null") {
+  using Update = scrydantic::patch_t<Trip>;
+  static_assert(scrydantic::ToolArguments<Update>);
+  static_assert(
+      scrydantic::schema_v<Update> ==
+      R"({"additionalProperties":false,"properties":{"from":{"type":"string"},)"
+      R"("passengers":{"anyOf":[{"type":"integer"},{"type":"null"}]},)"
+      R"("to":{"maxLength":4,"type":"string"}},"required":[],"type":"object"})");
+  Trip trip{.from = "Lima", .to = "Oslo", .passengers = 4};
+  auto patch = scrydantic::decode<Update>(R"({"passengers":null})");
+  REQUIRE(patch);
+  CHECK_FALSE(patch->from);
+  REQUIRE(patch->passengers.has_value());
+  CHECK_FALSE(*patch->passengers);
+  CHECK(validate(*patch));
+  CHECK(scrydantic::encode(*patch)->text == R"({"passengers":null})");
+  REQUIRE(scrydantic::apply_patch(trip, *patch));
+  CHECK_FALSE(trip.passengers);
+  CHECK(trip.from == "Lima");
+  CHECK(trip.to == "Oslo");
+  CHECK_FALSE(scrydantic::decode<Update>(R"({"from":null})"));
+  CHECK_FALSE(scrydantic::decode<Update>(R"({"passengers":3})"));
+  CHECK_FALSE(scrydantic::decode<Update>(R"({"typo":2})"));
+  patch->passengers = 3;
+  CHECK_FALSE(validate(*patch));
+  CHECK_FALSE(scrydantic::apply_patch(trip, *patch));
+  CHECK_FALSE(trip.passengers);
+  patch->passengers = 6;
+  REQUIRE(scrydantic::apply_patch(trip, *patch));
+  CHECK(trip.passengers == 6);
+  patch->passengers = std::nullopt;
+  CHECK(scrydantic::encode(*patch)->text == "{}");
+  REQUIRE(scrydantic::apply_patch(trip, *patch));
+  CHECK(trip.passengers == 6);
+  patch->passengers.emplace();
+  CHECK(scrydantic::encode(*patch)->text == R"({"passengers":null})");
+}
+
+TEST_CASE("a patch checks the whole flattened model before changing it") {
+  using Update = scrydantic::patch_t<Listing>;
+  Listing listing{.query = "old", .window = {.offset = 6, .size = 2}};
+  CHECK_FALSE(scrydantic::decode<Update>(R"({"page_size":0})"));
+  auto change = scrydantic::decode<Update>(R"({"page_size":4,"query":"new"})");
+  REQUIRE(change);
+  const auto status = scrydantic::apply_patch(listing, *change);
+  REQUIRE_FALSE(status);
+  CHECK(status.error().message == "$ must start on a page boundary");
+  CHECK(listing.query == "old");
+  CHECK(listing.window.size == 2);
+  change->window.size = 3;
+  REQUIRE(scrydantic::apply_patch(listing, *change));
+  CHECK(listing.query == "new");
+  CHECK(listing.window.size == 3);
+  CHECK(listing.window.offset == 6);
+}
+
 // ---- Constraints -------------------------------------------------------------
 
 TEST_CASE("validate reports a value past its range as decoding does") {

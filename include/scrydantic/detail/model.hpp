@@ -11,6 +11,7 @@
 #include <memory>
 #include <meta>
 #include <optional>
+#include <ranges>
 #include <scrydantic/annotations.hpp>
 #include <scrydantic/detail/json_number.hpp>
 #include <scrydantic/detail/json_string.hpp>
@@ -332,7 +333,33 @@ consteval std::string_view declared_name_of(const std::meta::info entity) {
   return {std::define_static_string(text), text.size()};
 }
 
+template <typename Model> struct synthesized_patch;
+
+// The generated aggregate is the nested type of synthesized_patch<Model>.
+consteval std::meta::info patch_model_of(const std::meta::info type) {
+  const auto scope = std::meta::parent_of(plain_type(type));
+  if (is_specialization_of(scope, ^^synthesized_patch)) {
+    return std::meta::template_arguments_of(scope).front();
+  }
+  return {};
+}
+
+struct patch_member_t {
+  std::meta::info original;
+};
+
+consteval std::meta::info patch_source(const std::meta::info member) {
+  for (const auto annotation :
+       std::meta::annotations_of_with_type(member, ^^patch_member_t)) {
+    return std::meta::extract<patch_member_t>(annotation).original;
+  }
+  return {};
+}
+
 consteval std::string_view json_key_of(const std::meta::info member) {
+  if (const auto source = patch_source(member); source != std::meta::info{}) {
+    return json_key_of(source);
+  }
   if (const auto key = annotated_text(member, ^^name)) {
     return *key;
   }
@@ -375,13 +402,19 @@ consteval bool is_defaulted_argument(const std::meta::info member) {
   return has_annotation(member, ^^defaulted_argument_t);
 }
 
+// An outer optional tracks presence independently of the value's nullability.
+consteval bool tracks_presence(const std::meta::info member) {
+  return is_defaulted_argument(member) || (patch_source(member) != std::meta::info{} &&
+                                           !has_annotation(member, ^^flatten_t));
+}
+
 consteval std::meta::info value_type_of(const std::meta::info member) {
   const auto type = std::meta::type_of(member);
-  return is_defaulted_argument(member) ? element_of(type) : type;
+  return tracks_presence(member) ? element_of(type) : type;
 }
 
 consteval bool omits_null(const std::meta::info owner, const std::meta::info member) {
-  if (is_defaulted_argument(member)) {
+  if (tracks_presence(member)) {
     return true;
   }
   if (kind_of(std::meta::type_of(member)) != value_kind::optional) {
@@ -636,14 +669,9 @@ find_enumerator_name(const Enum value) noexcept {
   return {};
 }
 
-// Copies char-by-char: under ASan, GCC 16 cannot constant-fold std::string pointer
-// null checks on reflected static strings.
+// The range constructor avoids GCC 16's ASan null checks on reflected strings.
 consteval std::string owned_text(const std::string_view text) {
-  std::string copy{};
-  for (const char character : text) {
-    copy.push_back(character);
-  }
-  return copy;
+  return std::string(std::from_range, text);
 }
 
 consteval std::string display(const std::meta::info reflection) {
@@ -888,6 +916,9 @@ consteval name_result scope_prefix(const std::meta::info entity) {
 }
 
 consteval name_result class_name(const std::meta::info type) {
+  if (const auto model = patch_model_of(type); model != std::meta::info{}) {
+    return joined("patch", "-", class_name(model));
+  }
   const bool specialization = std::meta::has_template_arguments(type);
   auto name =
       joined(scope_prefix(type), "",

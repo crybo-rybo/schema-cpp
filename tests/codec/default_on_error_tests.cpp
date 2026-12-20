@@ -444,6 +444,15 @@ TEST_CASE("default_on_error preserves absent and null semantics") {
   CHECK(bad->non_optional == 5);
 }
 
+TEST_CASE("a patch keeps explicit nulls and rejects invalid nested replacements") {
+  using Update = scrydantic::patch_t<SkipNullMembers>;
+  CHECK_FALSE(scrydantic::decode<Update>(R"({"nested":{"a":21}})"));
+  const auto change = scrydantic::decode<Update>(R"({"list":null,"nested":{"a":1}})");
+  REQUIRE(change);
+  CHECK(scrydantic::encode(*change)->text ==
+        R"({"list":null,"nested":{"a":1,"b":20}})");
+}
+
 TEST_CASE("required members beside default_on_error still fail cleanly without leaks") {
   for (const auto count : {scrydantic::max_issues, scrydantic::max_issues + 1}) {
     INFO(count << " invalid elements");

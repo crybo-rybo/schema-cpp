@@ -2396,6 +2396,10 @@ static_assert(mentions(scrydantic::schema_v<recursive::Spelled>,
                        R"("$ref":"#/$defs/recursive.Range-minus9223372036854775808-)"
                        R"(18446744073709551615")"));
 
+using PatchTree = recursive::Node<scrydantic::patch_t<recursive::Literal>>;
+static_assert(mentions(scrydantic::schema_v<std::vector<PatchTree>>,
+                       R"("$ref":"#/$defs/recursive.Node-patch-recursive.Literal")"));
+
 TEST_CASE("a recursive tree round trips and reports failures deep inside it") {
   const auto text = std::string{
       R"({"children":[{"children":[{"children":[],"name":"c"}],"name":"b"}],"name":"a"})"};

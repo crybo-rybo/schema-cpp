@@ -189,6 +189,7 @@ set(
   include/scrydantic/detail/keywords.hpp
   include/scrydantic/detail/meta.hpp
   include/scrydantic/detail/model.hpp
+  include/scrydantic/detail/patch.hpp
   include/scrydantic/detail/schema.hpp
   include/scrydantic/detail/tools.hpp
   include/scrydantic/detail/validate.hpp

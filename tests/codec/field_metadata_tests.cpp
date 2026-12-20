@@ -407,6 +407,27 @@ static_assert(fields_are<Event>({
          R"({"default":[],"items":{"type":"string"},"maxItems":3,"type":"array","uniqueItems":true})"},
 }));
 
+using EventUpdate = scrydantic::patch_t<Event>;
+static_assert(scrydantic::keys_v<EventUpdate> == scrydantic::keys_v<Event>);
+static_assert(scrydantic::fields_v<EventUpdate>[1].schema ==
+              R"({"format":"date","title":"Starts","type":"string"})");
+static_assert(
+    scrydantic::fields_v<EventUpdate>[2].schema ==
+    R"({"items":{"type":"string"},"maxItems":3,"type":"array","uniqueItems":true})");
+
+// The outer optional alone controls key presence, even for nullable members.
+struct NullPolicy {
+  [[= scrydantic::skip_null]] std::optional<int> a;
+  [[= scrydantic::emit_null]] std::optional<int> b;
+};
+using NullUpdate = scrydantic::patch_t<NullPolicy>;
+static_assert(std::meta::annotations_of_with_type(^^NullUpdate::a,
+                                                  ^^scrydantic::skip_null_t)
+                  .empty());
+static_assert(std::meta::annotations_of_with_type(^^NullUpdate::b,
+                                                  ^^scrydantic::emit_null_t)
+                  .empty());
+
 // The argument object of a function: a parameter's description, and a
 // parameter with a default argument, which is not required and whose schema is
 // that of the parameter's own type.
@@ -805,6 +826,8 @@ TEST_CASE("a function's parameters are listed from its argument object") {
   // The flags say what a call may leave out.
   auto arguments = scrydantic::decode<PlanArguments>(R"({"city":"Oslo"})");
   REQUIRE(arguments);
+  using scrydantic::validate;
+  CHECK(validate(*arguments));
   CHECK(scrydantic::apply<^^plan>(std::move(*arguments)) == "Oslo:1");
   CHECK_FALSE(scrydantic::decode<PlanArguments>(R"({"days":3})"));
 }

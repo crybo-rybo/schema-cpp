@@ -293,8 +293,7 @@ struct bound_tool {
 // Records ordered bound_tool set in mangling as TU-visible declarations can differ.
 template <typename... Tools> struct tool_set {};
 
-// Synthesizes argument aggregate when instantiated; defaulted params become
-// optional<T> + defaulted_argument_t (names read char-by-char as owned_text).
+// Defaulted parameters become optional<T> + defaulted_argument_t.
 template <typename Binding> struct synthesized_arguments {
   struct type;
 
