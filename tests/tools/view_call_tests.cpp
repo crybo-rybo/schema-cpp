@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <scrydantic/scrydantic.hpp>
@@ -145,6 +146,8 @@ static_assert(!std::is_invocable_v<const scrydantic::ToolFunction<>&, const Sess
 
 // A handler stays move-only, and is made from a callable of either form.
 static_assert(std::is_nothrow_move_constructible_v<scrydantic::ToolFunction<>>);
+static_assert(sizeof(scrydantic::ToolFunction<>) <
+              2 * sizeof(std::move_only_function<Result<Json>(Json) const>));
 static_assert(std::is_nothrow_move_assignable_v<scrydantic::ToolFunction<>>);
 static_assert(!std::is_copy_constructible_v<scrydantic::ToolFunction<>>);
 static_assert(!std::is_copy_assignable_v<scrydantic::ToolFunction<Session>>);
@@ -590,15 +593,53 @@ TEST_CASE("a handler written to read text is given text, as passed or as the vie
   CHECK(echoed->text == R"("ed[ 1 , 2 ]")");
 }
 
+TEST_CASE("custom views and typed payloads outlive a temporary text call") {
+  JsonView retained{};
+  const scrydantic::ToolFunction<> custom =
+      [&](const JsonView& arguments) -> Result<Json> {
+    retained = arguments.find("raw").value();
+    return json("{}");
+  };
+  struct Payload {
+    std::string name;
+    Json raw;
+  };
+  Payload stored{};
+  const auto typed = scrydantic::bind_handler<Payload>(
+      [&](Payload arguments) { stored = std::move(arguments); });
+  constexpr std::string_view source =
+      R"({"name":"one\nline","raw":{ "z":3.00, "a":1, "z":2 }})";
+  REQUIRE(custom(std::string{source}));
+  REQUIRE(typed(std::string{source}));
+  CHECK(retained.source() == R"({ "z":3.00, "a":1, "z":2 })");
+  CHECK(stored.raw.text == retained.source());
+  CHECK(stored.name == "one\nline");
+  CHECK(retained.to_json().text == R"({"a":1,"z":2})");
+}
+
+TEST_CASE("a custom handler chooses its own failure stage") {
+  const scrydantic::ToolFunction<> custom = [](const JsonView&) -> Result<Json> {
+    return std::unexpected(
+        scrydantic::Error{.stage = scrydantic::ErrorStage::supplier});
+  };
+  CHECK(custom("{}").error().stage == scrydantic::ErrorStage::supplier);
+  CHECK(custom(JsonView{}).error().stage == scrydantic::ErrorStage::supplier);
+  CHECK(custom("{").error().stage == scrydantic::ErrorStage::arguments);
+}
+
 TEST_CASE("an empty handler tests as empty, and a moved one keeps its form") {
   scrydantic::ToolFunction<> empty{};
   CHECK_FALSE(empty);
   CHECK(empty == nullptr);
   const scrydantic::ToolFunction<Session> null{nullptr};
   CHECK_FALSE(null);
+  Result<Json> (*missing)(const JsonView&) = nullptr;
+  empty = missing;
+  CHECK(empty == nullptr);
 
   auto tools = scrydantic::bind<^^trail_tools>();
   scrydantic::ToolFunction<> walk = std::move(tools[0].invoke);
+  CHECK_FALSE(tools[0].invoke);
   REQUIRE(walk);
   CHECK(walk != nullptr);
   const auto walked = walk(arguments_of(request_with(R"({"steps":4})")));
@@ -606,6 +647,7 @@ TEST_CASE("an empty handler tests as empty, and a moved one keeps its form") {
   CHECK(walked->text == "8");
 
   empty = std::move(walk);
+  CHECK(walk == nullptr);
   REQUIRE(empty);
   const auto again = empty(json(R"({"steps":5})"));
   REQUIRE(again);

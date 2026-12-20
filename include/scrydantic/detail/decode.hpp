@@ -729,10 +729,9 @@ decode_result<Type> read_value(const json_node view, const decode_cursor& here) 
 }
 
 template <typename Type>
-[[nodiscard]] Result<Type> decode(const JsonView& view,
+[[nodiscard]] Result<Type> decode(const json_node input,
                                   const DecodeOptions& options = {},
                                   std::optional<RecoveryHandler> on_recovery = {}) {
-  const json_node input{view};
   if (options.reject_duplicate_keys) {
     if (const auto error = input.duplicate_error()) {
       return Result<Type>{std::unexpect,

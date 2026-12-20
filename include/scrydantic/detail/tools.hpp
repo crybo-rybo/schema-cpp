@@ -22,6 +22,7 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 // Consteval model for bound functions and tools; binding.hpp emits runtime handlers.
@@ -992,8 +993,11 @@ consteval std::string_view toolbox_diagnostic() {
   return unsatisfied(display(^^Type), "Toolbox", toolbox_problem(^^Type, ^^Context));
 }
 
-// Type-erased handler holding either a JsonView-taking or raw-Json-taking callable.
+// Typed bindings borrow nodes synchronously. Custom view handlers may retain a
+// JsonView, so their text calls always build a shared, owning document.
 template <typename... Leading> class tool_handler {
+  using node_function =
+      std::move_only_function<Result<Json>(Leading..., json_node) const>;
   using view_function =
       std::move_only_function<Result<Json>(Leading..., const JsonView&) const>;
   using text_function = std::move_only_function<Result<Json>(Leading..., Json) const>;
@@ -1002,20 +1006,35 @@ public:
   tool_handler() noexcept = default;
   tool_handler(std::nullptr_t) noexcept {}
 
+  template <typename Handler>
+  tool_handler(std::in_place_type_t<json_node>, Handler&& handler)
+      : function_{std::in_place_type<node_function>, std::forward<Handler>(handler)} {}
+
   // Excludes tool_handler itself so copy attempts hit the deleted copy constructor.
   template <typename Handler>
     requires(!std::same_as<std::remove_cvref_t<Handler>, tool_handler> &&
              std::constructible_from<view_function, Handler>)
-  tool_handler(Handler&& handler) : view_{std::forward<Handler>(handler)} {}
+  tool_handler(Handler&& handler)
+      : function_{std::in_place_type<view_function>, std::forward<Handler>(handler)} {}
 
   template <typename Handler>
     requires(!std::same_as<std::remove_cvref_t<Handler>, tool_handler> &&
              !std::constructible_from<view_function, Handler> &&
              std::constructible_from<text_function, Handler>)
-  tool_handler(Handler&& handler) : text_{std::forward<Handler>(handler)} {}
+  tool_handler(Handler&& handler)
+      : function_{std::in_place_type<text_function>, std::forward<Handler>(handler)} {}
 
   [[nodiscard]] explicit operator bool() const noexcept {
-    return static_cast<bool>(view_) || static_cast<bool>(text_);
+    return std::visit(
+        [](const auto& handler) {
+          if constexpr (std::same_as<std::remove_cvref_t<decltype(handler)>,
+                                     std::monostate>) {
+            return false;
+          } else {
+            return static_cast<bool>(handler);
+          }
+        },
+        function_);
   }
 
   [[nodiscard]] friend bool operator==(const tool_handler& handler,
@@ -1025,10 +1044,14 @@ public:
 
   [[nodiscard]] Result<Json> operator()(Leading... leading,
                                         const JsonView& arguments) const {
-    if (view_) {
-      return view_(leading..., arguments);
+    if (const auto* typed = std::get_if<node_function>(&function_)) {
+      return (*typed)(leading..., json_node{arguments});
     }
-    return text_(leading..., Json{.text = std::string{arguments.source()}});
+    if (const auto* view = std::get_if<view_function>(&function_)) {
+      return (*view)(leading..., arguments);
+    }
+    return std::get<text_function>(function_)(
+        leading..., Json{.text = std::string{arguments.source()}});
   }
 
   // Templated on Text so braced `{"..."}` selects the Json overload unambiguously.
@@ -1036,15 +1059,15 @@ public:
   [[nodiscard]] Result<Json> operator()(Leading... leading,
                                         const Text& arguments) const {
     const std::string_view text{arguments};
-    if (text_) {
-      return text_(leading..., Json{.text = std::string{text}});
+    if (const auto* raw = std::get_if<text_function>(&function_)) {
+      return (*raw)(leading..., Json{.text = std::string{text}});
     }
     return call_text_on_view(leading..., text);
   }
 
   [[nodiscard]] Result<Json> operator()(Leading... leading, Json arguments) const {
-    if (text_) {
-      return text_(leading..., std::move(arguments));
+    if (const auto* raw = std::get_if<text_function>(&function_)) {
+      return (*raw)(leading..., std::move(arguments));
     }
     return call_text_on_view(leading..., std::string_view{arguments.text});
   }
@@ -1052,16 +1075,21 @@ public:
 private:
   [[nodiscard]] Result<Json> call_text_on_view(Leading... leading,
                                                const std::string_view arguments) const {
-    const auto view = json_node::parse(arguments);
-    if (!view) {
-      return argument_failure(
-          invalid_json_error("tool arguments are not valid JSON", view.error()));
+    const auto call = [&](const auto& handler, const auto& parsed) -> Result<Json> {
+      if (!parsed) {
+        return argument_failure(
+            invalid_json_error("tool arguments are not valid JSON", parsed.error()));
+      }
+      return handler(leading..., *parsed);
+    };
+    if (const auto* typed = std::get_if<node_function>(&function_)) {
+      json_input input;
+      return call(*typed, input.parse(arguments));
     }
-    return view_(leading..., *view);
+    return call(std::get<view_function>(function_), json_node::parse(arguments));
   }
 
-  view_function view_{};
-  text_function text_{};
+  std::variant<std::monostate, node_function, view_function, text_function> function_{};
 };
 
 // Trait instead of conditional_t so `const void&` is never formed.

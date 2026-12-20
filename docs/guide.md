@@ -824,6 +824,11 @@ unordered map keys can still allocate.
 a string literal, a `std::string`, a `std::string_view`, or a `Json`. It also
 accepts a `JsonView` that you have already parsed.
 
+Text decoding borrows the input until the call returns. Keep the bytes
+unchanged during validation and recovery callbacks. The decoded value
+owns its strings and any raw `Json` fields, including the original spelling
+of their contents.
+
 ```cpp
 auto reading = scrydantic::decode<Reading>(R"({"degrees":3,"label":null})");
 if (reading) {
@@ -1720,6 +1725,9 @@ A `JsonView` keeps its document alive. Strings read through it borrow
 storage from that document, so keep a view alive while using the name.
 Passing the arguments subtree directly avoids writing it out and parsing
 it again. If all you receive is argument text, pass that text to `invoke`.
+Typed bindings borrow it while decoding and pass owning values to the
+callable. A custom handler taking a `JsonView` can keep a copy of that view,
+even when the caller supplied temporary text.
 
 A view goes wherever `invoke` takes a `Json`: after the context if there is
 one, in a `ToolSet`, and in a `bind_handler` handler. Both calls return the same

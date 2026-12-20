@@ -97,15 +97,15 @@ template <typename Context, typename Body>
 [[nodiscard]] ToolFunction<Context> tool_function_of(Body body) {
   if constexpr (std::is_void_v<Context>) {
     return ToolFunction<Context>{
-        [body = std::move(body)](const JsonView& input) -> Result<Json> {
+        std::in_place_type<json_node>,
+        [body = std::move(body)](const json_node input) -> Result<Json> {
           return body(no_context{}, input);
         }};
   } else {
     return ToolFunction<Context>{
-        [body = std::move(body)](const Context& context,
-                                 const JsonView& input) -> Result<Json> {
-          return body(context, input);
-        }};
+        std::in_place_type<json_node>,
+        [body = std::move(body)](const Context& context, const json_node input)
+            -> Result<Json> { return body(context, input); }};
   }
 }
 
@@ -117,7 +117,7 @@ make_tool_handler(Handler&& handler, const DecodeOptions& options = {}) {
   return tool_function_of<Context>(
       [callable = Callable{std::forward<Handler>(handler)},
        options]([[maybe_unused]] const context_argument_t<Context>& context,
-                const JsonView& input) -> Result<Json> {
+                const json_node input) -> Result<Json> {
         auto arguments = detail::decode<Args>(input, options);
         if (!arguments) {
           return argument_failure(std::move(arguments.error()));
@@ -357,7 +357,7 @@ make_function_handler(std::shared_ptr<Object> object,
   using Args = function_arguments_t<Binding>;
   return tool_function_of<Context>(
       [object = std::move(object), options](const context_argument_t<Context>& context,
-                                            const JsonView& input) -> Result<Json> {
+                                            const json_node input) -> Result<Json> {
         auto arguments = detail::decode<Args>(input, options);
         if (!arguments) {
           return argument_failure(std::move(arguments.error()));

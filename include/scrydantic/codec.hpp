@@ -132,7 +132,7 @@ decode(const JsonView& view, const DecodeOptions& options = {},
   if constexpr (!detail::decode_target<Type>::problem.empty()) {
     return std::unexpected(Error{});
   } else {
-    return detail::decode<Type>(view, options, on_recovery);
+    return detail::decode<Type>(detail::json_node{view}, options, on_recovery);
   }
 }
 
@@ -141,13 +141,18 @@ template <typename Type>
 [[nodiscard]] detail::decoded_t<Type>
 decode(const std::string_view text, const DecodeOptions& options = {},
        std::optional<RecoveryHandler> on_recovery = {}) {
-  return detail::json_node::parse(text)
-      .transform_error([](const detail::json_parse_error& error) {
-        return detail::invalid_json_error("JSON text is not valid JSON", error);
-      })
-      .and_then([&options, on_recovery](const JsonView& view) {
-        return decode<Type>(view, options, on_recovery);
-      });
+  if constexpr (!detail::decode_target<Type>::problem.empty()) {
+    return std::unexpected(Error{});
+  } else {
+    detail::json_input input;
+    const auto root = input.parse(text);
+    if (!root) {
+      return Result<Type>{
+          std::unexpect,
+          detail::invalid_json_error("JSON text is not valid JSON", root.error())};
+    }
+    return detail::decode<Type>(*root, options, on_recovery);
+  }
 }
 
 /// Parses `json.text` and decodes it into a reflected value.
