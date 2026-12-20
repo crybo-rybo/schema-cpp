@@ -84,6 +84,21 @@ struct JsonLocation {
   [[nodiscard]] bool operator==(const JsonLocation&) const = default;
 };
 
+/// Machine-readable classification of an input JSON parse or duplicate-key failure.
+enum class JsonErrorKind : std::uint8_t {
+  empty_input,
+  unexpected_end_of_input,
+  trailing_text,
+  invalid_syntax,
+  number_out_of_range,
+  unterminated_string,
+  control_character,
+  invalid_escape,
+  invalid_utf8,
+  nesting_too_deep,
+  duplicate_key,
+};
+
 /// Error value returned by fallible schemacpp operations.
 struct Error {
   /// Host-side diagnostic (uses validator `message` for failed_check when non-empty).
@@ -97,6 +112,8 @@ struct Error {
   bool truncated{};
   /// Present for input parser failures. End of input has offset text.size().
   std::optional<JsonLocation> location{};
+  /// Present for input parser failures alongside `location`.
+  std::optional<JsonErrorKind> json_error{};
 };
 
 /// Builds a validator rejection or tool refusal Error; empty host_message copies

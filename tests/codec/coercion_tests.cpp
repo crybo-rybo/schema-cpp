@@ -867,6 +867,7 @@ TEST_CASE("duplicate rejection applies when a string becomes a structure") {
   const auto check = [](const auto& result) {
     REQUIRE_FALSE(result);
     CHECK_FALSE(result.error().location);
+    CHECK_FALSE(result.error().json_error);
     REQUIRE(result.error().issues.size() == 1);
     CHECK(result.error().issues.front().kind == schemacpp::IssueKind::invalid_json);
     CHECK(result.error().message.contains(R"(duplicate key "count")"));

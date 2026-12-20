@@ -434,7 +434,11 @@ template <std::meta::info Member, typename Value, typename Target>
         return true;
       }
     } else if constexpr (std::same_as<Value, Json>) {
-      target.text.assign(found.source());
+      if (here.options().canonicalize_json) {
+        target = found.to_json();
+      } else {
+        target.text.assign(found.source());
+      }
       return true;
     }
   }
@@ -1035,7 +1039,8 @@ template <typename Type>
     }
     return std::string{*view.string()};
   } else {
-    return Json{.text = std::string{view.source()}};
+    return here.options().canonicalize_json ? view.to_json()
+                                            : Json{.text = std::string{view.source()}};
   }
 }
 

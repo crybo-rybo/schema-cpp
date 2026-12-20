@@ -462,6 +462,7 @@ decode_cursor::recover(const std::size_t first) const {
       .issues = {Issue{.kind = IssueKind::invalid_json,
                        .reason = explained("is not valid JSON")}},
       .location = error.location,
+      .json_error = error.kind,
   };
 }
 

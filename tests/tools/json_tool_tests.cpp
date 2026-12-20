@@ -157,3 +157,46 @@ TEST_CASE("a typed handler takes and returns a Json") {
   REQUIRE(document);
   CHECK(document->text == R"({"k": "v"})");
 }
+
+TEST_CASE("bound tools honor DecodeOptions::canonicalize_json") {
+  constexpr schemacpp::DecodeOptions canonical{.canonicalize_json = true};
+  constexpr schemacpp::DecodeOptions unique_canonical{.reject_duplicate_keys = true,
+                                                      .canonicalize_json = true};
+  constexpr std::string_view input =
+      R"({"document":{"z": [1, 2.50], "a": "\u0041", "dup": 1, "dup": 2}})";
+  constexpr std::string_view expected_doc = R"({"a":"A","dup":2,"z":[1,2.5]})";
+  const auto parsed = schemacpp::JsonView::parse(input);
+  REQUIRE(parsed);
+
+  const auto bound = schemacpp::bind<^^document_tools>(canonical);
+  const auto text_res = bound[1].invoke(input);
+  const auto view_res = bound[1].invoke(*parsed);
+  REQUIRE(text_res);
+  REQUIRE(view_res);
+  CHECK(text_res->text == expected_doc);
+  CHECK(view_res->text == expected_doc);
+
+  const auto handler = schemacpp::bind_handler<document_tools::Stored>(
+      [](document_tools::Stored stored) { return std::move(stored.document); },
+      canonical);
+  const auto tool = schemacpp::make_tool<document_tools::Stored>(
+      "echo_doc", "Echo document",
+      [](document_tools::Stored stored) { return std::move(stored.document); },
+      canonical);
+  constexpr std::string_view stored_input =
+      R"({"document":{"b": 2.0, "a": 1},"revision":1})";
+  const auto stored_view = schemacpp::JsonView::parse(stored_input);
+  REQUIRE(stored_view);
+  CHECK(handler(stored_input)->text == R"({"a":1,"b":2})");
+  CHECK(handler(*stored_view)->text == R"({"a":1,"b":2})");
+  CHECK(tool.invoke(stored_input)->text == R"({"a":1,"b":2})");
+  CHECK(tool.invoke(*stored_view)->text == R"({"a":1,"b":2})");
+
+  const auto strict = schemacpp::bind<^^document_tools>(unique_canonical);
+  const auto text_dup = strict[1].invoke(input);
+  const auto view_dup = strict[1].invoke(*parsed);
+  REQUIRE_FALSE(text_dup);
+  REQUIRE_FALSE(view_dup);
+  CHECK(text_dup.error().stage == schemacpp::ErrorStage::arguments);
+  CHECK(view_dup.error().stage == schemacpp::ErrorStage::arguments);
+}

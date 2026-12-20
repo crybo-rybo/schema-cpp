@@ -46,8 +46,10 @@ namespace core = schemacpp::detail;
     const auto error = json::describe(input, document.error());
     CHECK(borrowed.error().description == error.description);
     CHECK(borrowed.error().location == error.location);
+    CHECK(borrowed.error().kind == error.kind);
     CHECK(viewed.error().message == "JSON text is not valid: " + error.description);
     CHECK(viewed.error().location == error.location);
+    CHECK(viewed.error().json_error == error.kind);
     CHECK(viewed.error().model_message == viewed.error().message);
     CHECK(viewed.error().issues.empty());
     CHECK(appended.empty());
@@ -187,6 +189,7 @@ TEST_CASE("duplicate rejection compares decoded keys within each object") {
     const auto rejected = JsonView::parse(text, unique);
     REQUIRE_FALSE(rejected);
     CHECK(rejected.error().issues.empty());
+    CHECK(rejected.error().json_error == schemacpp::JsonErrorKind::duplicate_key);
     CHECK(rejected.error().model_message == rejected.error().message);
     CHECK(rejected.error().message.contains("duplicate key"));
   }
@@ -204,10 +207,12 @@ TEST_CASE("the first repetition in an object points to its second opening quote"
   const auto rejected = JsonView::parse(text, unique);
   REQUIRE_FALSE(rejected);
   CHECK(rejected.error().location == schemacpp::JsonLocation{19, 2, 17});
+  CHECK(rejected.error().json_error == schemacpp::JsonErrorKind::duplicate_key);
   CHECK(rejected.error().message ==
         R"(JSON text is not valid: duplicate key "z" at line 2, column 17)");
   const auto broken = JsonView::parse(R"({"x":0,"x":1}?)", unique);
   REQUIRE_FALSE(broken);
+  CHECK(broken.error().json_error == schemacpp::JsonErrorKind::trailing_text);
   CHECK(broken.error().message == JsonView::parse(R"({"x":0,"x":1}?)").error().message);
 }
 
@@ -380,7 +385,7 @@ void check_utf8_verdicts(const std::string_view bytes) {
   const bool accepted = parser_accepts_string(bytes);
   std::string output{"prefix:"};
   const bool appended = core::append_utf8_json_string(output, bytes);
-  if (core::is_utf8(bytes) != accepted || appended != accepted ||
+  if (schemacpp::is_valid_utf8(bytes) != accepted || appended != accepted ||
       output != (accepted ? "prefix:" + schemacpp::escape_json_string(bytes)
                           : std::string{"prefix:"})) {
     CAPTURE(bytes, accepted, appended, output);
@@ -388,7 +393,113 @@ void check_utf8_verdicts(const std::string_view bytes) {
   }
 }
 
+inline constexpr std::array<std::string_view, 17> valid_utf8_samples{
+    "",
+    "plain ASCII",
+    "\"quoted\" \\ 'single'",
+    "\x01\x08\t\n\r\x1F\x7F",
+    std::string_view{"\0", 1},
+    std::string_view{"a\0\"b\n\x1F", 6},
+    "\xC2\x80",         // U+0080 (first 2-byte)
+    "\xDF\xBF",         // U+07FF (last 2-byte)
+    "\xE0\xA0\x80",     // U+0800 (first 3-byte)
+    "\xED\x9F\xBF",     // U+D7FF (last before surrogates)
+    "\xEE\x80\x80",     // U+E000 (first after surrogates)
+    "\xEF\xBF\xBF",     // U+FFFF (last 3-byte)
+    "\xF0\x90\x80\x80", // U+10000 (first 4-byte)
+    "\xF4\x8F\xBF\xBF", // U+10FFFF (last Unicode scalar)
+    "caf\xC3\xA9",      // 2-byte in ASCII
+    "\xE2\x82\xAC",     // 3-byte euro sign
+    "\xF0\x9F\x98\x80", // 4-byte emoji
+};
+
+inline constexpr std::array<std::string_view, 30> invalid_utf8_samples{
+    // Overlong 2-, 3-, and 4-byte encodings.
+    "\xC0\x80",
+    "\xC0\xAF",
+    "\xC1\xBF",
+    "\xE0\x80\x80",
+    "\xE0\x9F\xBF",
+    "\xF0\x80\x80\x80",
+    "\xF0\x8F\xBF\xBF",
+    // Truncated sequences at end of input and before ASCII.
+    "\xC2",
+    "\xC2"
+    "a",
+    "\xE0",
+    "\xE0\xA0",
+    "\xE2\x82",
+    "\xE2\x82"
+    "a",
+    "\xF0",
+    "\xF0\x90",
+    "\xF0\x90\x80",
+    "\xF0\x9F\x98"
+    "a",
+    // Stray continuation bytes.
+    "\x80",
+    "\xBF",
+    "a\x80"
+    "b",
+    "\xC2\x80\x80",
+    // Invalid lead bytes.
+    "\xC0",
+    "\xC1",
+    "\xF5\x80\x80\x80",
+    "\xF8\x88\x80\x80\x80",
+    "\xFE",
+    "\xFF",
+    // Encoded UTF-16 surrogates (U+D800..U+DFFF).
+    "\xED\xA0\x80",
+    "\xED\xBF\xBF",
+    // Code points above U+10FFFF.
+    "\xF4\x90\x80\x80",
+};
+
+template <std::size_t Count>
+constexpr bool all_utf8(const std::array<std::string_view, Count>& samples,
+                        const bool expected) noexcept {
+  for (const std::string_view sample : samples) {
+    if (schemacpp::is_valid_utf8(sample) != expected) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static_assert(noexcept(schemacpp::is_valid_utf8(std::string_view{})));
+static_assert(all_utf8(valid_utf8_samples, true));
+static_assert(all_utf8(invalid_utf8_samples, false));
+static_assert(!schemacpp::is_valid_utf8("\xED\xAF\xBF")); // U+DBFF
+static_assert(!schemacpp::is_valid_utf8("\xED\xB0\x80")); // U+DC00
+static_assert(!schemacpp::is_valid_utf8("\xF4\xBF\xBF\xBF"));
+
 } // namespace
+
+TEST_CASE("is_valid_utf8 checks raw UTF-8 bytes without requiring JSON grammar") {
+  for (const std::string_view sample : valid_utf8_samples) {
+    CAPTURE(sample);
+    CHECK(schemacpp::is_valid_utf8(sample));
+  }
+  for (const std::string_view sample : invalid_utf8_samples) {
+    CAPTURE(sample);
+    CHECK_FALSE(schemacpp::is_valid_utf8(sample));
+  }
+  // Valid UTF-8 text is not necessarily a valid JSON document.
+  for (const std::string_view raw :
+       {std::string_view{""}, std::string_view{"hello"},
+        std::string_view{"\"unterminated"}, std::string_view{"\x01\t\n"},
+        std::string_view{"a\0b", 3}}) {
+    CAPTURE(raw);
+    CHECK(schemacpp::is_valid_utf8(raw));
+    CHECK_FALSE(schemacpp::is_valid_json(raw));
+  }
+  // A non-null-terminated buffer stops at the view's end.
+  constexpr std::array truncated{'\xC3'};
+  CHECK_FALSE(schemacpp::is_valid_utf8({truncated.data(), truncated.size()}));
+  constexpr std::array valid{'\xC3', '\xA9'};
+  CHECK(schemacpp::is_valid_utf8({valid.data(), valid.size()}));
+}
 
 TEST_CASE("a string is written only when the parser would read it back") {
   std::string output{};
