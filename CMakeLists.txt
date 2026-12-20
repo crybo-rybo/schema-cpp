@@ -180,6 +180,7 @@ set(
   include/scrydantic/codec.hpp
   include/scrydantic/decode_options.hpp
   include/scrydantic/diagnostics.hpp
+  include/scrydantic/detail/annotation_rules.hpp
   include/scrydantic/detail/binding.hpp
   include/scrydantic/detail/checks.hpp
   include/scrydantic/detail/constraints.hpp
