@@ -76,11 +76,12 @@ template <typename Sequence>
 [[nodiscard]] bool validate_sequence(const Sequence& values, const decode_cursor& here,
                                      const std::size_t depth) {
   bool valid = true;
-  for (std::size_t index = 0; index < values.size() && !here.stopped(); ++index) {
-    if (!validate_value(values[index], here.element(index), depth)) {
+  visit_positions(values, [&](const auto& item, const std::size_t index) {
+    if (!validate_value(item, here.element(index), depth)) {
       valid = false;
     }
-  }
+    return !here.stopped();
+  });
   return valid;
 }
 
@@ -141,7 +142,7 @@ bool validate_value([[maybe_unused]] const Type& value,
   } else if (depth == max_json_depth) {
     // Remaining checked types are JSON arrays or objects.
     return true;
-  } else if constexpr (kind == value_kind::sequence) {
+  } else if constexpr (kind == value_kind::sequence || kind == value_kind::tuple) {
     return validate_sequence(value, here, depth + 1);
   } else if constexpr (kind == value_kind::map) {
     return validate_map(value, here, depth + 1);

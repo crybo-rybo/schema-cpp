@@ -76,13 +76,14 @@ consteval bool append_default_sequence(std::string& output, const Sequence& valu
     return false;
   }
   output.push_back('[');
-  for (std::size_t index = 0; index < value.size(); ++index) {
+  const auto append = [&](const auto& item, const std::size_t index) {
     if (index != 0) {
       output.push_back(',');
     }
-    if (!append_default(output, value[index], depth + 1)) {
-      return false;
-    }
+    return append_default(output, item, depth + 1);
+  };
+  if (!visit_positions(value, append)) {
+    return false;
   }
   output.push_back(']');
   return true;
@@ -187,7 +188,13 @@ consteval bool append_default(std::string& output, const Type& value,
     return append_default(output, *value, depth);
   } else if constexpr (kind == value_kind::indirect) {
     return !value.valueless_after_move() && append_default(output, *value, depth);
-  } else if constexpr (kind == value_kind::sequence) {
+  } else if constexpr (kind == value_kind::sequence || kind == value_kind::tuple) {
+    if constexpr (sequence_kind_of(^^Type) == sequence_kind::set) {
+      // Unordered and custom sets may require sorting by their runtime JSON.
+      if (!value.empty()) {
+        return false;
+      }
+    }
     return append_default_sequence(output, value, depth);
   } else if constexpr (kind == value_kind::map) {
     return append_default_map(output, value, depth);

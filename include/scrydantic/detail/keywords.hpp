@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
 #include <meta>
 #include <optional>
 #include <scrydantic/annotations.hpp>
@@ -112,7 +113,31 @@ consteval std::string_view extra_annotation_key(const std::meta::info annotation
   return keyword_key(annotation);
 }
 
-consteval std::string custom_keyword_problem(const std::meta::info annotation,
+// Earlier models use uniqueItems as a schema-only keyword on vectors. Reserve
+// these two array keywords only where the codec supplies them itself.
+consteval bool generated_array_keyword(const std::meta::info entity,
+                                       const std::string_view key) {
+  if (key != "uniqueItems" && key != "prefixItems") {
+    return false;
+  }
+  auto type = std::meta::is_type(entity) ? entity : value_type_of(entity);
+  // Stop at the same depth as unwrap_transparent on malformed wrappers.
+  for (std::size_t depth = 0; depth < 64; ++depth) {
+    const auto inner = unwrap_transparent(owned_type(type));
+    if (kind_of(inner) == value_kind::optional) {
+      type = element_of(inner);
+    } else if (inner != type) {
+      type = inner;
+    } else {
+      break;
+    }
+  }
+  return key == "uniqueItems" ? sequence_kind_of(type) == sequence_kind::set
+                              : kind_of(type) == value_kind::tuple;
+}
+
+consteval std::string custom_keyword_problem(const std::meta::info entity,
+                                             const std::meta::info annotation,
                                              const std::string_view key) {
   const auto shown = "the key \"" + owned_text(key) + "\"";
   if (key.empty()) {
@@ -122,7 +147,8 @@ consteval std::string custom_keyword_problem(const std::meta::info annotation,
     return "carries a scrydantic::keyword with " + shown +
            " whose value is not one JSON value";
   }
-  if (std::ranges::contains(reserved_keywords, key)) {
+  if (std::ranges::contains(reserved_keywords, key) ||
+      generated_array_keyword(entity, key)) {
     return "carries a keyword annotation with " + shown +
            ", which Scrydantic writes itself; an annotation cannot replace a "
            "generated keyword";
@@ -141,7 +167,8 @@ consteval std::string extra_keywords_problem(const annotation_set& annotations) 
     }
     const auto key = extra_annotation_key(annotation);
     if (is_custom_keyword(annotation)) {
-      if (auto reason = custom_keyword_problem(annotation, key); !reason.empty()) {
+      if (auto reason = custom_keyword_problem(annotations.entity, annotation, key);
+          !reason.empty()) {
         return reason;
       }
     }

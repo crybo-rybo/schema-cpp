@@ -4,6 +4,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -179,6 +180,74 @@ template <typename Type> consteval std::size_t minimum_object_size() {
   return bytes == 0 ? 2 : bytes + 1;
 }
 
+[[nodiscard]] inline bool duplicate_set_item(encode_sink& sink, std::size_t index) {
+  static_cast<void>(sink.fail("duplicates an earlier encoded item"));
+  return sink.at_element(index);
+}
+
+// Scalar values have a natural order independent of the container's comparator.
+template <typename Set, typename Write>
+[[nodiscard]] bool write_scalar_set(encode_sink& sink, const Set& values, Write write) {
+  using Item = typename Set::value_type;
+  if constexpr (is_specialization_of(^^Set, ^^std::set)) {
+    using Compare = typename Set::key_compare;
+    if constexpr (std::same_as<Compare, std::less<Item>> ||
+                  std::same_as<Compare, std::less<>>) {
+      return visit_positions(values, write);
+    }
+  }
+  std::vector<const Item*> ordered;
+  ordered.reserve(values.size());
+  for (const auto& item : values) {
+    ordered.push_back(std::addressof(item));
+  }
+  std::ranges::sort(ordered, [](const Item* left, const Item* right) {
+    return std::strong_order(*left, *right) < 0;
+  });
+  for (std::size_t index = 0; index < ordered.size(); ++index) {
+    if (index != 0 && *ordered[index - 1] == *ordered[index]) {
+      return duplicate_set_item(sink, index);
+    }
+    if (!write(*ordered[index], index)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+template <spelling Spelling, typename Set, typename Write>
+[[nodiscard]] bool write_set_items(encode_sink& sink, const Set& values,
+                                   const std::size_t depth, Write write) {
+  using Item = typename Set::value_type;
+  if constexpr (std::is_arithmetic_v<Item> || std::same_as<Item, std::string> ||
+                std::same_as<Item, std::string_view>) {
+    return write_scalar_set(sink, values, write);
+  } else {
+    // Arbitrary elements can lack operator<, or two distinct C++ values
+    // can serialize identically. Encode just once, then order by JSON bytes.
+    std::vector<std::string> encoded;
+    encoded.reserve(values.size());
+    for (const auto& item : values) {
+      encode_sink part{.output = encoded.emplace_back()};
+      if (!write_value<Item, Spelling>(part, item, depth)) {
+        sink.failure = std::move(part.failure);
+        return sink.at_element(encoded.size() - 1);
+      }
+    }
+    std::ranges::sort(encoded);
+    for (std::size_t index = 0; index < encoded.size(); ++index) {
+      if (index != 0) {
+        if (encoded[index] == encoded[index - 1]) {
+          return duplicate_set_item(sink, index);
+        }
+        sink.output.push_back(',');
+      }
+      sink.output.append(encoded[index]);
+    }
+    return true;
+  }
+}
+
 template <spelling Spelling, typename Sequence>
 [[nodiscard]] bool write_sequence(encode_sink& sink, const Sequence& value,
                                   const std::size_t depth) {
@@ -187,22 +256,31 @@ template <spelling Spelling, typename Sequence>
   }
   // Every item except the first also needs a comma. Count the opening
   // bracket in place of that first comma and avoid overflowing size_t.
-  using Item = typename Sequence::value_type;
-  if constexpr (kind_of(^^Item) == value_kind::aggregate) {
-    constexpr auto stride = minimum_object_size<Item>() + 1;
-    if (value.size() <= (sink.output.max_size() - sink.output.size()) / stride) {
-      sink.output.reserve(sink.output.size() + value.size() * stride);
+  if constexpr (kind_of(^^Sequence) == value_kind::sequence) {
+    using Item = typename Sequence::value_type;
+    if constexpr (kind_of(^^Item) == value_kind::aggregate) {
+      constexpr auto stride = minimum_object_size<Item>() + 1;
+      if (value.size() <= (sink.output.max_size() - sink.output.size()) / stride) {
+        sink.output.reserve(sink.output.size() + value.size() * stride);
+      }
     }
   }
   sink.output.push_back('[');
-  for (std::size_t index = 0; index < value.size(); ++index) {
+  const auto write = [&]<typename Item>(const Item& item, const std::size_t index) {
     if (index != 0) {
       sink.output.push_back(',');
     }
-    if (!write_value<typename Sequence::value_type, Spelling>(sink, value[index],
-                                                              depth + 1)) [[unlikely]] {
+    if (!write_value<Item, Spelling>(sink, item, depth + 1)) [[unlikely]] {
       return sink.at_element(index);
     }
+    return true;
+  };
+  if constexpr (sequence_kind_of(^^Sequence) == sequence_kind::set) {
+    if (!write_set_items<Spelling>(sink, value, depth + 1, write)) {
+      return false;
+    }
+  } else if (!visit_positions(value, write)) {
+    return false;
   }
   sink.output.push_back(']');
   return true;
@@ -414,7 +492,7 @@ bool write_value(encode_sink& sink, const Type& value, const std::size_t depth) 
     return write_optional<Spelling>(sink, value, depth);
   } else if constexpr (kind == value_kind::indirect) {
     return write_indirect<Spelling>(sink, value, depth);
-  } else if constexpr (kind == value_kind::sequence) {
+  } else if constexpr (kind == value_kind::sequence || kind == value_kind::tuple) {
     return write_sequence<Spelling>(sink, value, depth);
   } else if constexpr (kind == value_kind::map) {
     return write_map<Spelling>(sink, value, depth);
@@ -483,8 +561,8 @@ template <typename Type>
       return references_output(entry.second, output, depth + 1);
     });
   } else {
-    return std::ranges::any_of(value, [&](const auto& item) {
-      return references_output(item, output, depth + 1);
+    return !visit_positions(value, [&](const auto& item, std::size_t) {
+      return !references_output(item, output, depth + 1);
     });
   }
 }

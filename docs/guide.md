@@ -35,6 +35,8 @@ constructors of its own. Its members can be any of these types:
 | `std::vector<T>` (not `vector<bool>`) | an array |
 | `std::inplace_vector<T, N>` | an array of zero to `N` elements, including for `bool` |
 | `std::array<T, N>` | an array of exactly `N` elements |
+| `std::set<T>`, `std::unordered_set<T>` | an array of distinct elements, sorted on output |
+| `std::tuple<Ts...>`, `std::pair<A, B>` | an array with one element of the declared type at each position |
 | `std::map<std::string, T>`, `std::unordered_map<std::string, T>`, `std::flat_map<std::string, T>` | an object with any keys, each value a `T` |
 | `std::indirect<T>` | whatever `T` is |
 | a [class with an adapter](#adapting-a-domain-type) | the adapter's wire type |
@@ -45,8 +47,11 @@ constructors of its own. Its members can be any of these types:
 
 `std::int8_t` and `std::uint8_t` are character types in C++, so they are
 rejected. Use `std::int16_t`. `char` and the other character types are rejected
-too. Encoding also accepts `std::string_view` and reference members, which
-decoding cannot fill and which have no schema.
+too. Encoding also accepts `std::string_view`, `std::span<T>`,
+`std::span<const T>`, and reference members. These borrow data for the
+duration of the call. They have no schema and decoding cannot fill them.
+A span of either fixed or dynamic extent encodes as an array without copying
+its elements into an owning container.
 
 A decoded `Json` member holds the value's source text as written in the input,
 without surrounding whitespace. Key order, internal whitespace, duplicate keys,
@@ -101,6 +106,36 @@ scrydantic::encode(*request)->text;
 The initializers allow `revision` and `enabled` to be absent. If present, each
 value must match its constant. For example, `"1.0"` for `jsonrpc` produces
 `$.jsonrpc must equal "2.0"`. A variant counts a literal as its JSON kind.
+
+**Distinct elements and fixed positions.** A set emits `"uniqueItems":true`.
+Decoding inserts elements in input order. A repeated value, as determined
+by the set's comparison or equality function, produces an issue at the index
+of the repeat. This also applies after coercion. Use `items` to bound the count.
+
+```cpp
+auto ids = scrydantic::decode<std::unordered_set<int>>("[10,2,3]");
+scrydantic::encode(*ids)->text; // [2,3,10]
+auto repeated = scrydantic::decode<std::set<int>>("[1,2,1]");
+repeated.error().message; // $[2] duplicates an earlier item
+
+using Label = std::pair<int, std::string>;
+auto label = scrydantic::decode<Label>(R"([1,"one"])");
+```
+
+Encoding sorts numbers and booleans by value and strings by their bytes.
+Other set elements are sorted by their encoded JSON bytes, so even an
+aggregate without `operator<` has a stable output order. Custom comparison
+and hash functions do not change that order. If distinct C++ elements would
+emit identical JSON bytes, encoding reports the duplicate at its sorted
+index. This check uses the actual output bytes, including any spelling
+preserved by `encode_verbatim`. When validating a set built in C++, issue
+indices follow the container's iteration order.
+
+A pair or tuple requires exactly one element per position. Its schema uses
+JSON Schema 2020-12 `prefixItems`, sets both `minItems` and `maxItems` to the
+length, and sets `items` to `false`. The empty tuple accepts only `[]` and
+omits `prefixItems`. A wrong length is an error on the array itself. An
+invalid element of `Label` has a path such as `$[1]`.
 
 **Maps.** Use a map when the input supplies the keys.
 
@@ -444,7 +479,7 @@ in generated schemas. When at least one enumerator of an enum has a `title`,
 the schema replaces `"enum"` with `"oneOf"` of `{"const":"...","title":"..."}`
 entries (or `{"const":"..."}` for an untitled enumerator) for a single value,
 and uses `"anyOf"` in place of `"oneOf"` directly under a sequence's `"items"`
-(`std::vector`, `std::inplace_vector`, `std::array`), keeping `"type":"string"` in both:
+(a vector, fixed array, or set), keeping `"type":"string"` in both:
 
 ```cpp
 enum class Option : std::uint8_t {
@@ -500,7 +535,7 @@ each kind, and a value is the alternative of its own kind:
 | integer | an integer type |
 | number | `float` or `double` |
 | string | `std::string` or a scoped enum |
-| array | `std::vector<T>`, `std::inplace_vector<T, N>` or `std::array<T, N>` |
+| array | `std::vector`, `std::inplace_vector`, `std::array`, `std::set`, `std::unordered_set`, `std::pair`, or `std::tuple` |
 | object | an aggregate or a map |
 
 ```cpp
@@ -873,7 +908,8 @@ A member, a class, or an enum can carry several keywords, each with a key of
 its own. A key that Scrydantic writes itself is a compile error on any of them:
 `type`, `enum`, `const`, `oneOf`, `anyOf`, `items`, `properties`, `required`,
 `additionalProperties`, `$ref`, `$defs`, `description`, `title`, `default`, and
-the constraint keywords. A custom keyword goes where a title goes. A class's
+the constraint keywords. A set also reserves `uniqueItems`, and a tuple or
+pair reserves `prefixItems`. A custom keyword goes where a title goes. A class's
 keyword is on its schema wherever the class appears, unless a member of that
 type sets the same key.
 
@@ -1267,7 +1303,7 @@ Constraints bound a member in its schema and in decoding at the same time:
 | `range{.min, .max, .exclusive_min, .exclusive_max}` | numbers | `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` |
 | `multiple_of{n}` | numbers | `multipleOf` |
 | `length{.min, .max}` | `std::string` | `minLength`, `maxLength` (counted in code points) |
-| `items{.min, .max}` | `std::vector`, `std::inplace_vector` | `minItems`, `maxItems` |
+| `items{.min, .max}` | `std::vector`, `std::inplace_vector`, `std::set`, `std::unordered_set` | `minItems`, `maxItems` |
 | `properties{.min, .max}` | string-keyed maps | `minProperties`, `maxProperties` |
 | `pattern{"..."}` | `std::string` | `pattern` |
 

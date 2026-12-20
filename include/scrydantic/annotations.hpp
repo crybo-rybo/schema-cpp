@@ -315,7 +315,7 @@ struct length {
   std::size_t max{std::numeric_limits<std::size_t>::max()};
 };
 
-/// Element count bounds for std::vector and std::inplace_vector
+/// Element count bounds for vectors, inplace vectors and sets
 /// (`minItems`/`maxItems`). Unchecked on encode.
 struct items {
   std::size_t min{};

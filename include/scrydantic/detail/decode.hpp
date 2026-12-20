@@ -23,6 +23,7 @@
 #include <scrydantic/json.hpp>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -764,6 +765,11 @@ template <typename Sequence>
       values[index] = std::move(*decoded);
     } else if constexpr (kind == sequence_kind::bounded) {
       values.unchecked_push_back(std::move(*decoded));
+    } else if constexpr (kind == sequence_kind::set) {
+      if (!values.insert(std::move(*decoded)).second) {
+        here.report(IssueKind::violated_constraint, "duplicates an earlier item");
+        return false;
+      }
     } else {
       values.push_back(std::move(*decoded));
     }
@@ -794,7 +800,7 @@ template <typename Sequence>
           static_string("must have at most " + counted(Sequence::capacity(), "item"));
       return here.fail(IssueKind::wrong_size, limit);
     }
-  } else {
+  } else if constexpr (requires { values.reserve(size); }) {
     values.reserve(size);
   }
   bool valid = true;
@@ -807,6 +813,28 @@ template <typename Sequence>
     return std::unexpected(decode_failure::reported);
   }
   return values;
+}
+
+template <typename Tuple, std::size_t... Index>
+[[nodiscard]] decode_result<Tuple> read_tuple(json_node view, const decode_cursor& here,
+                                              std::index_sequence<Index...>) {
+  constexpr std::string_view reason = "must be an array of the declared fixed size";
+  if (!read_structure(view, here, JsonKind::array, reason)) {
+    return decode_failed<Tuple>();
+  }
+  if (view.size() != sizeof...(Index)) {
+    return here.fail(IssueKind::wrong_size, reason);
+  }
+  // List-initialization reads left to right. Construct the tuple only after
+  // all slots succeed, so none of its elements needs a default constructor.
+  [[maybe_unused]] std::tuple slots{
+      (here.stopped() ? decode_failed<std::tuple_element_t<Index, Tuple>>()
+                      : read_value<std::tuple_element_t<Index, Tuple>>(
+                            view.at(Index), here.element(Index)))...};
+  if (!(std::get<Index>(slots).has_value() && ...)) {
+    return decode_failed<Tuple>();
+  }
+  return decode_result<Tuple>{std::in_place, std::move(*std::get<Index>(slots))...};
 }
 
 template <typename Map>
@@ -910,6 +938,9 @@ decode_result<Type> read_value(const json_node view, const decode_cursor& here) 
     return read_wrapped<Type>(view, here);
   } else if constexpr (kind == value_kind::sequence) {
     return read_sequence<Type>(view, here);
+  } else if constexpr (kind == value_kind::tuple) {
+    return read_tuple<Type>(view, here,
+                            std::make_index_sequence<std::tuple_size_v<Type>>{});
   } else if constexpr (kind == value_kind::map) {
     return read_map<Type>(view, here);
   } else if constexpr (kind == value_kind::variant) {

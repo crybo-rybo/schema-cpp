@@ -394,12 +394,12 @@ consteval std::string applicability_problem(const std::meta::info annotation,
     applies = kind == value_kind::integer || kind == value_kind::floating;
     members = "integer and floating-point";
   } else if (annotation_matches(annotation, ^^items)) {
-    if (sequence_kind_of(type) == sequence_kind::exact) {
+    if (kind == value_kind::tuple || sequence_kind_of(type) == sequence_kind::exact) {
       return "carries scrydantic::items, which does not apply to " + display(declared) +
              ", whose size is fixed";
     }
     applies = kind == value_kind::sequence;
-    members = "std::vector and std::inplace_vector";
+    members = "std::vector, std::inplace_vector, std::set and std::unordered_set";
   } else if (annotation_matches(annotation, ^^properties)) {
     applies = kind == value_kind::map;
     members = "map";
@@ -839,6 +839,10 @@ consteval bool value_has_checks(const std::meta::info reflected,
     return value_has_checks(element_of(type), visited);
   case value_kind::map:
     return value_has_checks(mapped_of(type), visited);
+  case value_kind::tuple:
+    return std::ranges::any_of(
+        std::meta::template_arguments_of(type),
+        [&](const auto item) { return value_has_checks(item, visited); });
   case value_kind::variant:
     return std::ranges::any_of(alternatives_of(type), [&](const std::meta::info alt) {
       return alternative_kind_of(alt) != alternative_kind::null &&

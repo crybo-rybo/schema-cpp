@@ -507,7 +507,8 @@ static_assert(scrydantic::supported_value_diagnostic<SkippedFlattened>() ==
 static_assert(scrydantic::supported_value_diagnostic<BoundedFlattened>() ==
               "flat::BoundedFlattened does not satisfy scrydantic::SupportedValue: "
               "flat::BoundedFlattened::page: carries scrydantic::items, which applies "
-              "to std::vector and std::inplace_vector members, not to flat::Page");
+              "to std::vector, std::inplace_vector, std::set and std::unordered_set "
+              "members, not to flat::Page");
 
 static_assert(scrydantic::supported_value_diagnostic<FlattenedClass>() ==
               "flat::FlattenedClass does not satisfy scrydantic::SupportedValue: "

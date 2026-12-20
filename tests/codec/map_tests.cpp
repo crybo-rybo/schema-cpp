@@ -328,10 +328,10 @@ static_assert(mentions(scrydantic::supported_value_diagnostic<Pointed>(),
                        "value"));
 static_assert(mentions(scrydantic::supported_value_diagnostic<Frozen>(),
                        "> has a cv-qualified or reference mapped type"));
-static_assert(
-    mentions(scrydantic::supported_value_diagnostic<Bounded>(),
-             "Bounded::values: carries scrydantic::items, which applies to "
-             "std::vector and std::inplace_vector members, not to std::map<"));
+static_assert(mentions(scrydantic::supported_value_diagnostic<Bounded>(),
+                       "Bounded::values: carries scrydantic::items, which applies to "
+                       "std::vector, std::inplace_vector, std::set and "
+                       "std::unordered_set members, not to std::map<"));
 static_assert(mentions(scrydantic::decodable_diagnostic<Lengthy>(),
                        "Lengthy::values: carries scrydantic::length, which applies to "
                        "std::string members, not to std::optional<"));

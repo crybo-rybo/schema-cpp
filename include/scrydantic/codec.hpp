@@ -39,8 +39,8 @@ template <typename Type>
 concept SupportedValue =
     detail::value_problem_v<std::remove_cvref_t<Type>, detail::value_family::supported>.empty();
 
-/// Types accepted by encode() and encode_verbatim() (includes std::string_view and
-/// reference members).
+/// Types accepted by encode() and encode_verbatim() (includes std::string_view,
+/// std::span and reference members).
 template <typename Type>
 concept Encodable =
     detail::value_problem_v<std::remove_cvref_t<Type>, detail::value_family::encodable>.empty();

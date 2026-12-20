@@ -157,8 +157,7 @@ public:
       return text;
     }
     const auto type = plain_type(std::meta::type_of(parameter));
-    if (kind_of(type) == value_kind::adapted &&
-        !std::meta::has_default_argument(parameter) &&
+    if (!std::meta::has_default_argument(parameter) &&
         !std::meta::is_default_constructible_type(type)) {
       return display(type) + " is not default-constructible for a synthesized tool "
                              "argument; use an initialized member of an argument "
@@ -451,6 +450,52 @@ private:
     return {};
   }
 
+  consteval std::string check_tuple(const std::meta::info type, const std::string& path,
+                                    const bool filled) {
+    std::size_t index = 0;
+    for (const auto item : std::meta::template_arguments_of(type)) {
+      const auto slot =
+          (path.empty() ? display(type) : path) + "[" + decimal(index++) + "]";
+      if (std::meta::is_volatile_type(std::meta::remove_reference(item)) ||
+          (decodes() && is_qualified(item))) {
+        return problem(slot, item, "is a cv-qualified or reference tuple element");
+      }
+      auto reason = filled ? check_filled(item, slot) : check(item, slot);
+      if (!reason.empty()) {
+        return reason;
+      }
+    }
+    return {};
+  }
+
+  consteval std::string check_sequence(const std::meta::info type,
+                                       const std::string& path) {
+    const auto element = element_of(type);
+    if (sequence_kind_of(type) == sequence_kind::borrowed) {
+      if (decodes()) {
+        return problem(path, type,
+                       "is an encode-only borrowed span; decoding and schemas take "
+                       "std::vector or std::array");
+      }
+      return std::meta::is_volatile_type(element)
+                 ? problem(path, element, "is a volatile span element")
+                 : check(element, element_path(path, type));
+    }
+    if (decodes() && !is_storable(type)) {
+      return problem(path, type, unstorable_reason);
+    }
+    if (is_qualified(element)) {
+      return problem(path, type, "has a cv-qualified or reference element");
+    }
+    if (is_specialization_of(type, ^^std::vector) && plain_type(element) == (^^bool)) {
+      return problem(path, type,
+                     "has no addressable elements. Use std::inplace_vector<bool, N> "
+                     "for up to N flags, std::array<bool, N> for exactly N, or "
+                     "std::vector<std::uint16_t> for a dynamic list of numbers");
+    }
+    return check(element, element_path(path, type));
+  }
+
   consteval std::string check_composite(const value_kind kind,
                                         const std::meta::info type,
                                         const std::string& path) {
@@ -459,6 +504,12 @@ private:
     }
     if (kind == value_kind::transparent) {
       return check_transparent(type, path);
+    }
+    if (kind == value_kind::sequence) {
+      return check_sequence(type, path);
+    }
+    if (kind == value_kind::tuple) {
+      return check_tuple(type, path, false);
     }
     if (decodes() && !is_storable(type)) {
       return problem(path, type, unstorable_reason);
@@ -479,20 +530,11 @@ private:
     if (kind == value_kind::optional) {
       return check_optional(type, element, path);
     }
-    if (kind == value_kind::indirect) {
-      return kind_of(element) == value_kind::optional
-                 ? problem(path, type,
-                           "nests std::optional inside std::indirect; "
-                           "std::optional<std::indirect<T>> is the nullable form")
-                 : check(element, path);
-    }
-    if (is_specialization_of(type, ^^std::vector) && plain_type(element) == (^^bool)) {
-      return problem(path, type,
-                     "has no addressable elements. Use std::inplace_vector<bool, N> "
-                     "for up to N flags, std::array<bool, N> for exactly N, or "
-                     "std::vector<std::uint16_t> for a dynamic list of numbers");
-    }
-    return check(element, element_path(path, type));
+    return kind_of(element) == value_kind::optional
+               ? problem(path, type,
+                         "nests std::optional inside std::indirect; "
+                         "std::optional<std::indirect<T>> is the nullable form")
+               : check(element, path);
   }
 
   consteval std::string check_optional(const std::meta::info type,
@@ -1120,6 +1162,8 @@ private:
       return check_construction(type, path);
     case value_kind::indirect:
       return check_filled(element_of(type), path);
+    case value_kind::tuple:
+      return check_tuple(type, path, true);
     case value_kind::sequence:
       if (sequence_kind_of(type) == sequence_kind::exact && sequence_extent(type)) {
         return check_filled(element_of(type), element_path(path, type));

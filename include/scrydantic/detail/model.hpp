@@ -19,10 +19,14 @@
 #include <scrydantic/detail/json_string.hpp>
 #include <scrydantic/error.hpp>
 #include <scrydantic/json.hpp>
+#include <set>
+#include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -50,6 +54,7 @@ enum class value_kind : std::uint8_t {
   optional,
   indirect,
   sequence,
+  tuple,
   map,
   variant,
   transparent,
@@ -97,18 +102,34 @@ consteval bool is_map_template(const std::meta::info type) {
 
 consteval bool has_annotation(std::meta::info entity, std::meta::info what);
 
-enum class sequence_kind : std::uint8_t { none, dynamic, bounded, exact };
+enum class sequence_kind : std::uint8_t {
+  none,
+  dynamic,
+  bounded,
+  exact,
+  set,
+  borrowed
+};
 
 consteval sequence_kind sequence_kind_of(const std::meta::info reflected) {
   const auto type = plain_type(reflected);
-  if (is_specialization_of(type, ^^std::vector)) {
+  if (!std::meta::has_template_arguments(type)) {
+    return sequence_kind::none;
+  }
+  const auto container = std::meta::template_of(type);
+  if (container == (^^std::vector)) {
     return sequence_kind::dynamic;
   }
-  if (is_specialization_of(type, ^^std::inplace_vector)) {
+  if (container == (^^std::inplace_vector)) {
     return sequence_kind::bounded;
   }
-  return is_specialization_of(type, ^^std::array) ? sequence_kind::exact
-                                                  : sequence_kind::none;
+  if (container == (^^std::set) || container == (^^std::unordered_set)) {
+    return sequence_kind::set;
+  }
+  if (container == (^^std::span)) {
+    return sequence_kind::borrowed;
+  }
+  return container == (^^std::array) ? sequence_kind::exact : sequence_kind::none;
 }
 
 // Probe the customization with ordinary C++ lookup. A malformed definition
@@ -161,6 +182,10 @@ consteval value_kind template_kind_of(const std::meta::info type) {
   }
   if (sequence_kind_of(type) != sequence_kind::none) {
     return value_kind::sequence;
+  }
+  if (is_specialization_of(type, ^^std::pair) ||
+      is_specialization_of(type, ^^std::tuple)) {
+    return value_kind::tuple;
   }
   // Maps need std::string keys; comparators/allocators do not affect JSON layout.
   if (is_map_template(type)) {
@@ -240,6 +265,23 @@ consteval std::meta::info element_of(const std::meta::info container) {
 consteval std::size_t sequence_extent(const std::meta::info sequence) {
   return std::meta::extract<std::size_t>(
       std::meta::template_arguments_of(plain_type(sequence))[1]);
+}
+
+// Tuple slots need their static types as well as their runtime JSON indices.
+template <typename Array, typename Visit>
+constexpr bool visit_positions(Array& value, Visit visit) {
+  std::size_t index = 0;
+  if constexpr (kind_of(^^Array) == value_kind::tuple) {
+    return std::apply([&](auto&... item) { return (visit(item, index++) && ...); },
+                      value);
+  } else {
+    for (auto& item : value) {
+      if (!visit(item, index++)) {
+        return false;
+      }
+    }
+    return true;
+  }
 }
 
 consteval std::meta::info mapped_of(const std::meta::info map) {
@@ -620,6 +662,7 @@ consteval alternative_kind alternative_kind_of(const std::meta::info alternative
   case value_kind::enumeration:
     return alternative_kind::string;
   case value_kind::sequence:
+  case value_kind::tuple:
     return alternative_kind::array;
   case value_kind::map:
   case value_kind::aggregate:
@@ -1173,6 +1216,13 @@ private:
       return visit_value(element_of(plain));
     case value_kind::map:
       return visit_value(mapped_of(plain));
+    case value_kind::tuple: {
+      auto low = nodes.size();
+      for (const auto element : std::meta::template_arguments_of(plain)) {
+        low = std::min(low, visit_value(element));
+      }
+      return low;
+    }
     case value_kind::variant: {
       auto low = nodes.size();
       for (const auto alternative : alternatives_of(plain)) {
@@ -1355,18 +1405,21 @@ consteval std::optional<name_result> container_name(const std::meta::info type) 
   if (is_specialization_of(type, ^^std::inplace_vector)) {
     return spelled_template("inplace_vector", arguments, 2);
   }
-  if (is_specialization_of(type, ^^std::variant)) {
-    return spelled_template("variant", arguments, arguments.size());
+  for (const auto& [container, word] :
+       {std::pair{(^^std::variant), "variant"}, std::pair{(^^std::pair), "pair"},
+        std::pair{(^^std::tuple), "tuple"}}) {
+    if (is_specialization_of(type, container)) {
+      return spelled_template(word, arguments, arguments.size());
+    }
   }
-  const bool default_allocator =
-      arguments.size() == 2 &&
-      std::meta::dealias(arguments[1]) ==
-          std::meta::substitute((^^std::allocator), {arguments[0]});
-  if (default_allocator && is_specialization_of(type, ^^std::vector)) {
-    return spelled_template("vector", arguments, 1);
-  }
-  if (default_allocator && is_specialization_of(type, ^^std::indirect)) {
-    return spelled_template("indirect", arguments, 1);
+  for (const auto& [container, word] :
+       {std::pair{(^^std::vector), "vector"}, std::pair{(^^std::indirect), "indirect"},
+        std::pair{(^^std::set), "set"},
+        std::pair{(^^std::unordered_set), "unordered_set"}}) {
+    if (is_specialization_of(type, container) &&
+        type == std::meta::dealias(std::meta::substitute(container, {arguments[0]}))) {
+      return spelled_template(word, arguments, 1);
+    }
   }
   // Parenthesized for clang-format (does not understand ^^).
   for (const auto& [container, word] :
@@ -1422,7 +1475,8 @@ consteval name_result type_name(const std::meta::info reflected) {
       " is not a type that a definition name spells; an argument type must be "
       "bool, a character or integer type, float, double, std::string, a "
       "std::optional, std::vector, std::inplace_vector, std::indirect, std::array, "
-      "std::map, std::unordered_map, or std::variant of such types, an aggregate, "
+      "std::map, std::unordered_map, std::flat_map, std::set, std::unordered_set, "
+      "std::pair, std::tuple, or std::variant of such types, an aggregate, "
       "or an enum");
 }
 

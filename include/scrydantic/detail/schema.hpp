@@ -185,11 +185,37 @@ consteval void append_sequence_schema(std::vector<char>& output,
   if (kind == sequence_kind::exact) {
     keywords.push_back({.key = "minItems", .value = decimal(sequence_extent(type))});
   }
-  if (kind != sequence_kind::dynamic &&
+  if (kind == sequence_kind::set) {
+    keywords.push_back({.key = "uniqueItems", .value = "true"});
+  }
+  if ((kind == sequence_kind::bounded || kind == sequence_kind::exact) &&
       !std::ranges::contains(keywords, std::string_view{"maxItems"},
                              &schema_keyword::key)) {
     keywords.push_back({.key = "maxItems", .value = decimal(sequence_extent(type))});
   }
+  append_typed_schema(output, "array", std::move(keywords));
+}
+
+consteval void append_tuple_schema(std::vector<char>& output,
+                                   const std::meta::info type, schema_keywords keywords,
+                                   schema_references& references) {
+  const auto elements = std::meta::template_arguments_of(type);
+  // JSON Schema requires a non-empty prefixItems list when present.
+  if (!elements.empty()) {
+    keywords.push_back(written_keyword("prefixItems", [&](std::vector<char>& prefix) {
+      prefix.push_back('[');
+      for (std::size_t index = 0; index < elements.size(); ++index) {
+        if (index != 0) {
+          prefix.push_back(',');
+        }
+        append_schema(prefix, elements[index], {}, {}, references);
+      }
+      prefix.push_back(']');
+    }));
+  }
+  keywords.push_back({.key = "items", .value = "false"});
+  keywords.push_back({.key = "minItems", .value = decimal(elements.size())});
+  keywords.push_back({.key = "maxItems", .value = decimal(elements.size())});
   append_typed_schema(output, "array", std::move(keywords));
 }
 
@@ -535,6 +561,8 @@ consteval void append_schema(std::vector<char>& output, const std::meta::info re
                          in_sequence_items);
   case value_kind::sequence:
     return append_sequence_schema(output, type, std::move(keywords), references);
+  case value_kind::tuple:
+    return append_tuple_schema(output, type, std::move(keywords), references);
   case value_kind::map:
     return append_map_schema(output, type, std::move(keywords), references);
   case value_kind::variant:
