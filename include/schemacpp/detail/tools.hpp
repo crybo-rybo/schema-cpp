@@ -22,7 +22,6 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
-#include <variant>
 #include <vector>
 
 // Consteval model for bound functions and tools; binding.hpp emits runtime handlers.
@@ -91,14 +90,20 @@ consteval bool is_context_parameter(const std::meta::info parameter,
                                      context_parameter_type(context);
 }
 
-consteval bool has_explicit_object(const std::meta::info function) {
-  const auto parameters = std::meta::parameters_of(function);
+consteval std::size_t
+object_parameter_count(const std::vector<std::meta::info>& parameters) {
   return !parameters.empty() &&
-         std::meta::is_explicit_object_parameter(parameters.front());
+                 std::meta::is_explicit_object_parameter(parameters.front())
+             ? 1U
+             : 0U;
+}
+
+consteval bool has_explicit_object(const std::meta::info function) {
+  return object_parameter_count(std::meta::parameters_of(function)) != 0U;
 }
 
 consteval std::size_t object_parameter_count(const std::meta::info function) {
-  return has_explicit_object(function) ? 1U : 0U;
+  return object_parameter_count(std::meta::parameters_of(function));
 }
 
 consteval std::meta::info supplier_of(const std::meta::info type,
@@ -112,22 +117,29 @@ consteval bool has_supplier(const std::meta::info type, const std::meta::info co
   return has_context(context) && is_complete_class(supplier_of(type, context));
 }
 
+consteval bool is_supplied_parameter(const std::meta::info parameter,
+                                     const std::meta::info context,
+                                     const bool is_first) {
+  return (is_first && is_context_parameter(parameter, context)) ||
+         has_supplier(std::meta::type_of(parameter), context);
+}
+
 consteval bool is_supplied(const std::meta::info function,
                            const std::meta::info context, const std::size_t index) {
   const auto parameters = std::meta::parameters_of(function);
-  const auto first = object_parameter_count(function);
+  const auto first = object_parameter_count(parameters);
   return index >= first &&
-         ((index == first && is_context_parameter(parameters[index], context)) ||
-          has_supplier(std::meta::type_of(parameters[index]), context));
+         is_supplied_parameter(parameters[index], context, index == first);
 }
 
 consteval std::vector<std::size_t> parameter_positions(const std::meta::info function,
                                                        const std::meta::info context,
                                                        const bool supplied) {
   std::vector<std::size_t> positions{};
-  const auto count = std::meta::parameters_of(function).size();
-  for (auto index = object_parameter_count(function); index < count; ++index) {
-    if (is_supplied(function, context, index) == supplied) {
+  const auto parameters = std::meta::parameters_of(function);
+  const auto first = object_parameter_count(parameters);
+  for (auto index = first; index < parameters.size(); ++index) {
+    if (is_supplied_parameter(parameters[index], context, index == first) == supplied) {
       positions.push_back(index);
     }
   }
@@ -177,9 +189,14 @@ struct parameter_source {
 consteval parameter_source parameter_source_of(const std::meta::info function,
                                                const std::meta::info context,
                                                const std::size_t position) {
-  parameter_source source{.supplied = is_supplied(function, context, position)};
-  for (auto index = object_parameter_count(function); index < position; ++index) {
-    if (is_supplied(function, context, index) == source.supplied) {
+  const auto parameters = std::meta::parameters_of(function);
+  const auto first = object_parameter_count(parameters);
+  const bool supplied =
+      position >= first &&
+      is_supplied_parameter(parameters[position], context, position == first);
+  parameter_source source{.supplied = supplied};
+  for (auto index = first; index < position; ++index) {
+    if (is_supplied_parameter(parameters[index], context, index == first) == supplied) {
       ++source.ordinal;
     }
   }
@@ -201,9 +218,8 @@ enum class arguments_form : std::uint8_t {
   synthesized,
 };
 
-consteval arguments_form arguments_form_of(const std::meta::info function,
-                                           const std::meta::info context) {
-  const auto values = value_parameters_of(function, context);
+consteval arguments_form
+arguments_form_of_values(const std::vector<std::meta::info>& values) {
   if (values.empty()) {
     return arguments_form::none;
   }
@@ -214,13 +230,18 @@ consteval arguments_form arguments_form_of(const std::meta::info function,
   return arguments_form::synthesized;
 }
 
+consteval arguments_form arguments_form_of(const std::meta::info function,
+                                           const std::meta::info context) {
+  return arguments_form_of_values(value_parameters_of(function, context));
+}
+
 struct no_arguments {};
 
-consteval std::string synthesized_member_list(const std::meta::info function,
-                                              const std::meta::info context) {
+consteval std::string
+synthesized_member_list(const std::vector<std::meta::info>& values) {
   std::string list{};
-  if (arguments_form_of(function, context) == arguments_form::synthesized) {
-    for (const auto parameter : value_parameters_of(function, context)) {
+  if (arguments_form_of_values(values) == arguments_form::synthesized) {
+    for (const auto parameter : values) {
       list += owned_text(std::meta::identifier_of(parameter));
       list.push_back(',');
     }
@@ -231,11 +252,10 @@ consteval std::string synthesized_member_list(const std::meta::info function,
 template <auto... Annotations> struct member_annotations {};
 
 consteval std::vector<std::meta::info>
-synthesized_member_annotations(const std::meta::info function,
-                               const std::meta::info context) {
+synthesized_member_annotations(const std::vector<std::meta::info>& values) {
   std::vector<std::meta::info> members{};
-  if (arguments_form_of(function, context) == arguments_form::synthesized) {
-    for (const auto parameter : value_parameters_of(function, context)) {
+  if (arguments_form_of_values(values) == arguments_form::synthesized) {
+    for (const auto parameter : values) {
       std::vector<std::meta::info> carried{};
       for (const auto annotation : std::meta::annotations_of(parameter)) {
         carried.push_back(std::meta::constant_of(annotation));
@@ -249,13 +269,16 @@ synthesized_member_annotations(const std::meta::info function,
   return members;
 }
 
-consteval std::string supplied_parameter_marks(const std::meta::info function,
-                                               const std::meta::info context) {
+consteval std::string
+supplied_parameter_marks(const std::vector<std::meta::info>& parameters,
+                         const std::size_t first, const std::meta::info context) {
   std::string marks{};
   if (has_context(context)) {
-    const auto count = std::meta::parameters_of(function).size();
-    for (std::size_t index = 0; index < count; ++index) {
-      marks.push_back(is_supplied(function, context, index) ? '1' : '0');
+    for (std::size_t index = 0; index < parameters.size(); ++index) {
+      const bool supplied =
+          index >= first &&
+          is_supplied_parameter(parameters[index], context, index == first);
+      marks.push_back(supplied ? '1' : '0');
     }
   }
   return marks;
@@ -298,6 +321,9 @@ struct bound_tool {
 
 // Records ordered bound_tool set in mangling as TU-visible declarations can differ.
 template <typename... Tools> struct tool_set {};
+
+template <typename Tools> inline constexpr bool is_empty_tool_set_v = false;
+template <> inline constexpr bool is_empty_tool_set_v<tool_set<>> = true;
 
 // Defaulted parameters become optional<T> + defaulted_argument_t.
 template <typename Binding> struct synthesized_arguments {
@@ -563,11 +589,11 @@ consteval std::string supplier_problem(const std::meta::info parameter,
 consteval std::string passing_problem(const std::meta::info function,
                                       const std::meta::info context) {
   const auto parameters = std::meta::parameters_of(function);
-  for (std::size_t index = object_parameter_count(function); index < parameters.size();
-       ++index) {
+  const auto first = object_parameter_count(parameters);
+  for (std::size_t index = first; index < parameters.size(); ++index) {
     const auto type = std::meta::dealias(std::meta::type_of(parameters[index]));
     const auto label = parameter_label(parameters[index], index);
-    if (is_supplied(function, context, index)) {
+    if (is_supplied_parameter(parameters[index], context, index == first)) {
       auto reason = has_supplier(type, context)
                         ? supplier_problem(parameters[index], context, label)
                         : std::string{};
@@ -622,11 +648,13 @@ consteval std::string unannotated_reason(const std::meta::info function,
 consteval std::string parameter_annotation_problem(const std::meta::info function,
                                                    const std::meta::info context) {
   const auto parameters = std::meta::parameters_of(function);
+  const auto first = object_parameter_count(parameters);
   const bool synthesized =
       arguments_form_of(function, context) == arguments_form::synthesized;
   for (std::size_t index = 0; index < parameters.size(); ++index) {
-    const bool member = synthesized && index >= object_parameter_count(function) &&
-                        !is_supplied(function, context, index);
+    const bool member =
+        synthesized && index >= first &&
+        !is_supplied_parameter(parameters[index], context, index == first);
     const auto own = member ? std::string{} : own_annotation_of(parameters[index]);
     if (!own.empty()) {
       return "has " + parameter_label(parameters[index], index) + " carrying " + own +
@@ -643,10 +671,11 @@ consteval std::string supplied_order_problem(const std::meta::info function,
     return {};
   }
   const auto parameters = std::meta::parameters_of(function);
+  const auto first = object_parameter_count(parameters);
   std::optional<std::size_t> defaulted{};
-  for (std::size_t index = object_parameter_count(function); index < parameters.size();
-       ++index) {
-    const bool supplied = is_supplied(function, context, index);
+  for (std::size_t index = first; index < parameters.size(); ++index) {
+    const bool supplied =
+        is_supplied_parameter(parameters[index], context, index == first);
     if (supplied && defaulted) {
       return "has " + parameter_label(parameters[index], index) +
              ", which the context supplies, after " +
@@ -955,32 +984,44 @@ consteval std::meta::info canonical_function(const std::meta::info function) {
 }
 
 consteval std::meta::info bound_function_of(const std::meta::info declared,
-                                            const std::meta::info context) {
-  const auto function = canonical_function(declared);
-  std::vector arguments{std::meta::reflect_constant(function),
-                        std::meta::reflect_constant(context),
-                        constant_text(synthesized_member_list(function, context)),
-                        constant_text(supplied_parameter_marks(function, context))};
-  arguments.append_range(synthesized_member_annotations(function, context));
+                                            const std::meta::info context,
+                                            const bool already_canonical = false) {
+  const auto function = already_canonical ? declared : canonical_function(declared);
+  const auto parameters = std::meta::parameters_of(function);
+  const auto first = object_parameter_count(parameters);
+  std::vector<std::meta::info> values{};
+  for (std::size_t index = first; index < parameters.size(); ++index) {
+    if (!is_supplied_parameter(parameters[index], context, index == first)) {
+      values.push_back(parameters[index]);
+    }
+  }
+  std::vector arguments{
+      std::meta::reflect_constant(function), std::meta::reflect_constant(context),
+      constant_text(synthesized_member_list(values)),
+      constant_text(supplied_parameter_marks(parameters, first, context))};
+  arguments.append_range(synthesized_member_annotations(values));
   return std::meta::substitute(^^bound_function, arguments);
 }
 
 consteval std::meta::info bound_tool_of(const std::meta::info function,
-                                        const std::meta::info context) {
+                                        const std::meta::info context,
+                                        const bool already_canonical = false) {
   return std::meta::substitute(
       ^^bound_tool,
       {
-          bound_function_of(function, context), constant_text(tool_name_of(function)),
+          bound_function_of(function, context, already_canonical),
+          constant_text(tool_name_of(function)),
           constant_text(tool_description_of(function)),
           constant_text(annotated_text(function, ^^title).value_or("")),
           std::meta::reflect_constant(has_annotation(function, ^^deprecated_t))});
 }
 
 consteval std::meta::info tool_set_of(const std::vector<std::meta::info>& functions,
-                                      const std::meta::info context) {
+                                      const std::meta::info context,
+                                      const bool already_canonical = false) {
   std::vector<std::meta::info> tools{};
   for (const auto function : functions) {
-    tools.push_back(bound_tool_of(function, context));
+    tools.push_back(bound_tool_of(function, context, already_canonical));
   }
   return std::meta::substitute(^^tool_set, tools);
 }
@@ -1019,113 +1060,5 @@ template <typename Type, typename Context>
 consteval std::string_view toolbox_diagnostic() {
   return unsatisfied(display(^^Type), "Toolbox", toolbox_problem(^^Type, ^^Context));
 }
-
-// Typed bindings borrow nodes synchronously. Custom view handlers may retain a
-// JsonView, so their text calls always build a shared, owning document.
-template <typename... Leading> class tool_handler {
-  using node_function =
-      std::move_only_function<Result<Json>(Leading..., json_node) const>;
-  using view_function =
-      std::move_only_function<Result<Json>(Leading..., const JsonView&) const>;
-  using text_function = std::move_only_function<Result<Json>(Leading..., Json) const>;
-
-public:
-  tool_handler() noexcept = default;
-  tool_handler(std::nullptr_t) noexcept {}
-
-  template <typename Handler>
-  tool_handler(std::in_place_type_t<json_node>, Handler&& handler)
-      : function_{std::in_place_type<node_function>, std::forward<Handler>(handler)} {}
-
-  // Excludes tool_handler itself so copy attempts hit the deleted copy constructor.
-  template <typename Handler>
-    requires(!std::same_as<std::remove_cvref_t<Handler>, tool_handler> &&
-             std::constructible_from<view_function, Handler>)
-  tool_handler(Handler&& handler)
-      : function_{std::in_place_type<view_function>, std::forward<Handler>(handler)} {}
-
-  template <typename Handler>
-    requires(!std::same_as<std::remove_cvref_t<Handler>, tool_handler> &&
-             !std::constructible_from<view_function, Handler> &&
-             std::constructible_from<text_function, Handler>)
-  tool_handler(Handler&& handler)
-      : function_{std::in_place_type<text_function>, std::forward<Handler>(handler)} {}
-
-  [[nodiscard]] explicit operator bool() const noexcept {
-    return std::visit(
-        [](const auto& handler) {
-          if constexpr (std::same_as<std::remove_cvref_t<decltype(handler)>,
-                                     std::monostate>) {
-            return false;
-          } else {
-            return static_cast<bool>(handler);
-          }
-        },
-        function_);
-  }
-
-  [[nodiscard]] friend bool operator==(const tool_handler& handler,
-                                       std::nullptr_t) noexcept {
-    return !handler;
-  }
-
-  [[nodiscard]] Result<Json> operator()(Leading... leading,
-                                        const JsonView& arguments) const {
-    if (const auto* typed = std::get_if<node_function>(&function_)) {
-      return (*typed)(leading..., json_node{arguments});
-    }
-    if (const auto* view = std::get_if<view_function>(&function_)) {
-      return (*view)(leading..., arguments);
-    }
-    return std::get<text_function>(function_)(
-        leading..., Json{.text = std::string{arguments.source()}});
-  }
-
-  // Templated on Text so braced `{"..."}` selects the Json overload unambiguously.
-  template <std::convertible_to<std::string_view> Text>
-  [[nodiscard]] Result<Json> operator()(Leading... leading,
-                                        const Text& arguments) const {
-    const std::string_view text{arguments};
-    if (const auto* raw = std::get_if<text_function>(&function_)) {
-      return (*raw)(leading..., Json{.text = std::string{text}});
-    }
-    return call_text_on_view(leading..., text);
-  }
-
-  [[nodiscard]] Result<Json> operator()(Leading... leading, Json arguments) const {
-    if (const auto* raw = std::get_if<text_function>(&function_)) {
-      return (*raw)(leading..., std::move(arguments));
-    }
-    return call_text_on_view(leading..., std::string_view{arguments.text});
-  }
-
-private:
-  [[nodiscard]] Result<Json> call_text_on_view(Leading... leading,
-                                               const std::string_view arguments) const {
-    const auto call = [&](const auto& handler, const auto& parsed) -> Result<Json> {
-      if (!parsed) {
-        return argument_failure(
-            invalid_json_error("tool arguments are not valid JSON", parsed.error()));
-      }
-      return handler(leading..., *parsed);
-    };
-    if (const auto* typed = std::get_if<node_function>(&function_)) {
-      json_input input;
-      return call(*typed, input.parse(arguments));
-    }
-    return call(std::get<view_function>(function_), json_node::parse(arguments));
-  }
-
-  std::variant<std::monostate, node_function, view_function, text_function> function_{};
-};
-
-// Trait instead of conditional_t so `const void&` is never formed.
-template <typename Context> struct tool_function {
-  using type = tool_handler<const Context&>;
-};
-
-template <> struct tool_function<void> {
-  using type = tool_handler<>;
-};
 
 } // namespace schemacpp::detail

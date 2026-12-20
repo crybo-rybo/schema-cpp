@@ -149,10 +149,10 @@ consteval std::meta::info tools_of(const std::meta::info entity,
   if (!detail::entity_problem(entity, context).empty()) {
     return ^^detail::tool_set<>;
   }
-  return detail::tool_set_of(std::meta::is_namespace(entity)
-                                 ? annotated_functions_of(entity, ^^tool)
-                                 : std::vector{entity},
-                             context);
+  const bool is_ns = std::meta::is_namespace(entity);
+  return detail::tool_set_of(is_ns ? annotated_functions_of(entity, ^^tool)
+                                   : std::vector{entity},
+                             context, is_ns);
 }
 
 /// Captures TU-local `[[= schemacpp::tool{...}]]` member declarations of toolbox
@@ -163,7 +163,7 @@ consteval std::meta::info toolbox_tools_of(const std::meta::info type,
     return ^^detail::tool_set<>;
   }
   return detail::tool_set_of(annotated_functions_of(detail::plain_type(type), ^^tool),
-                             context);
+                             context, true);
 }
 
 /// Validate and encode a completed tool return exactly as a bound handler does.
@@ -198,8 +198,11 @@ template <typename Args, SchemaMode Mode, typename Context = void, typename Hand
 [[nodiscard]] BoundTool<Context>
 make_tool(std::string_view name, std::string_view description, Handler&& handler,
           const DecodeOptions& options = {}) {
-  auto invoke = bind_handler<Args, Context>(std::forward<Handler>(handler), options);
-  if constexpr (ToolHandlerFor<Handler, Args, Context>) {
+  constexpr auto problem = detail::tool_handler_diagnostic<Handler, Args, Context>();
+  static_assert(problem.empty(), problem);
+  if constexpr (problem.empty()) {
+    auto invoke = detail::make_tool_handler<Args, Context>(
+        std::forward<Handler>(handler), options);
     constexpr auto result =
         detail::handler_return_type<std::decay_t<Handler>, Args, Context>();
     return detail::bind_descriptor<Context>(
@@ -226,10 +229,10 @@ make_tool(std::string_view name, std::string_view description, Handler&& handler
 template <std::meta::info Entity, SchemaMode Mode, typename Context = void,
           typename Tools = typename[:tools_of(Entity, ^^Context):]>
 [[nodiscard]] std::vector<BoundTool<Context>> bind(const DecodeOptions& options = {}) {
-  constexpr std::string_view problem =
-      detail::entity_tools_diagnostic<Entity, Context>("schemacpp::bind");
-  static_assert(problem.empty(), problem);
-  if constexpr (!problem.empty()) {
+  if constexpr (detail::is_empty_tool_set_v<Tools>) {
+    constexpr std::string_view problem =
+        detail::entity_tools_diagnostic<Entity, Context>("schemacpp::bind");
+    static_assert(problem.empty(), problem);
     return {};
   } else {
     return detail::bound_tools<Context, Mode>(Tools{}, std::shared_ptr<void>{},
@@ -249,9 +252,9 @@ template <SchemaMode Mode, typename Context = void, typename Toolbox,
           typename Tools = typename[:toolbox_tools_of(^^Toolbox, ^^Context):]>
 [[nodiscard]] std::vector<BoundTool<Context>> bind(std::shared_ptr<Toolbox> toolbox,
                                                    const DecodeOptions& options = {}) {
-  constexpr std::string_view problem = detail::toolbox_diagnostic<Toolbox, Context>();
-  static_assert(problem.empty(), problem);
-  if constexpr (!problem.empty()) {
+  if constexpr (detail::is_empty_tool_set_v<Tools>) {
+    constexpr std::string_view problem = detail::toolbox_diagnostic<Toolbox, Context>();
+    static_assert(problem.empty(), problem);
     return {};
   } else {
     if (toolbox == nullptr) {
@@ -274,9 +277,11 @@ template <typename Context = void, typename Toolbox,
 template <std::meta::info Entity, SchemaMode Mode, typename Context = void,
           typename Tools = typename[:tools_of(Entity, ^^Context):]>
 [[nodiscard]] constexpr auto describe() {
-  constexpr std::string_view problem =
-      detail::entity_tools_diagnostic<Entity, Context>("schemacpp::describe");
-  static_assert(problem.empty(), problem);
+  if constexpr (detail::is_empty_tool_set_v<Tools>) {
+    constexpr std::string_view problem =
+        detail::entity_tools_diagnostic<Entity, Context>("schemacpp::describe");
+    static_assert(problem.empty(), problem);
+  }
   return detail::tool_descriptors<Mode>(Tools{});
 }
 
@@ -291,8 +296,10 @@ template <std::meta::info Entity, typename Context = void,
 template <typename Toolbox, SchemaMode Mode, typename Context = void,
           typename Tools = typename[:toolbox_tools_of(^^Toolbox, ^^Context):]>
 [[nodiscard]] constexpr auto describe() {
-  constexpr std::string_view problem = detail::toolbox_diagnostic<Toolbox, Context>();
-  static_assert(problem.empty(), problem);
+  if constexpr (detail::is_empty_tool_set_v<Tools>) {
+    constexpr std::string_view problem = detail::toolbox_diagnostic<Toolbox, Context>();
+    static_assert(problem.empty(), problem);
+  }
   return detail::tool_descriptors<Mode>(Tools{});
 }
 
