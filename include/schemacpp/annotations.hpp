@@ -9,7 +9,9 @@
 
 /// P3394 annotation vocabulary for schemacpp's reflected codec and tools.
 /// Class annotations go between the class-key and name; member/function annotations
-/// precede the declaration.
+/// precede the declaration. All annotations live in `inline namespace annotations`,
+/// so callers may either qualify them as `schemacpp::...` or bring only the
+/// annotations into scope with `using namespace schemacpp::annotations;`.
 namespace schemacpp {
 
 namespace detail {
@@ -115,6 +117,8 @@ template <detail::literal_value Constant> struct literal {
   }();
   constexpr bool operator==(const literal&) const = default;
 };
+
+inline namespace annotations {
 
 template <std::size_t Size> struct description;
 
@@ -356,5 +360,7 @@ struct validator_t {};
 /// Must not be a template (e.g. `this const auto&`), as template annotations cannot be
 /// read and are silently skipped with no diagnostic.
 inline constexpr validator_t validator{};
+
+} // namespace annotations
 
 } // namespace schemacpp

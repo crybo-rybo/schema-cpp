@@ -15,103 +15,169 @@ turns annotated functions into callable tools.
 There are no macros, no code generators, and no external dependencies beyond
 the C++ standard library.
 
+## Models, validation, and schemas
+
+Annotate plain C++ structs with constraints and serialization rules. Using
+`schemacpp::annotations` brings only the annotation types into scope, leaving
+the rest of `schemacpp` qualified:
+
 ```cpp
 #include <schemacpp/schemacpp.hpp>
 
-struct [[= schemacpp::tag{"circle"}]] Circle { double radius; };
-struct [[= schemacpp::tag{"square"}]] Square { double side; };
+namespace sc = schemacpp;
+using namespace schemacpp::annotations;
 
-struct Drawing {
-  std::vector<std::variant<Circle, Square>> shapes;
+struct ServerConfig {
+  [[= length{.min = 1}]]
+  std::string host;
+
+  [[= range{.min = 1, .max = 65535}]]
+  int port = 443;
+
+  [[= skip_null]]
+  std::optional<std::string> tls_cert{};
 };
 
-// The schema is a compile-time string.
-constexpr std::string_view schema = schemacpp::schema_v<Drawing>;
+// The JSON Schema is computed at compile time.
+constexpr std::string_view schema = sc::schema_v<ServerConfig>;
 
-// Decoding is strict, and one call reports every issue it finds.
-auto drawing = schemacpp::decode<Drawing>(
-    R"({"shapes":[{"type":"circle","radius":"big"},{"type":"hex"}]})");
-// drawing.error().message:
-//   $.shapes[0].radius must be a number
-//   $.shapes[1].type must be one of: circle, square
+// Strict decoding reports every error in a single pass.
+auto cfg = sc::decode<ServerConfig>(R"({
+  "host": "",
+  "port": 70000
+})");
+// cfg.error().message:
+//   $.host must have at least 1 character
+//   $.port must be at most 65535
 
-// Encoding writes canonical JSON.
-auto json = schemacpp::encode(Drawing{.shapes = {Circle{1.5}, Square{2}}});
+// Canonical encoding writes sorted keys and omits empty skip_null optionals.
+auto json = sc::encode(ServerConfig{.host = "api.example.com"});
 // json->text:
-//   {"shapes":[{"radius":1.5,"type":"circle"},{"side":2,"type":"square"}]}
+//   {"host":"api.example.com","port":443}
 ```
 
-Tools work the same way. The parameter list becomes the input schema, and the
-handler decodes the arguments, calls the function, and encodes the result:
+Discriminated unions work with `std::variant` and `tag` (default discriminator
+key `"type"`, customizable via `tag_key` and `default_tag`):
+
+```cpp
+struct [[= tag{"circle"}]] Circle {
+  [[= range{.exclusive_min = 0.0}]]
+  double radius;
+};
+
+struct [[= tag{"square"}]] Square {
+  [[= range{.exclusive_min = 0.0}]]
+  double side;
+};
+
+using Shape = std::variant<Circle, Square>;
+
+auto json = sc::encode(Shape{Circle{.radius = 1.5}});
+// json->text:
+//   {"radius":1.5,"type":"circle"}
+
+auto bad = sc::decode<Shape>(R"({"type": "hex"})");
+// bad.error().message:
+//   $.type must be one of: circle, square
+```
+
+## LLM & MCP tools
+
+Annotate functions with `[[= tool{...}]]` and reflect a namespace (`^^tools`)
+or a stateful class toolbox to bind them. Parameter names, constraints, and
+defaults become the input schema automatically:
 
 ```cpp
 namespace tools {
-[[= schemacpp::tool{"Add two integers"}]]
-int add(int a, int b) { return a + b; }
+
+[[= tool{"Search documentation articles"}]]
+std::vector<std::string> search_docs(
+    [[= description{"Search query"}]]
+    std::string query,
+    [[= range{.min = 1, .max = 50}]]
+    int limit = 10) {
+  return lookup_articles(query, limit);
 }
 
-auto bound = schemacpp::bind<^^tools>();
-bound[0].name;                    // "add"
-bound[0].input_schema.text;       // {"additionalProperties":false,"properties":{"a":...
-bound[0].invoke(R"({"a":2,"b":3})")->text;  // "5"
+} // namespace tools
+
+// Reflect the namespace at compile time and register all annotated tools.
+auto set = sc::ToolSet<>::make(sc::bind<^^tools>());
+
+// Inspect generated schemas for MCP / LLM tool manifests:
+set->find("search_docs")->input_schema.text;
+// {"additionalProperties":false,"properties":{"limit":{"maximum":50,"minimum":1,"type":"integer"},"query":{"description":"Search query","type":"string"}},"required":["query"],"type":"object"}
+
+// Dispatch by name: decodes & validates arguments, calls the function, encodes the result.
+auto ok  = set->invoke("search_docs", R"({"query": "reflection"})");
+auto err = set->invoke("search_docs", R"({"query": "reflection", "limit": 99})");
+// err.error().model_message:
+//   $.limit must be at most 50
 ```
 
 ## Capabilities
 
-- **JSON Codec & Validation:** Plain aggregates, scoped enums, `std::optional`,
-  `std::vector`, `std::inplace_vector`, `std::array`, `std::set` /
-  `std::unordered_set`, `std::pair` / `std::tuple`, `std::map` /
-  `std::unordered_map`, recursive models via `std::indirect`, protocol
-  `literal` values, untagged (kind-dispatched) and discriminated/tagged
-  `std::variant` unions (`tag`, `tag_key`, `default_tag`), raw `Json`
-  passthrough, and custom `adapter<T>` conversions. Serde-style attributes
-  (`rename_all` for `camelCase` / `PascalCase` / `kebab-case` /
-  `SCREAMING_SNAKE_CASE`, `name`, `alias`, `flatten`, `transparent` newtype
-  wrappers, `skip`, `extra`, `skip_null` / `emit_null`, `ignore_unknown`,
-  `default_on_error` with fallback logging). Declarative constraints (`range`,
-  `multiple_of`, `length`, `items`, `properties`), decode-time
-  `normalize`, and custom validators (`check<&fn>`, `[[= validator]]`,
-  standalone `validate()`). Multi-error JSONPath and RFC 6901 JSON Pointer
+### JSON codec & validation
+- **Types:** Plain aggregates, scoped enums, `std::optional`, `std::vector`,
+  `std::inplace_vector`, `std::array`, `std::set` / `std::unordered_set`,
+  `std::pair` / `std::tuple`, `std::map` / `std::unordered_map` /
+  `std::flat_map`, recursive models via `std::indirect`, protocol `literal`
+  values, untagged and tagged `std::variant` unions (`tag`, `tag_key`,
+  `default_tag`), raw `Json` passthrough, and custom `adapter<T>` conversions.
+- **Serde-style attributes:** `rename_all` (`camel_case`, `pascal_case`,
+  `kebab_case`, `screaming_snake_case`), `name`, `alias`, `flatten`,
+  `transparent` newtype wrappers, `skip`, `extra`, `skip_null` / `emit_null`,
+  `ignore_unknown`, and `default_on_error` with fallback logging.
+- **Constraints & validators:** `range`, `multiple_of`, `length`, `items`,
+  `properties`, decode-time `normalize<&fn>`, custom validators (`check<&fn>`,
+  `[[= validator]]`), and standalone `validate()`.
+- **Decoding & diagnostics:** Multi-error JSONPath and RFC 6901 JSON Pointer
   diagnostics. Use [`DecodeOptions`](docs/guide.md#decoding-and-errors) to
   coerce stringified values (`coerce_scalars`, `coerce_structures`), reject
-  duplicate keys (`reject_duplicate_keys`), or check defaults (`validate_defaults`).
-  For complete snapshots, `require_all_members` requires explicit keys even
-  for defaulted members. Use `canonicalize_json` to store embedded `Json` in
-  canonical form.
-  Pass [`EncodeOptions`](docs/guide.md#encoding) to `encode`, `encode_into`, or
-  `encode_checked` to write canonical floating-point numbers while preserving
-  embedded `Json` byte for byte. Use `encode_pretty` for indented output or
-  `encode_verbatim` for shortest round-trip numbers and verbatim payloads.
-- **Compile-Time JSON Schema:** `schema_v<T>` and `input_schema_v<Args>` as
-  `constexpr std::string_view`, including `$defs` / `$ref` for recursive types,
-  optional `SchemaMode::compact` reference sharing, `anyOf` / `oneOf`,
-  `default`, `title`, `description`, `format`, `deprecated`, custom keywords
-  (`keyword` / `keyword_string`), and MCP-compatible titled enum schemas.
-  The generated schema includes `pattern`, but the decoder doesn't enforce it.
-  Use a custom validator to check the pattern during decoding.
-- **LLM & MCP Tool Calling:** Bind free functions, namespaces, plain callables
-  (`make_tool`), or stateful class toolboxes (`std::shared_ptr<T>`) with
-  `[[= schemacpp::tool{...}]]`; auto-generated `input_schema` and
-  `output_schema`; `ToolSet` name dispatch; dependency-injected call contexts
-  and refusable `supplier<Param, Context>` extractors (auth, DB handles,
-  `std::stop_token`); automatic result validation; parsed `JsonView` invocation
-  without re-parsing; separate host `message` vs. model-safe `model_message`
-  errors for agent retry loops; plus library-author primitives (`arguments_t`,
-  `apply`, `try_apply`, `describe`, `annotated_functions_of`) for building MCP
-  servers, JSON-RPC handlers, HTTP routes, or CLIs.
-- **Partial Updates, Introspection & JSON Core:** Auto-generated `patch_t<T>`,
-  `diff`, and `apply_patch` for partial updates / HTTP `PATCH` (three-state
-  absent/null/value semantics with transactional validation); compile-time
-  field metadata and visitation (`fields_v`, `keys_v`, `tags_v`,
+  duplicate keys (`reject_duplicate_keys`), check defaults
+  (`validate_defaults`), require explicit keys even for defaulted members
+  (`require_all_members`), or store embedded `Json` in canonical form
+  (`canonicalize_json`).
+- **Encoding:** Pass [`EncodeOptions`](docs/guide.md#encoding) to `encode`,
+  `encode_into`, or `encode_checked` for canonical floating-point numbers while
+  optionally preserving embedded `Json` byte for byte; use `encode_pretty` for
+  indented output or `encode_verbatim` for shortest round-trip numbers and
+  verbatim payloads.
+
+### Compile-time JSON Schema
+- `schema_v<T>` and `input_schema_v<Args>` as `constexpr std::string_view`,
+  including `$defs` / `$ref` for recursive types and optional
+  `SchemaMode::compact` reference sharing.
+- `anyOf` / `oneOf`, `default`, `title`, `description`, `format`, `deprecated`,
+  custom keywords (`keyword` / `keyword_string`), and MCP-compatible titled
+  enum schemas.
+- `pattern` is emitted in the schema only; enforce regex checks in a custom
+  validator if needed.
+
+### LLM & MCP tool calling
+- Bind free functions, namespaces, plain callables (`make_tool`), or stateful
+  class toolboxes (`std::shared_ptr<T>`) with `[[= tool{...}]]`.
+- Auto-generated `input_schema` and `output_schema`, `ToolSet` name dispatch,
+  dependency-injected call contexts, refusable `supplier<Param, Context>`
+  extractors (auth, DB handles, `std::stop_token`), automatic result
+  validation, and parsed `JsonView` invocation without re-parsing.
+- Separate host `message` vs. model-safe `model_message` errors for agent retry
+  loops, plus library-author primitives (`arguments_t`, `apply`, `try_apply`,
+  `describe`, `annotated_functions_of`) for building MCP servers, JSON-RPC
+  handlers, HTTP routes, or CLIs.
+
+### Partial updates, introspection & JSON core
+- Auto-generated `patch_t<T>`, `diff`, and `apply_patch` for HTTP `PATCH` /
+  partial updates with absent/null/value semantics and transactional validation.
+- Compile-time metadata and visitation (`fields_v`, `keys_v`, `tags_v`,
   `field_members_v`, `declaration_order_v`, `enumerators_v`, `enumerator_name`,
   `enumerator_named`, `for_each_field`, `for_each_key_value`,
-  `for_each_change`); concise single `static_assert` compile-time diagnostics;
-  and a standalone C++23 JSON core (`schemacpp::json`, `<schemacpp/json.hpp>`)
-  with a strict parser, `JsonView`, RFC 6901 JSON Pointers, `constexpr`
-  `compact_json`, `is_valid_json`, and canonical or pretty formatting.
-  The `constexpr` predicate `is_valid_utf8` checks raw text without allocating.
-  Inspect `Error::json_error` for a `JsonErrorKind` such as `invalid_utf8` or
-  `duplicate_key`.
+  `for_each_change`) with concise single `static_assert` diagnostics.
+- Standalone C++23 JSON core (`schemacpp::json`, `<schemacpp/json.hpp>`) with a
+  strict parser, `JsonView`, RFC 6901 JSON Pointers, `constexpr`
+  `compact_json`, `is_valid_json`, and `is_valid_utf8`, structured
+  `Error::json_error` (`JsonErrorKind` such as `invalid_utf8` or
+  `duplicate_key`), and canonical or pretty formatting.
 
 **[Read the guide](docs/guide.md)** for full documentation. See
 [`examples/configuration.cpp`](examples/configuration.cpp) for a model and

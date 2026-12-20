@@ -3,12 +3,21 @@
 #include <schemacpp/schemacpp.hpp>
 #include <string>
 
+using namespace schemacpp::annotations;
+
+// clang-format off
 struct Configuration {
   std::string host;
-  [[= schemacpp::range{.min = 1, .max = 65535}]] int port{443};
+
+  [[= range{.min = 1, .max = 65535}]]
+  int port{443};
+
   std::optional<int> timeout;
-  [[= schemacpp::skip_null]] std::optional<std::string> label;
+
+  [[= skip_null]]
+  std::optional<std::string> label;
 };
+// clang-format on
 
 int main() {
   std::println("Schema {}", schemacpp::schema_v<Configuration>);

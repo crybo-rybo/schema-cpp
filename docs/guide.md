@@ -1,8 +1,11 @@
 # schemacpp guide
 
 Everything is in `<schemacpp/schemacpp.hpp>`, in the `schemacpp` namespace
-(or `<schemacpp/json.hpp>` for the C++23 JSON core alone). Examples below use
-qualified names in code.
+(or `<schemacpp/json.hpp>` for the C++23 JSON core alone). All annotations also
+live in `inline namespace annotations`, so you can write either
+`schemacpp::range{...}` or `using namespace schemacpp::annotations;` to use
+unqualified annotations without pulling the rest of `schemacpp` into scope.
+Examples below use qualified names so each snippet stands on its own.
 
 - [Models](#models)
 - [Adapting a domain type](#adapting-a-domain-type)
@@ -178,7 +181,8 @@ visible to all translation units before first use, with a complete unqualified
 
 ```cpp
 struct [[= schemacpp::transparent]] ProductCode {
-  [[= schemacpp::length{.min = 5, .max = 16}]] std::string text;
+  [[= schemacpp::length{.min = 5, .max = 16}]]
+  std::string text;
 };
 
 template <> struct schemacpp::adapter<ProductId> {
@@ -220,9 +224,28 @@ template <> struct schemacpp::adapter<ProductId> {
 ## Annotations
 
 Annotations are C++26 attributes of the form `[[= value]]`. A member or a
-function takes them before its declaration. A class takes them between `struct`
-and its name: `struct [[= schemacpp::skip_null]] Profile { ... };`.
-Annotation text used in schemas and tool descriptions must be valid UTF-8.
+function takes them before its declaration (conventionally on the line above,
+like a decorator). A class takes them between `struct` and its name:
+`struct [[= schemacpp::skip_null]] Profile { ... };`. Annotation text used in
+schemas and tool descriptions must be valid UTF-8.
+
+Every annotation type and constant lives in `schemacpp::annotations` (an inline
+namespace inside `schemacpp`), so you can opt into unqualified annotations in
+model definitions without importing `encode`, `decode`, or other library names:
+
+```cpp
+using namespace schemacpp::annotations;
+
+struct [[= skip_null]] Profile {
+  [[= name{"display_name"}]]
+  std::string display;
+
+  std::optional<std::string> email; // omitted when empty
+
+  [[= emit_null]]
+  std::optional<std::string> phone; // null when empty
+};
+```
 
 | Annotation | Goes on | What it does |
 |---|---|---|
@@ -260,9 +283,13 @@ parameter becomes a member of the tool's argument object. See
 
 ```cpp
 struct [[= schemacpp::skip_null]] Profile {
-  [[= schemacpp::name{"display_name"}]] std::string name;
-  std::optional<std::string> email;                        // omitted when empty
-  [[= schemacpp::emit_null]] std::optional<std::string> phone; // null when empty
+  [[= schemacpp::name{"display_name"}]]
+  std::string name;
+
+  std::optional<std::string> email; // omitted when empty
+
+  [[= schemacpp::emit_null]]
+  std::optional<std::string> phone; // null when empty
 };
 
 schemacpp::encode(Profile{.name = "Ada"})->text;
@@ -276,7 +303,9 @@ keep other schemacpp annotations off that member.
 ```cpp
 struct Session {
   std::string user;
-  [[= schemacpp::skip]] std::chrono::steady_clock::time_point last_seen{};
+
+  [[= schemacpp::skip]]
+  std::chrono::steady_clock::time_point last_seen{};
 };
 ```
 
@@ -294,7 +323,9 @@ any initializer. Editing a known field preserves them.
 ```cpp
 struct Record {
   int id;
-  [[= schemacpp::extra]] std::map<std::string, schemacpp::Json> extensions;
+
+  [[= schemacpp::extra]]
+  std::map<std::string, schemacpp::Json> extensions;
 };
 
 auto record = schemacpp::decode<Record>(R"({"z":[ 1 ],"id":5,"a":true})").value();
@@ -328,9 +359,11 @@ identifier, and only the exceptions need a `name`:
 ```cpp
 struct [[= schemacpp::rename_all{schemacpp::camel_case}]] Tool {
   std::string name;
-  schemacpp::Json input_schema;                          // "inputSchema"
-  std::optional<bool> read_only_hint;                     // "readOnlyHint"
-  [[= schemacpp::name{"_meta"}]] schemacpp::Json meta;  // a name still wins
+  schemacpp::Json input_schema;        // "inputSchema"
+  std::optional<bool> read_only_hint;  // "readOnlyHint"
+
+  [[= schemacpp::name{"_meta"}]]
+  schemacpp::Json meta;                // a name still wins
 };
 
 Tool tool{
@@ -543,8 +576,14 @@ is `"type"`. The tagged aggregates may stand beside alternatives of other
 kinds:
 
 ```cpp
-struct [[= schemacpp::tag{"circle"}]] Circle { double radius; };
-struct [[= schemacpp::tag{"square"}]] Square { double side; };
+struct [[= schemacpp::tag{"circle"}]] Circle {
+  double radius;
+};
+
+struct [[= schemacpp::tag{"square"}]] Square {
+  double side;
+};
+
 using Shape = std::variant<Circle, Square>;
 // Shape{Circle{1.5}} encodes as {"radius":1.5,"type":"circle"}
 
@@ -572,12 +611,17 @@ suits a format that gained its discriminator after the fact, where an object
 without one is of the kind there was before:
 
 ```cpp
-struct [[= schemacpp::tag{"form"}, = schemacpp::tag_key{"mode"},
-         = schemacpp::default_tag]]
-FormRequest { std::string message; };
+struct [[= schemacpp::tag{"form"},
+         = schemacpp::tag_key{"mode"},
+         = schemacpp::default_tag]] FormRequest {
+  std::string message;
+};
 
-struct [[= schemacpp::tag{"url"}, = schemacpp::tag_key{"mode"}]]
-UrlRequest { std::string message; std::string url; };
+struct [[= schemacpp::tag{"url"},
+         = schemacpp::tag_key{"mode"}]] UrlRequest {
+  std::string message;
+  std::string url;
+};
 
 using InputRequest = std::variant<FormRequest, UrlRequest>;
 // InputRequest{FormRequest{"Name?"}} encodes as {"message":"Name?","mode":"form"}
@@ -615,12 +659,19 @@ adds `null` as it does for any type, so that variant cannot hold
 members, so that types which share a set of fields can share its declaration:
 
 ```cpp
-struct Tool { std::string name; };
-struct Page { std::optional<std::string> next_cursor; };
+struct Tool {
+  std::string name;
+};
+
+struct Page {
+  std::optional<std::string> next_cursor;
+};
 
 struct ToolList {
   std::vector<Tool> tools;
-  [[= schemacpp::flatten]] Page page;
+
+  [[= schemacpp::flatten]]
+  Page page;
 };
 
 ToolList list{.tools = {{.name = "search"}}, .page = {.next_cursor = "abc"}};
@@ -650,8 +701,10 @@ Two fields of one object cannot share a key.
 reusable, type-safe domain type without wrapping its JSON in an object:
 
 ```cpp
-struct [[= schemacpp::transparent, = schemacpp::description{"TCP port"}]] Port {
-  [[= schemacpp::range{.min = 1, .max = 65535}]] std::uint16_t value{};
+struct [[= schemacpp::transparent,
+         = schemacpp::description{"TCP port"}]] Port {
+  [[= schemacpp::range{.min = 1, .max = 65535}]]
+  std::uint16_t value{};
 };
 
 struct Server {
@@ -747,7 +800,8 @@ This also works with the umbrella header.
 #include <schemacpp/diagnostics.hpp>
 
 struct Batch {
-  [[= schemacpp::range{.min = 1}]] int count{1};
+  [[= schemacpp::range{.min = 1}]]
+  int count{1};
 };
 constexpr auto problem = schemacpp::default_diagnostic<Batch>();
 static_assert(problem.empty(), problem);
@@ -770,11 +824,16 @@ an enum's a `description`: what the value means, for a model or a person to
 read.
 
 ```cpp
-enum class [[= schemacpp::description{"Temperature unit"}]] Unit { celsius, fahrenheit };
+enum class [[= schemacpp::description{"Temperature unit"}]] Unit {
+  celsius,
+  fahrenheit,
+};
 
 struct [[= schemacpp::description{"A thermostat setting"}]] Setting {
   Unit unit;
-  [[= schemacpp::description{"Unit the display shows"}]] Unit shown;
+
+  [[= schemacpp::description{"Unit the display shows"}]]
+  Unit shown;
 };
 
 schemacpp::schema_v<Setting>
@@ -803,7 +862,8 @@ switches the enum's schema from `"enum"` to `"oneOf"` for a single value or
 
 ```cpp
 struct [[= schemacpp::title{"Postal address"}]] Address {
-  [[= schemacpp::title{"Postcode"}]] std::string code;
+  [[= schemacpp::title{"Postcode"}]]
+  std::string code;
 };
 
 schemacpp::schema_v<Address>
@@ -825,8 +885,11 @@ where a title goes:
 
 ```cpp
 struct Event {
-  [[= schemacpp::format{"date-time"}]] std::string at;
-  [[= schemacpp::deprecated]] std::optional<std::string> room;
+  [[= schemacpp::format{"date-time"}]]
+  std::string at;
+
+  [[= schemacpp::deprecated]]
+  std::optional<std::string> room;
 };
 
 schemacpp::schema_v<Event>
@@ -853,8 +916,11 @@ takes the text as it is:
 
 ```cpp
 struct Query {
-  [[= schemacpp::keyword{"examples", R"(["us-west1","eu-north1"])"}]] std::string zone;
-  [[= schemacpp::keyword_string{"x-header", "Region"}]] std::string region;
+  [[= schemacpp::keyword{"examples", R"(["us-west1","eu-north1"])"}]]
+  std::string zone;
+
+  [[= schemacpp::keyword_string{"x-header", "Region"}]]
+  std::string region;
 };
 
 schemacpp::schema_v<Query>
@@ -896,7 +962,8 @@ template <std::size_t N> consteval auto header(const char (&name)[N]) {
 }
 
 struct Routed {
-  [[= http::header("Region")]] std::string region;
+  [[= http::header("Region")]]
+  std::string region;
 };
 // "region":{"type":"string","x-header":"Region"}
 ```
@@ -1369,16 +1436,22 @@ inline schemacpp::Status known_city(const std::string& city) {
 }
 
 struct Booking {
-  [[= schemacpp::check<&known_city>]] std::string city;
-  [[= schemacpp::range{.min = 1, .max = 8}]] std::int32_t guests;
-  [[= schemacpp::length{.max = 200}]] std::string note{};
+  [[= schemacpp::check<&known_city>]]
+  std::string city;
+
+  [[= schemacpp::range{.min = 1, .max = 8}]]
+  std::int32_t guests;
+
+  [[= schemacpp::length{.max = 200}]]
+  std::string note{};
 };
 
 struct Interval {
   std::int32_t low{};
   std::int32_t high{};
 
-  [[= schemacpp::validator]] schemacpp::Status ordered() const {
+  [[= schemacpp::validator]]
+  schemacpp::Status ordered() const {
     return low <= high ? schemacpp::Status{}
                        : schemacpp::fail("must have low at most high");
   }
@@ -1438,7 +1511,10 @@ for a field that cannot hold null.
 ```cpp
 struct User {
   std::string name;
-  [[= schemacpp::range{.min = 0}]] int age;
+
+  [[= schemacpp::range{.min = 0}]]
+  int age;
+
   std::optional<std::string> nickname;
 };
 using UpdateUser = schemacpp::patch_t<User>;
@@ -1620,11 +1696,15 @@ input may leave it out, and the call then uses the function's own default:
 
 ```cpp
 namespace catalog {
+
 [[= schemacpp::tool{"Search the catalog"}]]
 std::vector<Book> search(
-    [[= schemacpp::description{"Title or author"}]] std::string query,
-    [[= schemacpp::range{.min = 1, .max = 50}]] std::int32_t limit = 10);
-}
+    [[= schemacpp::description{"Title or author"}]]
+    std::string query,
+    [[= schemacpp::range{.min = 1, .max = 50}]]
+    std::int32_t limit = 10);
+
+} // namespace catalog
 
 auto found = schemacpp::bind<^^catalog>();
 found[0].input_schema.text;
@@ -1815,7 +1895,8 @@ an object. Each handler keeps the object alive:
 ```cpp
 class Counter {
 public:
-  [[= schemacpp::tool{"Increment the counter"}]] int increment() { return ++count_; }
+  [[= schemacpp::tool{"Increment the counter"}]]
+  int increment() { return ++count_; }
 
 private:
   int count_{};
