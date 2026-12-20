@@ -1,3 +1,4 @@
+#include <ranges>
 #include <schemacpp/json.hpp>
 #include <string>
 #include <string_view>
@@ -16,7 +17,13 @@ static_assert(schemacpp::to_string(schemacpp::ErrorStage::result_encoding) ==
               "result_encoding");
 static_assert(schemacpp::to_string(schemacpp::JsonErrorKind::duplicate_key) ==
               "duplicate_key");
+static_assert(noexcept(schemacpp::to_string(schemacpp::JsonKind::object)));
+static_assert(schemacpp::to_string(schemacpp::JsonKind::object) == "object");
 static_assert(schemacpp::to_string(static_cast<schemacpp::IssueKind>(255)).empty());
+static_assert(std::ranges::random_access_range<
+              const decltype(std::declval<const schemacpp::JsonView&>().elements())&>);
+static_assert(std::ranges::random_access_range<
+              const decltype(std::declval<const schemacpp::JsonView&>().members())&>);
 
 namespace {
 
@@ -60,6 +67,36 @@ bool check_pair_error_helpers() {
          from_empty_host.error().model_message.empty();
 }
 
+bool check_json_ref_and_buffer(const schemacpp::JsonView& view) {
+  std::string buffer{"prefix:"};
+  view.to_json_into(buffer);
+  if (buffer != R"(prefix:{"a":42,"z":0})") {
+    return false;
+  }
+  const auto members = view.members();
+  if (members.end() - members.begin() != 2 || members.begin()[1].first != "z") {
+    return false;
+  }
+  const auto first = *members.begin();
+  const auto found = view.find("a");
+  if (!found || *found != first.second || first.second != *found) {
+    return false;
+  }
+  std::string leaf{};
+  first.second.to_json_into(leaf);
+  if (leaf != "42") {
+    return false;
+  }
+  const auto nested = schemacpp::JsonView::parse(R"({"inner":{"k":7}})");
+  if (!nested) {
+    return false;
+  }
+  const auto nested_members = nested->members();
+  const auto inner = (*nested_members.begin()).second;
+  return inner.key_at(0) == "k" && inner.value_at(0) &&
+         inner.value_at(0)->integer() == 7;
+}
+
 } // namespace
 
 int main() {
@@ -68,7 +105,8 @@ int main() {
     return 1;
   }
   const auto parsed = schemacpp::JsonView::parse(input);
-  if (!parsed || parsed->to_json().text != R"({"a":42,"z":0})") {
+  if (!parsed || parsed->to_json().text != R"({"a":42,"z":0})" ||
+      !check_json_ref_and_buffer(*parsed)) {
     return 1;
   }
 

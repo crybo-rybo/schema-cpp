@@ -2,7 +2,10 @@
 // migration example and check that the version macros match CMake.
 
 #include <schemacpp/schemacpp.hpp>
+#include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 static_assert(std::string_view{SCHEMACPP_VERSION_STRING} == SCHEMACPP_EXPECTED_VERSION);
 
@@ -62,6 +65,52 @@ bool check_errors(const schemacpp::Error& first) {
          refused.error() == schemacpp::rejection("rejected");
 }
 
+bool check_codec_additions(const Batch& batch) {
+  std::string buffer{};
+  if (!schemacpp::encode_checked_into(batch, buffer) || buffer != R"({"count":2})") {
+    return false;
+  }
+  buffer.clear();
+  if (!schemacpp::encode_verbatim_checked_into(batch, buffer) ||
+      buffer != R"({"count":2})") {
+    return false;
+  }
+  buffer.clear();
+  if (!schemacpp::encode_pretty_into(batch, buffer, 2) ||
+      buffer != "{\n  \"count\": 2\n}") {
+    return false;
+  }
+  const auto list = schemacpp::JsonView::parse(R"([{"count":3}])");
+  if (!list) {
+    return false;
+  }
+  const auto elems = list->elements();
+  const auto decoded = schemacpp::decode<Batch>(*elems.begin());
+  return decoded && decoded->count == 3;
+}
+
+bool check_tools_additions(std::vector<schemacpp::BoundTool<>> bound) {
+  const auto set = schemacpp::ToolSet<>::make(std::move(bound));
+  if (!set || set->size() != 1 || set->empty() || !set->contains("add") ||
+      set->contains("missing")) {
+    return false;
+  }
+  const schemacpp::Json lvalue_args{.text = R"({"a":2,"b":3})"};
+  const auto from_lvalue = set->invoke("add", lvalue_args);
+  const auto from_rvalue =
+      set->invoke("add", schemacpp::Json{.text = R"({"a":2,"b":3})"});
+  const auto parsed = schemacpp::JsonView::parse(R"({"args":{"a":2,"b":3}})");
+  if (!from_lvalue || from_lvalue->text != "5" || !from_rvalue ||
+      from_rvalue->text != "5" || !parsed) {
+    return false;
+  }
+  const auto parsed_members = parsed->members();
+  const auto from_ref = set->invoke("add", (*parsed_members.begin()).second);
+  const auto applied =
+      schemacpp::try_apply<^^tools::add>(schemacpp::arguments_t<^^tools::add>{2, 3});
+  return from_ref && from_ref->text == "5" && applied && *applied == 5;
+}
+
 int main() {
   const auto trusted = schemacpp::decode<Batch>("{}");
   const auto checked = schemacpp::decode<Batch>("{}", {.validate_defaults = true});
@@ -73,10 +122,13 @@ int main() {
   Batch batch{.count = 1};
   schemacpp::patch_t<Batch> changes{};
   changes.count = 2;
-  if (!apply(batch, changes) || batch.count != 2) {
+  if (!apply(batch, changes) || batch.count != 2 || !check_codec_additions(batch)) {
     return 1;
   }
   auto bound = schemacpp::bind<^^tools>();
   auto result = bound.front().invoke(schemacpp::Json{.text = R"({"a":2,"b":3})"});
-  return result && result->text == "5" ? 0 : 1;
+  if (!result || result->text != "5") {
+    return 1;
+  }
+  return check_tools_additions(std::move(bound)) ? 0 : 1;
 }
