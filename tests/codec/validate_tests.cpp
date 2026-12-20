@@ -462,6 +462,12 @@ TEST_CASE("a patch distinguishes omission, replacement and explicit null") {
   patch->passengers = 6;
   REQUIRE(scrydantic::apply_patch(trip, *patch));
   CHECK(trip.passengers == 6);
+  patch->passengers = std::nullopt;
+  CHECK(scrydantic::encode(*patch)->text == "{}");
+  REQUIRE(scrydantic::apply_patch(trip, *patch));
+  CHECK(trip.passengers == 6);
+  patch->passengers.emplace();
+  CHECK(scrydantic::encode(*patch)->text == R"({"passengers":null})");
 }
 
 TEST_CASE("a patch checks the whole flattened model before changing it") {

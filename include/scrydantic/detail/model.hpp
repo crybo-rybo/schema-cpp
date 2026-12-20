@@ -333,6 +333,17 @@ consteval std::string_view declared_name_of(const std::meta::info entity) {
   return {std::define_static_string(text), text.size()};
 }
 
+template <typename Model> struct synthesized_patch;
+
+// The generated aggregate is the nested type of synthesized_patch<Model>.
+consteval std::meta::info patch_model_of(const std::meta::info type) {
+  const auto scope = std::meta::parent_of(plain_type(type));
+  if (is_specialization_of(scope, ^^synthesized_patch)) {
+    return std::meta::template_arguments_of(scope).front();
+  }
+  return {};
+}
+
 struct patch_member_t {
   std::meta::info original;
 };
@@ -905,6 +916,9 @@ consteval name_result scope_prefix(const std::meta::info entity) {
 }
 
 consteval name_result class_name(const std::meta::info type) {
+  if (const auto model = patch_model_of(type); model != std::meta::info{}) {
+    return joined("patch", "-", class_name(model));
+  }
   const bool specialization = std::meta::has_template_arguments(type);
   auto name =
       joined(scope_prefix(type), "",

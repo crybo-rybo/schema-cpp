@@ -415,6 +415,19 @@ static_assert(
     scrydantic::fields_v<EventUpdate>[2].schema ==
     R"({"items":{"type":"string"},"maxItems":3,"type":"array","uniqueItems":true})");
 
+// The outer optional alone controls key presence, even for nullable members.
+struct NullPolicy {
+  [[= scrydantic::skip_null]] std::optional<int> a;
+  [[= scrydantic::emit_null]] std::optional<int> b;
+};
+using NullUpdate = scrydantic::patch_t<NullPolicy>;
+static_assert(std::meta::annotations_of_with_type(^^NullUpdate::a,
+                                                  ^^scrydantic::skip_null_t)
+                  .empty());
+static_assert(std::meta::annotations_of_with_type(^^NullUpdate::b,
+                                                  ^^scrydantic::emit_null_t)
+                  .empty());
+
 // The argument object of a function: a parameter's description, and a
 // parameter with a default argument, which is not required and whose schema is
 // that of the parameter's own type.
