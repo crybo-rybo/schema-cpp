@@ -32,21 +32,19 @@ namespace scrydantic {
 /// Types supporting schema generation, encoding, and decoding.
 template <typename Type>
 concept SupportedValue =
-    detail::value_problem(^^std::remove_cvref_t<Type>, detail::value_family::supported)
-        .empty();
+    detail::value_problem_v<std::remove_cvref_t<Type>, detail::value_family::supported>.empty();
 
 /// Types accepted by encode() and encode_verbatim() (includes std::string_view and
 /// reference members).
 template <typename Type>
 concept Encodable =
-    detail::value_problem(^^std::remove_cvref_t<Type>, detail::value_family::encodable)
-        .empty();
+    detail::value_problem_v<std::remove_cvref_t<Type>, detail::value_family::encodable>.empty();
 
 /// Cv-unqualified object types produced by decode().
 template <typename Type>
 concept Decodable =
     !detail::is_qualified(^^Type) &&
-    detail::value_problem(^^Type, detail::value_family::decodable).empty();
+    detail::value_problem_v<Type, detail::value_family::decodable>.empty();
 
 /// Complete plain aggregates accepted as reflected tool arguments.
 template <typename Type>

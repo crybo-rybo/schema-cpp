@@ -613,7 +613,7 @@ template <typename Type> consteval auto object_fields() {
     return std::array<FieldDescriptor, 0>{};
   } else {
     constexpr auto layouts = field_layouts_v<Type>;
-    const bool has_schema = value_problem(^^Type, value_family::supported).empty();
+    const bool has_schema = value_problem_v<Type, value_family::supported>.empty();
     auto references = has_schema ? references_of(^^Type) : schema_references{};
     std::array<FieldDescriptor, layouts.size()> fields{};
     for (std::size_t index = 0; index < layouts.size(); ++index) {

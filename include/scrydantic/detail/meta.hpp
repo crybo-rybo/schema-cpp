@@ -1007,9 +1007,22 @@ private:
   }
 };
 
-consteval std::string value_problem(const std::meta::info type,
-                                    const value_family family) {
-  return value_checker{family}.check_root(type);
+// A family check walks the complete model, including cycle and definition checks.
+// Concepts and diagnostics share the result even across different codec operations.
+template <typename Type, value_family Family>
+inline constexpr std::string_view value_problem_v =
+    static_string(value_checker{Family}.check_root(^^Type));
+
+// Reflected tool signatures reach the same cache through a structural view.
+template <typename Type>
+inline constexpr static_text supported_problem_v{
+    value_problem_v<Type, value_family::supported>.data(),
+    value_problem_v<Type, value_family::supported>.size()};
+
+consteval std::string supported_problem(const std::meta::info type) {
+  const auto text = std::meta::extract<static_text>(
+      std::meta::substitute((^^supported_problem_v), {type}));
+  return owned_text({text.data, text.size});
 }
 
 consteval std::string parameter_value_problem(const std::meta::info parameter) {
@@ -1034,27 +1047,27 @@ consteval std::string tool_arguments_problem(const std::meta::info type) {
     return display(type) + " is not a plain aggregate; tool arguments decode from one "
                            "JSON object";
   }
-  return value_problem(type, value_family::supported);
+  return supported_problem(type);
 }
 
 consteval std::string_view unsatisfied(const std::string_view subject,
                                        const std::string_view concept_name,
-                                       const std::string& reason) {
+                                       const std::string_view reason) {
   if (reason.empty()) {
     return {};
   }
   return static_string(owned_text(subject) + " does not satisfy scrydantic::" +
-                       owned_text(concept_name) + ": " + reason);
+                       owned_text(concept_name) + ": " + owned_text(reason));
 }
 
 template <typename Type> consteval std::string_view supported_diagnostic() {
   return unsatisfied(display(^^Type), "SupportedValue",
-                     value_problem(^^Type, value_family::supported));
+                     value_problem_v<Type, value_family::supported>);
 }
 
 template <typename Type> consteval std::string_view encodable_diagnostic() {
   return unsatisfied(display(^^Type), "Encodable",
-                     value_problem(^^Type, value_family::encodable));
+                     value_problem_v<Type, value_family::encodable>);
 }
 
 template <typename Type> consteval std::string_view decodable_diagnostic() {
@@ -1062,7 +1075,7 @@ template <typename Type> consteval std::string_view decodable_diagnostic() {
                      is_qualified(^^Type)
                          ? display(^^Type) + " is cv-qualified or a reference; decode "
                                              "into the unqualified type"
-                         : value_problem(^^Type, value_family::decodable));
+                         : value_problem_v<Type, value_family::decodable>);
 }
 
 template <typename Type> consteval std::string_view tool_arguments_diagnostic() {
@@ -1219,7 +1232,7 @@ consteval std::string result_type_problem(const std::meta::info result) {
   if (is_acknowledgment(result)) {
     return {};
   }
-  const auto reason = value_problem(result_value_type(result), value_family::supported);
+  const auto reason = supported_problem(result_value_type(result));
   if (reason.empty()) {
     return {};
   }
