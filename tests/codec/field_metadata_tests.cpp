@@ -827,7 +827,7 @@ TEST_CASE("for_each_field visits the original members in declaration order") {
         std::vector<std::string_view>{"title", "priority", "id"});
   OuterFlat row{};
   std::vector<const int*> addresses{};
-  scrydantic::for_each_field(
+  scrydantic::for_each_field<const OuterFlat>(
       row, [&](const FieldDescriptor&, auto& value) { addresses.push_back(&value); });
   CHECK(addresses ==
         std::vector<const int*>{&row.last, &row.middle.omega, &row.middle.inner.zeta,

@@ -162,11 +162,12 @@ inline constexpr auto declaration_order_v =
 /// including disengaged optionals and fields of flattened objects.
 template <typename Type, typename Visitor>
 constexpr void for_each_field(const Type& object, Visitor&& visit) {
-  template for (constexpr std::size_t index : declaration_order_v<Type>) {
-    constexpr auto field = detail::field_layouts_v<Type>[index];
+  using Plain = std::remove_cvref_t<Type>;
+  template for (constexpr std::size_t index : declaration_order_v<Plain>) {
+    constexpr auto field = detail::field_layouts_v<Plain>[index];
     const auto& owner = detail::declaring_object<field.path, field.depth>(object);
     const auto& value = owner.[:field.member:];
-    visit(fields_v<Type>[index], value);
+    visit(fields_v<Plain>[index], value);
   }
 }
 
