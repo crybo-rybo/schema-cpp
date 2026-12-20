@@ -388,9 +388,12 @@ template <typename Applied, typename Call>
 }
 
 template <typename Binding, typename Context, typename Object, typename Args>
-auto try_apply_binding(Object* object, const Context& context, Args& arguments) {
+auto try_apply_binding(Object* object, const context_argument_t<Context>& context,
+                       Args& arguments) {
   constexpr std::string_view problem = object_diagnostic<Binding, Object>(
-      "schemacpp::try_apply", "try_apply(object, context, arguments)");
+      "schemacpp::try_apply", std::is_void_v<Context>
+                                  ? "try_apply(object, arguments)"
+                                  : "try_apply(object, context, arguments)");
   static_assert(problem.empty(), problem);
   if constexpr (is_bound_v<Binding> && problem.empty()) {
     using Return = typename[:std::meta::return_type_of(Binding::function):];

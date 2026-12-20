@@ -482,3 +482,35 @@ TEST_CASE("tool catalog metadata travels with the binding and its descriptor") {
   CHECK(tools[0].name == "count");
   CHECK(tools[0].description == "Count something");
 }
+
+TEST_CASE("tool set reports size, emptiness, containment, and scales cleanly") {
+  schemacpp::ToolSet<> empty{};
+  CHECK(empty.empty());
+  CHECK(empty.size() == 0);
+  CHECK_FALSE(empty.contains("anything"));
+
+  std::vector<schemacpp::BoundTool<>> many{};
+  many.reserve(64);
+  for (int i = 0; i < 64; ++i) {
+    many.push_back(named("tool_" + std::to_string(i)));
+  }
+  auto made = schemacpp::ToolSet<>::make(std::move(many));
+  REQUIRE(made);
+  CHECK_FALSE(made->empty());
+  CHECK(made->size() == 64);
+  for (int i = 0; i < 64; ++i) {
+    const auto tool_name = "tool_" + std::to_string(i);
+    CHECK(made->contains(tool_name));
+    const auto* found = made->find(tool_name);
+    REQUIRE(found != nullptr);
+    CHECK(found->name == tool_name);
+  }
+  CHECK_FALSE(made->contains("tool_64"));
+  CHECK(made->find("tool_64") == nullptr);
+
+  const auto released = made->release();
+  CHECK(released.size() == 64);
+  CHECK(made->empty());
+  CHECK(made->size() == 0);
+  CHECK_FALSE(made->contains("tool_0"));
+}

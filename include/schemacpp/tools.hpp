@@ -6,13 +6,15 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
 #include <meta>
-#include <numeric>
+#include <optional>
 #include <ranges>
 #include <schemacpp/annotations.hpp>
 #include <schemacpp/bound_tool.hpp>
@@ -118,6 +120,16 @@ decltype(auto) apply(Object& object, const std::type_identity_t<Context>& contex
                                                  arguments);
 }
 
+/// Calls free or static member `Function` with `arguments`, returning a Result so
+/// generic wrappers can treat contextual and non-contextual functions uniformly.
+template <std::meta::info Function, typename Context = void,
+          typename Binding = typename[:binding_of(Function, ^^Context):]>
+  requires std::is_void_v<Context>
+[[nodiscard]] auto try_apply(arguments_t<Function, Context, Binding>&& arguments) {
+  return detail::try_apply_binding<Binding, Context>(static_cast<void*>(nullptr),
+                                                     detail::no_context{}, arguments);
+}
+
 /// Calls `Function` with `context` and `arguments`, returning a Result so any refusing
 /// supplier short-circuits with its Error.
 template <std::meta::info Function, typename Context,
@@ -127,6 +139,18 @@ template <std::meta::info Function, typename Context,
                              arguments_t<Function, Context, Binding>&& arguments) {
   return detail::try_apply_binding<Binding, Context>(static_cast<void*>(nullptr),
                                                      context, arguments);
+}
+
+/// Calls non-static member `Function` on `object` with `arguments`, returning a Result
+/// so generic wrappers can treat contextual and non-contextual functions uniformly.
+template <
+    std::meta::info Function, typename Context = void,
+    typename Binding = typename[:binding_of(Function, (^^Context)):], typename Object>
+  requires std::is_void_v<Context>
+[[nodiscard]] auto try_apply(Object& object,
+                             arguments_t<Function, Context, Binding>&& arguments) {
+  return detail::try_apply_binding<Binding, Context>(std::addressof(object),
+                                                     detail::no_context{}, arguments);
 }
 
 /// Calls member `Function` on `object` with `context` and `arguments`, returning a
@@ -309,11 +333,33 @@ template <typename Toolbox, typename Context = void,
   return describe<Toolbox, SchemaMode::standard, Context, Tools>();
 }
 
-/// Move-only registry of uniquely named BoundTools with O(log N) lookup and dispatch.
+namespace detail {
+
+[[nodiscard]] constexpr std::uint32_t
+tool_name_hash(const std::string_view name) noexcept {
+  std::uint64_t hash = 14695981039346656037ULL;
+  for (const char byte : name) {
+    hash ^= static_cast<unsigned char>(byte);
+    hash *= 1099511628211ULL;
+  }
+  hash ^= hash >> 33U;
+  return static_cast<std::uint32_t>(hash);
+}
+
+} // namespace detail
+
+/// Move-only registry of uniquely named BoundTools with O(1) lookup and dispatch.
 template <typename Context = void> class ToolSet {
   template <typename Group>
   static constexpr bool is_group = std::same_as<Group, BoundTool<Context>> ||
                                    std::same_as<Group, std::vector<BoundTool<Context>>>;
+
+  static constexpr std::uint32_t empty_slot = ~std::uint32_t{0};
+
+  struct name_slot {
+    std::uint32_t hash{};
+    std::uint32_t index{empty_slot};
+  };
 
 public:
   ToolSet() = default;
@@ -333,12 +379,8 @@ public:
     if (unhandled != set.tools_.end()) {
       return std::unexpected(detail::missing_handler_error(unhandled->name));
     }
-    set.by_name_.resize(set.tools_.size());
-    std::iota(set.by_name_.begin(), set.by_name_.end(), std::size_t{0});
-    std::ranges::sort(set.by_name_, {}, set.name_at());
-    const auto duplicate = std::ranges::adjacent_find(set.by_name_, {}, set.name_at());
-    if (duplicate != set.by_name_.end()) {
-      return std::unexpected(detail::duplicate_tool_error(set.tools_[*duplicate].name));
+    if (const auto duplicate = set.build_index()) {
+      return std::unexpected(detail::duplicate_tool_error(*duplicate));
     }
     return set;
   }
@@ -371,12 +413,30 @@ public:
   /// Looks up a tool by exact name, or returns nullptr.
   [[nodiscard]] const BoundTool<Context>*
   find(const std::string_view name) const noexcept {
-    const auto found = std::ranges::lower_bound(by_name_, name, {}, name_at());
-    if (found == by_name_.end() || tools_[*found].name != name) {
+    if (index_.empty()) {
       return nullptr;
     }
-    return &tools_[*found];
+    const std::uint32_t hash = detail::tool_name_hash(name);
+    const std::size_t mask = index_.size() - 1U;
+    for (std::size_t slot = hash & mask;; slot = (slot + 1U) & mask) {
+      const name_slot entry = index_[slot];
+      if (entry.index == empty_slot) {
+        return nullptr;
+      }
+      if (entry.hash == hash && tools_[entry.index].name == name) {
+        return &tools_[entry.index];
+      }
+    }
   }
+
+  /// True when a tool with exact name `name` is registered.
+  [[nodiscard]] bool contains(const std::string_view name) const noexcept {
+    return find(name) != nullptr;
+  }
+
+  [[nodiscard]] std::size_t size() const noexcept { return tools_.size(); }
+
+  [[nodiscard]] bool empty() const noexcept { return tools_.empty(); }
 
   /// Invokes tool `name` with `arguments`, returning unknown_tool_error() if missing.
   template <std::convertible_to<std::string_view> Text>
@@ -446,11 +506,38 @@ public:
 
   /// Moves out owned tools and resets the set to empty.
   [[nodiscard]] std::vector<BoundTool<Context>> release() noexcept {
-    by_name_.clear();
+    index_.clear();
     return std::exchange(tools_, {});
   }
 
 private:
+  [[nodiscard]] std::optional<std::string_view> build_index() {
+    if (tools_.empty()) {
+      return std::nullopt;
+    }
+    const std::size_t capacity = std::bit_ceil(tools_.size() * 2U);
+    index_.assign(capacity, name_slot{});
+    const std::size_t mask = capacity - 1U;
+    std::optional<std::string_view> duplicate{};
+    for (std::size_t position = 0; position < tools_.size(); ++position) {
+      const std::string_view name = tools_[position].name;
+      const std::uint32_t hash = detail::tool_name_hash(name);
+      for (std::size_t slot = hash & mask;; slot = (slot + 1U) & mask) {
+        if (index_[slot].index == empty_slot) {
+          index_[slot] = {.hash = hash, .index = static_cast<std::uint32_t>(position)};
+          break;
+        }
+        if (index_[slot].hash == hash && tools_[index_[slot].index].name == name) {
+          if (!duplicate || name < *duplicate) {
+            duplicate = name;
+          }
+          break;
+        }
+      }
+    }
+    return duplicate;
+  }
+
   template <typename... Arguments>
   [[nodiscard]] Result<Json> call(const std::string_view name,
                                   Arguments&&... arguments) const {
@@ -467,15 +554,9 @@ private:
     return unknown_tool_error(name, names);
   }
 
-  [[nodiscard]] auto name_at() const noexcept {
-    return [this](const std::size_t position) noexcept -> std::string_view {
-      return tools_[position].name;
-    };
-  }
-
   std::vector<BoundTool<Context>> tools_{};
-  // Indices into tools_ sorted by name (not string_views, so the index survives moves).
-  std::vector<std::size_t> by_name_{};
+  // Open-addressed table of indices into tools_ (survives moves with zero fixups).
+  std::vector<name_slot> index_{};
 };
 
 } // namespace schemacpp
