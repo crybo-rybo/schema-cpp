@@ -73,12 +73,17 @@ consteval std::meta::info constrained_type(const std::meta::info member) {
   return kind_of(type) == value_kind::optional ? owned_type(element_of(type)) : type;
 }
 
-// Checked constraints in declaration order (pattern is schema-only).
+// Pattern is schema-only.
+consteval bool is_checked_constraint(const std::meta::info annotation) {
+  return is_constraint(annotation) && !annotation_matches(annotation, ^^pattern);
+}
+
+// Checked constraints in declaration order.
 consteval std::vector<std::meta::info>
 checked_constraints_of(const std::meta::info member) {
   std::vector<std::meta::info> constraints{};
   for (const auto annotation : std::meta::annotations_of(member)) {
-    if (is_constraint(annotation) && !annotation_matches(annotation, ^^pattern)) {
+    if (is_checked_constraint(annotation)) {
       constraints.push_back(annotation);
     }
   }

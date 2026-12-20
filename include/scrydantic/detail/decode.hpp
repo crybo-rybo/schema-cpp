@@ -198,10 +198,18 @@ template <std::meta::info Entity, typename Value>
   return true;
 }
 
-template <std::meta::info Member>
-inline constexpr bool checks_input_v =
-    normalizer_v<Member> != std::meta::info{} ||
-    !checked_constraints_v<Member>.empty() || !validators_v<Member>.empty();
+// Members with no decode-time checks share one reader per value type.
+// Naming the member in that instantiation needlessly duplicates it on wide models.
+consteval std::meta::info input_checks(const std::meta::info member) {
+  for (const auto annotation : std::meta::annotations_of(member)) {
+    if (annotation_matches(annotation, ^^check_t) ||
+        annotation_matches(annotation, ^^normalize_t) ||
+        is_checked_constraint(annotation)) {
+      return member;
+    }
+  }
+  return {};
+}
 
 template <std::meta::info Member, typename Value>
 [[nodiscard]] bool accepts_decoded_member(Value& value, json_node view,
@@ -374,9 +382,11 @@ template <std::meta::info Member, typename Value>
 [[nodiscard]] decode_result<Value> read_field_value(json_node view,
                                                     const decode_cursor& here) {
   constexpr auto limits = [] consteval {
-    for (const auto constraint : checked_constraints_v<Member>) {
-      if (annotation_matches(constraint, ^^properties)) {
-        return checked_size_of(constraint);
+    if constexpr (Member != std::meta::info{}) {
+      for (const auto constraint : checked_constraints_v<Member>) {
+        if (annotation_matches(constraint, ^^properties)) {
+          return checked_size_of(constraint);
+        }
       }
     }
     return checked_size{.max = std::numeric_limits<std::size_t>::max()};
@@ -399,7 +409,7 @@ template <std::meta::info Member, typename Value, typename Target>
                                      const decode_cursor& here) {
   // Write owning text directly only when no later check can reject it.
   // A recoverable field must retain its initializer on every failure path.
-  constexpr bool checked = checks_input_v<Member>;
+  constexpr bool checked = Member != std::meta::info{};
   if constexpr (std::same_as<Target, Value> && !checked) {
     if constexpr (std::same_as<Value, std::string>) {
       if (const auto text = found.string()) {
@@ -433,15 +443,16 @@ read_member(Owner& object, const json_node found, const decode_cursor& parent,
   using Value = std::remove_cv_t<typename[:value_type_of(Member):]>;
   const decode_cursor here = parent.member(key);
   if (found) {
+    constexpr auto checks = input_checks(Member);
     if constexpr (field.default_on_error) {
       const auto outcome = here.try_member([&] {
-        return read_member_value<Member, Value>(object.[:Member:], found, here);
+        return read_member_value<checks, Value>(object.[:Member:], found, here);
       });
       if (outcome != decode_cursor::attempt::fallback) {
         return outcome == decode_cursor::attempt::accepted;
       }
     } else {
-      return read_member_value<Member, Value>(object.[:Member:], found, here);
+      return read_member_value<checks, Value>(object.[:Member:], found, here);
     }
   }
   // A failed recoverable read and an omitted key use the same fallback.
@@ -583,7 +594,7 @@ template <typename Type>
   if (!decoded) {
     return decode_failed<Type>();
   }
-  if constexpr (checks_input_v<member>) {
+  if constexpr (input_checks(member) != std::meta::info{}) {
     if (!accepts_decoded_member<member>(*decoded, view, here)) {
       return decode_failed<Type>();
     }
