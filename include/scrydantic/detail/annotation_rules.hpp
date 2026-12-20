@@ -72,6 +72,7 @@ inline constexpr annotation_rule annotation_rules[]{
     {^^items, field_targets},
     {^^properties, field_targets},
     {^^pattern, field_targets},
+    {^^normalize_t, field_targets | class_targets},
     {^^check_t, field_targets | class_targets},
     {^^tool, on_tool},
     {^^validator_t, on_validator},

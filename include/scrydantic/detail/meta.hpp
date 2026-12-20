@@ -870,6 +870,10 @@ private:
     if (annotations.has<^^alias>()) {
       return at_path(here, "a flattened member has no input key for scrydantic::alias");
     }
+    if (annotations.has<^^normalize_t>()) {
+      return at_path(
+          here, "place scrydantic::normalize on the flattened class or its fields");
+    }
     if (annotations.has<^^name>() || annotations.has<^^description>() ||
         annotations.has<^^check_t>()) {
       return at_path(here, "carries scrydantic::flatten together with "

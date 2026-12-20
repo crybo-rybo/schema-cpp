@@ -161,6 +161,7 @@ add_executable(
   codec/map_tests.cpp
   codec/member_validator_tests.cpp
   codec/model_contract_tests.cpp
+  codec/normalization_tests.cpp
   codec/number_spelling_tests.cpp
   codec/patch_tests.cpp
   codec/reflection_lookup_tests.cpp

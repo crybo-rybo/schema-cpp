@@ -676,6 +676,52 @@ consteval bool is_null_pointer(const std::meta::info pointer) {
                         std::meta::substitute(variable, {std::meta::type_of(pointer)}));
 }
 
+consteval std::meta::info
+normalizer_of(const std::vector<std::meta::info>& annotations) {
+  for (const auto annotation : annotations) {
+    if (annotation_matches(annotation, ^^normalize_t)) {
+      return std::meta::template_arguments_of(std::meta::type_of(annotation))[0];
+    }
+  }
+  return {};
+}
+
+template <std::meta::info Entity>
+inline constexpr auto normalizer_v = normalizer_of(std::meta::annotations_of(Entity));
+
+template <typename T, typename Result> using normalizer_function = Result(T&);
+template <typename T, typename Result>
+using noexcept_normalizer_function = Result(T&) noexcept;
+
+consteval std::string normalizer_problem(const annotation_set& annotations,
+                                         const std::meta::info type) {
+  if (annotations.duplicate<^^normalize_t>()) {
+    return "has more than one scrydantic::normalize annotation";
+  }
+  const auto normalizer = normalizer_of(annotations.values);
+  const auto pointer = std::meta::type_of(normalizer);
+  if (!std::meta::is_pointer_type(pointer) ||
+      !std::meta::is_function_type(std::meta::remove_pointer(pointer))) {
+    return "scrydantic::normalize requires a pointer to a function";
+  }
+  if (is_null_pointer(normalizer)) {
+    return "carries a scrydantic::normalize of a null function pointer";
+  }
+  const auto function = std::meta::dealias(std::meta::remove_pointer(pointer));
+  for (const auto alias : {(^^normalizer_function), (^^noexcept_normalizer_function)}) {
+    for (const auto result : {(^^void), (^^Status)}) {
+      if (function ==
+          std::meta::dealias(std::meta::substitute(alias, {type, result}))) {
+        return {};
+      }
+    }
+  }
+  return "carries scrydantic::normalize with an invalid signature; a normalizer here "
+         "takes " +
+         display(std::meta::add_lvalue_reference(type)) +
+         " and returns void or scrydantic::Status";
+}
+
 consteval std::string validator_problem(const std::meta::info validator,
                                         const std::meta::info type) {
   const auto pointer = std::meta::type_of(validator);
@@ -699,6 +745,11 @@ consteval std::string validator_problem(const std::meta::info validator,
 
 consteval std::string validators_problem(const annotation_set& annotations,
                                          const std::meta::info type) {
+  if (annotations.has<^^normalize_t>()) {
+    if (auto text = normalizer_problem(annotations, type); !text.empty()) {
+      return text;
+    }
+  }
   const auto validators = validators_of(annotations.values);
   for (const auto validator : validators) {
     if (auto text = validator_problem(validator, type); !text.empty()) {

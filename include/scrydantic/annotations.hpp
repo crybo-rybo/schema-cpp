@@ -338,6 +338,12 @@ template <std::size_t Size> struct pattern : detail::fixed_text<Size> {
 
 template <std::size_t Size> pattern(const char (&value)[Size]) -> pattern<Size>;
 
+template <auto Normalizer> struct normalize_t {};
+
+/// Mutates a supplied value during decoding, before its checks. The function
+/// takes T& and returns void or Status. Omitted fields retain their defaults.
+template <auto Normalizer> inline constexpr normalize_t<Normalizer> normalize{};
+
 template <auto Validator> struct check_t {};
 
 /// Attaches a validator function (`Status(const T&)`) checked on decode and validate(),

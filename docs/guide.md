@@ -291,6 +291,7 @@ Annotation text used in schemas and tool descriptions must be valid UTF-8.
 | `transparent` | single-member class | Serializes, decodes, validates, and generates schemas for a single-member struct as its sole member directly, with no enclosing JSON object. |
 | `tool{"..."}` | function | Makes the function a tool, with this description. |
 | `range`, `multiple_of`, `length`, `items`, `properties`, `pattern` | member | Constraints. See [Constraints and validators](#constraints-and-validators). |
+| `normalize<&fn>` | member, class, tool parameter | Transforms a supplied value during decoding, before its checks. |
 | `check<&fn>` | member, class | Runs a validator after decoding, and in `validate`. |
 | `validator` | member function | Marks a public `const` (or `static` / `this const Class&`) member function as a class validator, with no forward declaration needed. |
 
@@ -1267,8 +1268,8 @@ Like `ignore_unknown` and `DecodeOptions`, `default_on_error` does not change
 **Checking defaults at runtime.** A model initializer might call a function,
 or a validator might depend on a value known only at runtime. With
 `validate_defaults`, a missing or recovered member goes through typed
-validation before the enclosing class checks run. A successfully supplied
-value goes through its usual checks just once.
+validation before the enclosing class checks run. Enabling this option
+does not repeat checks on supplied values.
 
 ```cpp
 const scrydantic::DecodeOptions checked{.validate_defaults = true};
@@ -1326,6 +1327,47 @@ If you rely on a pattern, check it in a validator too.
 A constraint that cannot hold does not compile: `range{.min = -1}` on an
 unsigned member, `range{.max = 0.1}` on a `float` (write `0.1f`), or
 `multiple_of{0.1}`, since no `double` is exactly one tenth.
+
+**Normalizing input.** Put `normalize<&fn>` on a member to transform its
+supplied value before constraints and `check`. For example, this name must
+have at least one character left after trimming spaces.
+
+```cpp
+inline void trim(std::string& text) {
+  text.erase(0, text.find_first_not_of(' '));
+  text.erase(text.find_last_not_of(' ') + 1);
+}
+
+struct Person {
+  [[= scrydantic::normalize<&trim>, = scrydantic::length{.min = 1}]]
+  std::string name;
+};
+```
+
+Use one function per declaration. It takes `T&` and returns `void` or
+`Status`. Return `scrydantic::fail(model_text, host_text)` for a
+`failed_check` issue at the current path. A recoverable field keeps its
+original initializer on rejection, including when the function has already
+changed the temporary value. Keep external side effects out of normalizers.
+
+- Members and tool parameters receive the decoded value inside `std::optional`
+  and `std::indirect`. A missing key or empty optional skips the function.
+  A patch normalizes supplied replacements. Applying it never normalizes
+  the destination. Input limits such as fixed array capacity and a map's
+  `properties` maximum still apply before reading the elements. The
+  normalized value must satisfy the declared bounds too.
+- A class normalizer runs after its members have decoded successfully,
+  before class `check` functions and `validator` methods. A transparent
+  wrapper follows the same order. For `flatten`, annotate the nested class
+  or its individual fields.
+- A function can change a whole object or collection. Scrydantic rechecks
+  its nested values, including defaults, after such a change. Nested
+  validators may therefore run twice. A normalized float that changes is
+  checked at its new value. An unchanged float retains the original
+  pre-rounding checks.
+
+Normalization leaves the schema unchanged. `validate`, `encode` and the
+checked encoders use the value you supply without normalizing it.
 
 A validator is a function that takes `const T&` and returns a `Status`.
 `check<&fn>` runs it on a member after the member decodes and meets its
@@ -1390,11 +1432,10 @@ status.error().message;
 ```
 
 `validate` goes through everything decoding goes through: optionals, vectors,
-arrays, maps, variants, nested and flattened members. It differs from decoding
-in two ways. It checks every member, including one that still holds its
-default, which decoding checks only with `validate_defaults`. And
-it checks a `float` or a `double` once, as the value it is, where decoding also
-checks the number as its text spelled it.
+arrays, maps, variants, nested and flattened members. It skips normalizers
+and checks every member, including one that still holds its default.
+It checks a `float` or a `double` once, as the value it is. Decoding also
+checks the number as its text spelled it unless a normalizer changes it.
 
 `validate` reports constraints and validators only. It does not check
 `pattern`, as decoding does not. It leaves to `encode` what `encode` refuses,
@@ -1618,7 +1659,7 @@ argument object.
 
 A parameter in a list takes the annotations that a member takes, and they mean
 the same there: `description`, `name`, `title`, `format`, `deprecated`,
-`keyword`, `keyword_string`, the constraints, `check`, and `skip_null` on a
+`keyword`, `keyword_string`, the constraints, `normalize`, `check`, and `skip_null` on a
 `std::optional` parameter. A parameter with a default argument is optional. The
 input may leave it out, and the call then uses the function's own default:
 

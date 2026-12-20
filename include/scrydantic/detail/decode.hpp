@@ -186,9 +186,46 @@ template <typename Enum>
                        std::string{enumerator_names(^^Enum)});
 }
 
+template <std::meta::info Entity, typename Value>
+[[nodiscard]] bool normalize_value(Value& value, const decode_cursor& here) {
+  constexpr auto fn = normalizer_v<Entity>;
+  if constexpr (std::is_void_v<decltype([:fn:](value))>) {
+    [:fn:](value);
+  } else if (const Status status = [:fn:](value); !status) {
+    here.reject(status.error());
+    return false;
+  }
+  return true;
+}
+
+template <std::meta::info Member>
+inline constexpr bool checks_input_v =
+    normalizer_v<Member> != std::meta::info{} ||
+    !checked_constraints_v<Member>.empty() || !validators_v<Member>.empty();
+
 template <std::meta::info Member, typename Value>
-[[nodiscard]] bool accepts_decoded_member(const Value& value, json_node view,
+[[nodiscard]] bool accepts_decoded_member(Value& value, json_node view,
                                           const decode_cursor& here) {
+  if constexpr (normalizer_v<Member> != std::meta::info{}) {
+    if constexpr (kind_of(^^Value) == value_kind::optional) {
+      return !value || accepts_decoded_member<Member>(*value, view, here);
+    } else if constexpr (kind_of(^^Value) == value_kind::indirect) {
+      return accepts_decoded_member<Member>(*value, view, here);
+    } else if constexpr (std::floating_point<Value>) {
+      const Value before = value;
+      if (!normalize_value<Member>(value, here)) {
+        return false;
+      }
+      if (value != before) {
+        return accepts_member<Member>(value, no_json{}, here);
+      }
+      // An unchanged float must still satisfy constraints before rounding.
+    } else {
+      return normalize_value<Member>(value, here) &&
+             validate_value(value, here, here.depth()) &&
+             accepts_member<Member>(value, no_json{}, here);
+    }
+  }
   if constexpr (kind_of(constrained_type(Member)) == value_kind::floating &&
                 !checked_constraints_v<Member>.empty()) {
     // A successful read_float from a string has just populated this slot.
@@ -362,8 +399,7 @@ template <std::meta::info Member, typename Value, typename Target>
                                      const decode_cursor& here) {
   // Write owning text directly only when no later check can reject it.
   // A recoverable field must retain its initializer on every failure path.
-  constexpr bool checked =
-      !checked_constraints_v<Member>.empty() || !validators_v<Member>.empty();
+  constexpr bool checked = checks_input_v<Member>;
   if constexpr (std::same_as<Target, Value> && !checked) {
     if constexpr (std::same_as<Value, std::string>) {
       if (const auto text = found.string()) {
@@ -470,6 +506,18 @@ template <typename Root, std::meta::info Member>
   return true;
 }
 
+// A class normalizer can change any field. Check the resulting members, including
+// defaults, before class validators. This extra pass is opt-in and never normalizes.
+template <typename Type>
+[[nodiscard]] bool finish_class(Type& value, const decode_cursor& here) {
+  if constexpr (normalizer_v<^^Type> != std::meta::info{}) {
+    return normalize_value<^^Type>(value, here) &&
+           validate_value(value, here, here.depth());
+  } else {
+    return passes_checks<^^Type>(value, here);
+  }
+}
+
 // Intentionally duplicates read_object()'s loop: sharing it degrades GCC 16 codegen for
 // non-flattening classes.
 template <typename Root, typename Flattened>
@@ -491,7 +539,7 @@ template <typename Root, typename Flattened>
       valid = false;
     }
   }
-  return valid && passes_checks<^^Flattened>(object, here);
+  return valid && finish_class(object, here);
 }
 
 template <typename Type, bool Tagged>
@@ -523,7 +571,7 @@ template <typename Type, bool Tagged>
       valid = false;
     }
   }
-  return valid && passes_checks<^^Type>(object, here);
+  return valid && finish_class(object, here);
 }
 
 template <typename Type>
@@ -535,15 +583,14 @@ template <typename Type>
   if (!decoded) {
     return decode_failed<Type>();
   }
-  if constexpr (!checked_constraints_v<member>.empty() ||
-                !validators_v<member>.empty()) {
+  if constexpr (checks_input_v<member>) {
     if (!accepts_decoded_member<member>(*decoded, view, here)) {
       return decode_failed<Type>();
     }
   }
   Type value = Type();
   value.[:member:] = std::move(*decoded);
-  if (!passes_checks<^^Type>(value, here)) {
+  if (!finish_class(value, here)) {
     return decode_failed<Type>();
   }
   return value;
