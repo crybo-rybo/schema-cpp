@@ -1,18 +1,18 @@
-# Lists reflected tools and serves calls to them by name, using only the
-# installed package's headers. It reports through its exit code, so it runs
-# under ctest when the tests are built.
-add_executable(scrydantic_tool_host_example tool_host.cpp)
-target_link_libraries(
-  scrydantic_tool_host_example
-  PRIVATE scrydantic::scrydantic scrydantic_project_options
-)
-if(SCRYDANTIC_BUILD_TESTS)
-  add_test(
-    NAME scrydantic.example.tool-host
-    COMMAND scrydantic_tool_host_example
+# Build each example like a package consumer. Examples signal failure through
+# their exit codes so the documented commands double as regression tests.
+function(scrydantic_example NAME)
+  set(TARGET_NAME "scrydantic_${NAME}_example")
+  add_executable("${TARGET_NAME}" "${NAME}.cpp")
+  target_link_libraries(
+    "${TARGET_NAME}"
+    PRIVATE scrydantic::scrydantic scrydantic_project_options
   )
-  set_tests_properties(
-    scrydantic.example.tool-host
-    PROPERTIES LABELS example
-  )
-endif()
+  if(SCRYDANTIC_BUILD_TESTS)
+    string(REPLACE "_" "-" TEST_NAME "${NAME}")
+    add_test(NAME "scrydantic.example.${TEST_NAME}" COMMAND "${TARGET_NAME}")
+    set_tests_properties("scrydantic.example.${TEST_NAME}" PROPERTIES LABELS example)
+  endif()
+endfunction()
+
+scrydantic_example(configuration)
+scrydantic_example(tool_host)

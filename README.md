@@ -8,6 +8,37 @@ it becomes a tool that a model, or any other JSON client, can call.
 There is no code generator, no macros, and no dependency beyond the standard
 library.
 
+## Start with a model
+
+The [configuration example](examples/configuration.cpp) reads a host, a port,
+a nullable timeout and an optional label. Run it from the repository root
+with GCC 16.2 or newer and CMake 3.30 or newer.
+
+```sh
+cmake -S . -B build/start -G Ninja -DSCRYDANTIC_BUILD_TESTS=OFF
+cmake --build build/start --target scrydantic_configuration_example
+build/start/examples/scrydantic_configuration_example
+```
+
+An initializer lets the input omit a key. The type determines whether its
+value may be null.
+
+| Declaration | Missing key | JSON `null` | Encoded key |
+|---|---|---|---|
+| `int n;` | error | error | always |
+| `int n{1};` | use 1 | error | always |
+| `std::optional<int> n;` | error | empty | always, null when empty |
+| `std::optional<int> n{};` | empty | empty | always, null when empty |
+| `[[= scrydantic::skip_null]] std::optional<int> n;` | empty | empty | omitted when empty |
+
+By default, `decode` trusts omitted defaults and reports up to 64 input
+issues with paths. The example prints errors at `$.port` and `$.timeout`.
+Use `validate` to check constraints and validators on a complete C++ value,
+including its defaults. `encode` checks JSON representability and writes
+the value. `pattern` and `format` describe the schema only.
+
+## Variants and tools
+
 ```cpp
 #include <scrydantic/scrydantic.hpp>
 
