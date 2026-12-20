@@ -153,10 +153,18 @@ Result<JsonView> JsonView::parse(const Json& json, const JsonParseOptions option
 JsonKind JsonRef::kind() const noexcept { return node(value_).kind(); }
 
 bool JsonRef::empty() const noexcept {
-  if (const auto text = string()) {
-    return text->empty();
+  const Value& target = node(value_);
+  switch (target.kind()) {
+  case JsonKind::null:
+    return true;
+  case JsonKind::string:
+    return target.string().value_or(std::string_view{}).empty();
+  case JsonKind::array:
+  case JsonKind::object:
+    return target.size() == 0;
+  default:
+    return false;
   }
-  return is_null() || ((is_object() || is_array()) && size() == 0);
 }
 
 std::optional<bool> JsonRef::boolean() const noexcept { return node(value_).boolean(); }
@@ -207,7 +215,7 @@ std::optional<JsonRef> JsonRef::find(const std::string_view name) const noexcept
 }
 
 std::optional<JsonRef> JsonRef::at_pointer(std::string_view pointer) const {
-  auto current = *this;
+  const Value* current = &node(value_);
   std::string storage;
   while (!pointer.empty()) {
     if (pointer.front() != '/') {
@@ -216,19 +224,25 @@ std::optional<JsonRef> JsonRef::at_pointer(std::string_view pointer) const {
     pointer.remove_prefix(1);
     const auto token = pointer.substr(0, pointer.find('/'));
     pointer.remove_prefix(token.size());
-    const auto next =
-        current.is_array()
-            ? pointer_index(token).and_then(
-                  [current](const auto index) { return current.at(index); })
-            : pointer_key(token, storage).and_then([current](const auto name) {
-                return current.find(name);
-              });
-    if (!next) {
-      return std::nullopt;
+    if (current->kind() == JsonKind::array) {
+      const auto index = pointer_index(token);
+      const auto items = current->elements();
+      if (!index || *index >= items.size()) {
+        return std::nullopt;
+      }
+      current = &items[*index];
+    } else {
+      const auto name = pointer_key(token, storage);
+      if (!name) {
+        return std::nullopt;
+      }
+      current = current->find(*name);
+      if (current == nullptr) {
+        return std::nullopt;
+      }
     }
-    current = *next;
   }
-  return current;
+  return JsonRef{current};
 }
 
 std::optional<JsonView>

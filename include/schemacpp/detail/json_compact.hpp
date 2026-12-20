@@ -1,8 +1,10 @@
 #pragma once
 
 #include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <iterator>
 #include <optional>
 #include <schemacpp/detail/json_number.hpp>
@@ -116,9 +118,25 @@ struct compact_json_reader {
   }
 
   constexpr void skip_whitespace() noexcept {
-    while (peek() == ' ' || peek() == '\t' || peek() == '\n' || peek() == '\r') {
+    while (position < text.size()) {
+      const char character = text[position];
+      if (static_cast<unsigned char>(character) > 0x20U) {
+        return;
+      }
+      if (character != ' ' && character != '\t' && character != '\n' &&
+          character != '\r') {
+        return;
+      }
       ++position;
     }
+  }
+
+  constexpr bool advance_if(const char character) noexcept {
+    if (peek() != character) {
+      return false;
+    }
+    ++position;
+    return true;
   }
 
   constexpr bool read_word(const std::string_view word) {
@@ -130,38 +148,43 @@ struct compact_json_reader {
     return true;
   }
 
-  constexpr bool read_digits() {
+  constexpr bool skip_digits() noexcept {
     if (!is_json_digit(peek())) {
       return false;
     }
     while (is_json_digit(peek())) {
-      take();
+      ++position;
     }
     return true;
   }
 
   constexpr bool read_number() {
     const auto begin = position;
-    take_if('-');
+    advance_if('-');
     // Leading zero must stand alone.
-    if (!take_if('0') && !read_digits()) {
+    if (!advance_if('0') && !skip_digits()) {
       return false;
     }
-    if (take_if('.') && !read_digits()) {
+    if (advance_if('.') && !skip_digits()) {
       return false;
     }
-    if (take_if('e') || take_if('E')) {
-      if (!take_if('+')) {
-        take_if('-');
+    if (advance_if('e') || advance_if('E')) {
+      if (!advance_if('+')) {
+        advance_if('-');
       }
-      if (!read_digits()) {
+      if (!skip_digits()) {
         return false;
       }
     }
-    return rounds_to_finite_double(text.substr(begin, position - begin));
+    const auto token = text.substr(begin, position - begin);
+    if (!rounds_to_finite_double(token)) {
+      return false;
+    }
+    output.append(token);
+    return true;
   }
 
-  constexpr bool read_code_unit(unsigned& unit) {
+  constexpr bool skip_code_unit(unsigned& unit) noexcept {
     unit = 0;
     for (int digit = 0; digit < 4; ++digit) {
       const char character = peek();
@@ -174,47 +197,73 @@ struct compact_json_reader {
       } else {
         return false;
       }
-      take();
+      ++position;
     }
     return true;
   }
 
   // Surrogate escapes require high (\uD800..\uDBFF) followed by low (\uDC00..\uDFFF).
-  constexpr bool read_escape() {
-    if (!take_if('u')) {
+  constexpr bool skip_escape() noexcept {
+    if (!advance_if('u')) {
       constexpr std::string_view short_escapes = "\"\\/bfnrt";
       if (!short_escapes.contains(peek())) {
         return false;
       }
-      take();
+      ++position;
       return true;
     }
     unsigned unit{};
-    if (!read_code_unit(unit) || (unit >= 0xDC00U && unit <= 0xDFFFU)) {
+    if (!skip_code_unit(unit) || (unit >= 0xDC00U && unit <= 0xDFFFU)) {
       return false;
     }
     if (unit < 0xD800U || unit > 0xDBFFU) {
       return true;
     }
     unsigned low{};
-    return take_if('\\') && take_if('u') && read_code_unit(low) && low >= 0xDC00U &&
-           low <= 0xDFFFU;
+    return advance_if('\\') && advance_if('u') && skip_code_unit(low) &&
+           low >= 0xDC00U && low <= 0xDFFFU;
   }
 
   constexpr bool read_string() {
-    if (!take_if('"')) {
+    const auto begin = position;
+    if (!advance_if('"')) {
       return false;
     }
     while (true) {
+      if !consteval {
+        while (text.size() - position >= 8U) {
+          std::uint64_t word = 0;
+          std::memcpy(&word, text.data() + position, sizeof(word));
+          constexpr std::uint64_t ones = 0x0101010101010101ULL;
+          constexpr std::uint64_t highs = 0x8080808080808080ULL;
+          const std::uint64_t below = (word - (ones * 0x20U)) & ~word & highs;
+          const std::uint64_t qx = word ^ (ones * static_cast<unsigned char>('"'));
+          const std::uint64_t bx = word ^ (ones * static_cast<unsigned char>('\\'));
+          const std::uint64_t eq_q = (qx - ones) & ~qx & highs;
+          const std::uint64_t eq_b = (bx - ones) & ~bx & highs;
+          const std::uint64_t mask = below | eq_q | eq_b;
+          if (mask == 0U) {
+            position += 8U;
+            continue;
+          }
+          if constexpr (std::endian::native == std::endian::little) {
+            position += static_cast<std::size_t>(std::countr_zero(mask)) >> 3U;
+          } else {
+            position += static_cast<std::size_t>(std::countl_zero(mask)) >> 3U;
+          }
+          break;
+        }
+      }
       const char character = peek();
       if (static_cast<unsigned char>(character) < 0x20U) {
         return false;
       }
-      take();
+      ++position;
       if (character == '"') {
+        output.append(text.substr(begin, position - begin));
         return true;
       }
-      if (character == '\\' && !read_escape()) {
+      if (character == '\\' && !skip_escape()) {
         return false;
       }
     }

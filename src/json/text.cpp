@@ -31,8 +31,12 @@ json_validity check_json(const std::string_view input,
   return json::check(input, depth);
 }
 
-json_validity append_canonical_json(std::string& output, const std::string_view text,
-                                    const std::size_t depth) {
+namespace {
+
+// Out-of-line slow path keeps json_input's stack buffer off the canonical fast path.
+[[gnu::noinline]] json_validity append_canonical_json_slow(std::string& output,
+                                                           const std::string_view text,
+                                                           const std::size_t depth) {
   // Unescaped strings and keys borrow text until the writer finishes.
   json_input input;
   const auto document = input.parse(text);
@@ -48,6 +52,17 @@ json_validity append_canonical_json(std::string& output, const std::string_view 
     return validity;
   }
   return document->append_canonical(output, depth);
+}
+
+} // namespace
+
+json_validity append_canonical_json(std::string& output, const std::string_view text,
+                                    const std::size_t depth) {
+  if (json::is_canonical(text, depth)) [[likely]] {
+    output.append(text);
+    return json_validity::valid;
+  }
+  return append_canonical_json_slow(output, text, depth);
 }
 
 json_validity json_node::append_canonical(std::string& output,

@@ -137,6 +137,10 @@ using Validity = json_validity;
 // Like diagnose(text, depth), distinguishing too_deep from other rejections.
 [[nodiscard]] Validity check(std::string_view text, std::size_t depth = 0) noexcept;
 
+// Zero-allocation check: true only when `text` is valid JSON under `depth` open
+// containers whose canonical spelling is byte-for-byte identical to `text`.
+[[nodiscard]] bool is_canonical(std::string_view text, std::size_t depth = 0) noexcept;
+
 // Max container nesting depth of `value` (0 for scalars, <= max_depth).
 [[nodiscard]] std::size_t nesting(const Value& value) noexcept;
 
