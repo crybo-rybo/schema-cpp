@@ -446,6 +446,7 @@ TEST_CASE("a patch distinguishes omission, replacement and explicit null") {
   CHECK_FALSE(patch->from);
   REQUIRE(patch->passengers.has_value());
   CHECK_FALSE(*patch->passengers);
+  CHECK(validate(*patch));
   CHECK(scrydantic::encode(*patch)->text == R"({"passengers":null})");
   REQUIRE(scrydantic::apply_patch(trip, *patch));
   CHECK_FALSE(trip.passengers);
@@ -455,6 +456,7 @@ TEST_CASE("a patch distinguishes omission, replacement and explicit null") {
   CHECK_FALSE(scrydantic::decode<Update>(R"({"passengers":3})"));
   CHECK_FALSE(scrydantic::decode<Update>(R"({"typo":2})"));
   patch->passengers = 3;
+  CHECK_FALSE(validate(*patch));
   CHECK_FALSE(scrydantic::apply_patch(trip, *patch));
   CHECK_FALSE(trip.passengers);
   patch->passengers = 6;

@@ -138,7 +138,7 @@ template <typename Type> [[nodiscard]] Status validate(const Type& value) {
   if constexpr (!problem.empty()) {
     return {};
   } else {
-    return detail::validate<std::remove_cvref_t<Type>>(value);
+    return detail::validate_root<std::remove_cvref_t<Type>>(value);
   }
 }
 
@@ -151,7 +151,7 @@ template <typename Type>
   if constexpr (detail::has_checks_v<Type>) {
     Type candidate = value;
     detail::replace_members(candidate, changes);
-    if (auto status = detail::validate(candidate); !status) {
+    if (auto status = detail::validate_root(candidate); !status) {
       return status;
     }
     value = std::move(candidate);

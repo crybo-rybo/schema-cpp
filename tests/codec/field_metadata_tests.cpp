@@ -813,6 +813,8 @@ TEST_CASE("a function's parameters are listed from its argument object") {
   // The flags say what a call may leave out.
   auto arguments = scrydantic::decode<PlanArguments>(R"({"city":"Oslo"})");
   REQUIRE(arguments);
+  using scrydantic::validate;
+  CHECK(validate(*arguments));
   CHECK(scrydantic::apply<^^plan>(std::move(*arguments)) == "Oslo:1");
   CHECK_FALSE(scrydantic::decode<PlanArguments>(R"({"days":3})"));
 }
