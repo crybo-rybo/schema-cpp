@@ -357,7 +357,9 @@ scrydantic::encode_verbatim(record)->text;
 
 Use `std::map<std::string, T>`, `std::flat_map<std::string, T>` or
 `std::unordered_map<std::string, T>`.
-The schema uses the schema of `T` for `additionalProperties`. With
+The schema uses the schema of `T` for `additionalProperties`. If the declared
+fields have input aliases, `propertyNames` excludes them, as a closed object
+would, since an alias names a field rather than an extension. With
 `scrydantic::Json` that allows any JSON value, and `encode_verbatim` keeps the
 original spelling of each captured value. With a typed model, decoding and
 `validate` report its errors at the extension key, such as `$.quota.limit`.

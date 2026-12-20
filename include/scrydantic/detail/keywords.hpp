@@ -112,13 +112,15 @@ consteval std::string_view extra_annotation_key(const std::meta::info annotation
 
 // Earlier models use uniqueItems as a schema-only keyword on vectors, and
 // minProperties or maxProperties on classes. Reserve these keywords only where
-// the codec supplies them itself: on sets, tuples and maps.
+// the codec supplies them itself: on sets, tuples and maps, and propertyNames
+// on a class with an extra map, which uses it to exclude input aliases.
 consteval bool generated_shape_keyword(const std::meta::info entity,
                                        const std::string_view key) {
   const bool unique = key == "uniqueItems";
   const bool positions = key == "prefixItems";
   const bool count = key == "minProperties" || key == "maxProperties";
-  if (!unique && !positions && !count) {
+  const bool names = key == "propertyNames";
+  if (!unique && !positions && !count && !names) {
     return false;
   }
   const auto declared = std::meta::is_type(entity) ? entity : value_type_of(entity);
@@ -128,6 +130,10 @@ consteval bool generated_shape_keyword(const std::meta::info entity,
   }
   if (unique) {
     return sequence_kind_of(type) == sequence_kind::set;
+  }
+  if (names) {
+    return kind_of(type) == value_kind::aggregate &&
+           extra_field_of(type).member != std::meta::info{};
   }
   return kind_of(type) == (positions ? value_kind::tuple : value_kind::map);
 }

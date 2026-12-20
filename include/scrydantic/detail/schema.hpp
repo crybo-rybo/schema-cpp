@@ -348,6 +348,35 @@ consteval std::span<const field_layout> schema_fields_of(const std::meta::info t
   return {fields.data, fields.size};
 }
 
+// An input alias names a declared field, not an extension. Schemas advertise
+// only canonical names, so keep aliases out of additionalProperties as a closed
+// object does. Otherwise a caller could follow the schema and send a canonical
+// name and its alias together, which decoding rejects as a conflict.
+consteval void append_alias_exclusion(schema_keywords& keywords,
+                                      const std::span<const field_layout> fields) {
+  std::vector<std::string_view> aliases{};
+  for (const auto& field : fields) {
+    for (const auto annotation : std::meta::annotations_of(field.member)) {
+      if (annotation_matches(annotation, ^^alias)) {
+        aliases.push_back(annotation_text(annotation));
+      }
+    }
+  }
+  if (aliases.empty()) {
+    return;
+  }
+  std::ranges::sort(aliases);
+  std::string names{R"({"not":{"enum":[)"};
+  for (std::size_t i = 0; i < aliases.size(); ++i) {
+    if (i != 0) {
+      names += ',';
+    }
+    names += string_value(aliases[i]);
+  }
+  names += "]}}";
+  keywords.push_back({.key = "propertyNames", .value = std::move(names)});
+}
+
 consteval void append_object_schema(std::vector<char>& output, const schema_node node,
                                     schema_keywords keywords,
                                     schema_references& references,
@@ -364,6 +393,7 @@ consteval void append_object_schema(std::vector<char>& output, const schema_node
           append_schema(values, mapped_of(std::meta::type_of(member)), {}, {},
                         references);
         }));
+    append_alias_exclusion(keywords, fields);
   } else {
     keywords.push_back({.key = "additionalProperties", .value = "false"});
   }

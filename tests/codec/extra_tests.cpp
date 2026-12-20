@@ -85,8 +85,38 @@ struct[[= scrydantic::ignore_unknown]] Ambiguous {
   [[= scrydantic::flatten]] Limits limits;
 };
 
+// Aliases name a declared field, so the open schema keeps them out of the
+// extension namespace.
+struct Renamed {
+  [[ = scrydantic::alias{"old"}, = scrydantic::alias{"former"} ]] int id;
+  [[= scrydantic::extra]] std::map<std::string, int> rest;
+};
+
+struct[[= scrydantic::keyword{"propertyNames", R"({"maxLength":8})"}]] NamedExtra {
+  [[= scrydantic::extra]] std::map<std::string, int> rest;
+};
+
+struct[[= scrydantic::keyword{"propertyNames", R"({"maxLength":8})"}]] NamedClosed {
+  int id;
+};
+
+[[= scrydantic::tool{"Store a renamed record"}]] inline int store(Renamed record) {
+  return record.id;
+}
+
 template <typename Type>
 concept HasStore = requires(Type value) { value.unknown; };
+
+static_assert(!scrydantic::SupportedValue<NamedExtra>);
+static_assert(scrydantic::SupportedValue<NamedClosed>);
+static_assert(
+    scrydantic::schema_v<Renamed> ==
+    R"({"additionalProperties":{"type":"integer"},"properties":{"id":{"type":"integer"}},"propertyNames":{"not":{"enum":["former","old"]}},"required":["id"],"type":"object"})");
+static_assert(scrydantic::schema_v<Renamed, scrydantic::SchemaMode::compact> ==
+              scrydantic::schema_v<Renamed>);
+static_assert(mentions(scrydantic::schema_v<Event>,
+                       R"("propertyNames":{"not":{"enum":["legacy"]}})"));
+static_assert(!mentions(scrydantic::schema_v<Record>, "propertyNames"));
 
 static_assert(!scrydantic::SupportedValue<BadKey>);
 static_assert(!scrydantic::Decodable<Aliased>);
@@ -192,6 +222,26 @@ TEST_CASE("unknown names merge around tags and skipped nulls without shadowing k
   }
   event.more.emplace("\xff", 4);
   CHECK_FALSE(scrydantic::encode(*parsed));
+}
+
+TEST_CASE("an open schema excludes input aliases from its extension names") {
+  const auto conflict = scrydantic::decode<Renamed>(R"({"id":1,"old":2})");
+  REQUIRE_FALSE(conflict);
+  REQUIRE(conflict.error().issues.size() == 1);
+  CHECK(conflict.error().issues[0].kind == scrydantic::IssueKind::conflicting_member);
+  const auto legacy = scrydantic::decode<Renamed>(R"({"former":3,"x":4})");
+  REQUIRE(legacy);
+  CHECK(legacy->id == 3);
+  CHECK(legacy->rest == std::map<std::string, int>{{"x", 4}});
+
+  const auto tools = scrydantic::bind<^^store>();
+  REQUIRE(tools.size() == 1);
+  CHECK(tools[0].input_schema.text == scrydantic::input_schema_v<Renamed>);
+  CHECK(tools[0].input_schema.text.contains(
+      R"("propertyNames":{"not":{"enum":["former","old"]}})"));
+  const auto rejected = tools[0].invoke(R"({"id":1,"old":2})");
+  REQUIRE_FALSE(rejected);
+  CHECK(rejected.error().stage == scrydantic::ErrorStage::arguments);
 }
 
 TEST_CASE("an extension-only object has no extra layer of JSON nesting") {
