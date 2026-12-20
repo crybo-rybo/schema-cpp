@@ -665,15 +665,19 @@ consteval std::string supplied_order_problem(const std::meta::info function,
 consteval std::string
 parameter_keys_problem(const std::vector<std::meta::info>& values,
                        const std::vector<std::size_t>& positions) {
-  for (std::size_t left = 0; left < values.size(); ++left) {
-    for (std::size_t right = left + 1; right < values.size(); ++right) {
-      const auto key = json_key_of(values[left]);
-      if (key == json_key_of(values[right])) {
-        return "has " + parameter_label(values[left], positions[left]) + " and " +
-               parameter_label(values[right], positions[right]) +
-               ", which both map to the JSON key \"" + owned_text(key) + "\"";
-      }
+  const auto keys = accepted_keys(values, std::identity{});
+  if (const auto conflict =
+          first_duplicate(keys, [](const input_key& entry) { return entry.key; })) {
+    const auto left = keys[conflict.left].slot;
+    const auto right = keys[conflict.right].slot;
+    const auto key = owned_text(keys[conflict.left].key);
+    if (left == right) {
+      return "has " + parameter_label(values[left], positions[left]) +
+             " accepting the JSON key \"" + key + "\" more than once";
     }
+    return "has " + parameter_label(values[left], positions[left]) + " and " +
+           parameter_label(values[right], positions[right]) +
+           ", which both map to the JSON key \"" + key + "\"";
   }
   return {};
 }

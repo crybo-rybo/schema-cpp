@@ -32,6 +32,8 @@ enum class IssueKind : std::uint8_t {
   violated_constraint,
   /// Value rejected by a scrydantic::check or scrydantic::validator.
   failed_check,
+  /// Multiple distinct input keys designate one member.
+  conflicting_member,
 };
 
 /// Path step from root to an issue: object member key or zero-based array index.

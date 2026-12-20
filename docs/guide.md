@@ -126,6 +126,7 @@ Annotation text used in schemas and tool descriptions must be valid UTF-8.
 | `deprecated` | member, class, enum | Marks the schema `"deprecated":true`. Written to the schema only. |
 | `keyword{"key", "json"}`, `keyword_string{"key", "text"}` | member, class, enum | Adds a keyword of your choosing, such as `examples`, to the schema. It is written to the schema only. Decoding does not check it. |
 | `name{"..."}` | member, enumerator, tool | Replaces the member's JSON key, the enumerator's JSON string, or the tool's name. |
+| `alias{"..."}` | member | Accepts a legacy spelling on input. Repeat to accept several names for one field. |
 | `rename_all{rule}` | class, enum | Derives the JSON key of every member, or the JSON string of every enumerator, from its identifier, by `camel_case`, `pascal_case`, `kebab_case`, or `screaming_snake_case`. A `name` still wins. |
 | `tag{"..."}` | class | The class's tag when it is a variant alternative: the value its object carries under `"type"`. |
 | `tag_key{"..."}` | class with a `tag` | Names the key that the tag is carried under, in place of `"type"`. |
@@ -182,9 +183,8 @@ scrydantic::decode<Tool>(
 // $.inputSchema is a required member
 ```
 
-The derived key is the member's key everywhere: in the schema, in encoding and
-decoding, in issue paths, and in `keys_v`. On a scoped enum the same annotation
-derives the enumerators' strings:
+The derived key is the member's canonical key in the schema, encoded JSON and
+`keys_v`. On a scoped enum the same annotation derives the enumerators' strings.
 
 ```cpp
 enum class [[= scrydantic::rename_all{scrydantic::screaming_snake_case}]] Level {
@@ -223,6 +223,32 @@ arguments that a tool's parameter list names are never renamed. Two members
 that end with the same key do not compile, with or without a rule, and neither
 do two rules on one class or enum, or a rule on a member, an enumerator, or a
 tool function.
+
+**Legacy input names.** Add one `alias` per old spelling. The names are
+literal, even on a class with `rename_all`.
+
+```cpp
+struct User {
+  [[= scrydantic::alias{"userName"}, = scrydantic::alias{"login"}]]
+  std::string username;
+};
+
+auto user = scrydantic::decode<User>(R"({"userName":"Ada"})");
+scrydantic::encode(*user)->text; // {"username":"Ada"}
+```
+
+A patch or tool argument accepts the same spellings. A tool parameter that
+becomes a field may carry its own aliases. Schemas advertise the canonical
+name, so new callers send it. Field metadata, visits and output also use just
+that name. Missing fields use the canonical name in diagnostics. For input
+errors and recovery reports the path identifies the spelling that was read.
+
+Supplying two distinct names for the same field is an error even if the
+values agree or the field has `default_on_error`. The decoder reports
+`IssueKind::conflicting_member` at the second spelling in sorted key order,
+independent of the original input order. Repeating the same spelling follows
+the usual duplicate key policy. Aliases must be unique across the expanded
+object, including flattened fields and any variant tag key.
 
 **Enumerators.** An enumerator is written as its identifier, or as its enum's
 `rename_all` spells that, unless it carries a `name`, which gives an enum a

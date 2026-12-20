@@ -166,6 +166,16 @@ template <std::size_t Size> struct name : detail::fixed_text<Size> {
 
 template <std::size_t Size> name(const char (&value)[Size]) -> name<Size>;
 
+/// Accepts a literal legacy key for one member or synthesized tool parameter.
+/// Repeat for multiple spellings. Output and schemas use the canonical key.
+template <std::size_t Size> struct alias : detail::fixed_text<Size> {
+  static_assert(Size > 1, "scrydantic::alias must not be empty");
+
+  using detail::fixed_text<Size>::fixed_text;
+};
+
+template <std::size_t Size> alias(const char (&value)[Size]) -> alias<Size>;
+
 /// Naming convention for scrydantic::rename_all (re-exported into scrydantic::).
 enum class naming_rule : std::uint8_t {
   camel_case,

@@ -653,6 +653,50 @@ consteval std::vector<field_layout> fields_of(const std::meta::info type) {
 template <typename Type>
 inline constexpr auto field_layouts_v = std::define_static_array(fields_of(^^Type));
 
+// Each accepted spelling points to its canonical field. Slots follow the
+// caller's order (declaration order for diagnostics, key order for decoding).
+struct input_key {
+  std::string_view key;
+  std::size_t slot;
+};
+
+consteval std::vector<input_key> accepted_keys(const auto& fields, auto member_of) {
+  std::vector<input_key> keys{};
+  keys.reserve(fields.size());
+  std::size_t slot = 0;
+  for (const auto& field : fields) {
+    const auto member = std::invoke(member_of, field);
+    keys.push_back({json_key_of(member), slot});
+    for (const auto annotation : std::meta::annotations_of(member)) {
+      if (annotation_matches(annotation, ^^alias)) {
+        keys.push_back({annotation_text(annotation), slot});
+      }
+    }
+    ++slot;
+  }
+  return keys;
+}
+
+template <typename Type>
+inline constexpr std::size_t alias_count_v = [] consteval {
+  std::size_t count = 0;
+  for (const auto& field : field_layouts_v<Type>) {
+    count += annotation_count(field.member, ^^alias);
+  }
+  return count;
+}();
+
+// Only instantiated for models with aliases. Ordinary models retain the
+// original key table and pointer-only value slots.
+template <typename Type>
+inline constexpr auto decode_keys_v = [] consteval {
+  constexpr auto fields = field_layouts_v<Type>;
+  std::array<input_key, fields.size() + alias_count_v<Type>> names{};
+  std::ranges::copy(accepted_keys(fields, &field_layout::member), names.begin());
+  std::ranges::sort(names, {}, &input_key::key);
+  return names;
+}();
+
 template <typename Type, std::meta::info Member>
 inline constexpr std::size_t field_position_v = [] {
   std::size_t position = 0;

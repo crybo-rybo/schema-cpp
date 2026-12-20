@@ -86,8 +86,9 @@ consteval std::string annotation_text_problem(const annotation_set& annotations)
         return own_annotation_name(annotation) + " contains invalid UTF-8";
       }
     } else {
-      for (const auto text : {(^^name), (^^description), (^^title), (^^format),
-                              (^^pattern), (^^tag), (^^tag_key), (^^tool)}) {
+      for (const auto text :
+           {(^^name), (^^alias), (^^description), (^^title), (^^format), (^^pattern),
+            (^^tag), (^^tag_key), (^^tool)}) {
         if (annotation_matches(annotation, text) &&
             !is_utf8(annotation_text(annotation))) {
           return own_annotation_name(annotation) + " contains invalid UTF-8";
@@ -474,6 +475,10 @@ private:
     const auto member = annotations.entity;
     const auto here =
         std::meta::has_identifier(member) ? member_path(path, type, member) : path;
+    if (annotations.has<^^alias>()) {
+      return at_path(here,
+                     "a transparent member has no input key for scrydantic::alias");
+    }
     if (annotations.has<^^name>() || annotations.has<^^flatten_t>() ||
         annotations.has<^^skip_null_t>() || annotations.has<^^emit_null_t>()) {
       return at_path(here,
@@ -714,6 +719,9 @@ private:
                            "of aggregate type, not to " +
                                display(type));
     }
+    if (annotations.has<^^alias>()) {
+      return at_path(here, "a flattened member has no input key for scrydantic::alias");
+    }
     if (annotations.has<^^name>() || annotations.has<^^description>() ||
         annotations.has<^^check_t>()) {
       return at_path(here, "carries scrydantic::flatten together with "
@@ -815,15 +823,20 @@ private:
   static consteval std::string check_keys(const std::meta::info type,
                                           const std::string& path) {
     const auto fields = keyed_fields(type);
-    if (const auto conflict = first_duplicate(fields, [](const declared_field& field) {
-          return json_key_of(field.member);
-        })) {
-      const auto& left = fields[conflict.left];
+    const auto keys = accepted_keys(fields, &declared_field::member);
+    if (const auto conflict =
+            first_duplicate(keys, [](const input_key& entry) { return entry.key; })) {
+      const auto& left = keys[conflict.left];
+      const auto& right = keys[conflict.right];
+      const auto name = owned_text(left.key);
+      if (left.slot == right.slot) {
+        return at_path(field_path(path, type, fields[left.slot]),
+                       "accepts the JSON key \"" + name + "\" more than once");
+      }
       return problem(path, type,
-                     "has members " + field_name(left) + " and " +
-                         field_name(fields[conflict.right]) +
-                         " that both map to the JSON key \"" +
-                         owned_text(json_key_of(left.member)) + "\"");
+                     "has members " + field_name(fields[left.slot]) + " and " +
+                         field_name(fields[right.slot]) +
+                         " that both map to the JSON key \"" + name + "\"");
     }
     return {};
   }
@@ -932,9 +945,10 @@ private:
       return {};
     }
     const auto key = tag_key_of(alternative);
-    for (const auto& field : keyed_fields(plain_type(alternative))) {
-      if (json_key_of(field.member) == key) {
-        return at_path(field_path(here, plain_type(alternative), field),
+    const auto fields = keyed_fields(plain_type(alternative));
+    for (const auto& input : accepted_keys(fields, &declared_field::member)) {
+      if (input.key == key) {
+        return at_path(field_path(here, plain_type(alternative), fields[input.slot]),
                        "has the JSON key \"" + owned_text(key) +
                            "\", which carries the variant's tag");
       }

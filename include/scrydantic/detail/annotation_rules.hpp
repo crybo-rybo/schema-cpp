@@ -47,6 +47,7 @@ inline constexpr auto schema_targets = field_targets | class_targets | on_enum;
 // annotation has no valid target. Other libraries' annotations pass through.
 inline constexpr annotation_rule annotation_rules[]{
     {^^name, field_targets | on_enumerator | on_tool},
+    {^^alias, field_targets},
     {^^description, schema_targets},
     {^^title, schema_targets | on_enumerator | on_tool},
     {^^format, schema_targets},

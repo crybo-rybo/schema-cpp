@@ -199,8 +199,37 @@ template <std::meta::info Member, typename Value>
   return accepts_member<Member>(value, view, here);
 }
 
+struct aliased_input {
+  json_node value{};
+  std::string_view spelling{};
+  bool conflict{};
+
+  [[nodiscard]] explicit operator bool() const noexcept {
+    return static_cast<bool>(value);
+  }
+
+  [[nodiscard]] bool match(const json_node node, const std::string_view key,
+                           const decode_cursor& here) {
+    if (!value) {
+      value = node;
+      spelling = key;
+      return true;
+    }
+    if (!conflict && !here.stopped()) {
+      std::string reason{"cannot be supplied with "};
+      append_json_string(reason, spelling);
+      reason += " because both name the same field";
+      here.member(key).report(IssueKind::conflicting_member, reason);
+    }
+    conflict = true;
+    return false;
+  }
+};
+
 template <typename Type>
-using field_values = std::array<json_node, field_layouts_v<Type>.size()>;
+using field_values =
+    std::array<std::conditional_t<alias_count_v<Type> != 0, aliased_input, json_node>,
+               field_layouts_v<Type>.size()>;
 
 inline void report_unknown_key(const std::string_view key, const decode_cursor& here) {
   std::string reason{"contains unknown member "};
@@ -208,7 +237,32 @@ inline void report_unknown_key(const std::string_view key, const decode_cursor& 
   here.report(IssueKind::unknown_member, reason, key);
 }
 
-// Linear merge of sorted object keys and sorted field_layouts_v<Type>.
+// Keep the merge compact when one field has several spellings.
+template <typename Type>
+[[nodiscard]] bool pair_aliased(const json_node view, const decode_cursor& here,
+                                field_values<Type>& found, auto undeclared) {
+  bool unique = true;
+  auto next = decode_keys_v<Type>.begin();
+  const auto end = decode_keys_v<Type>.end();
+  const auto size = view.size();
+  for (std::size_t i = 0; i < size; ++i) {
+    const auto key = view.key_at(i);
+    while (next != end && next->key < key) {
+      ++next;
+    }
+    if (next == end || next->key != key) {
+      undeclared(key);
+    } else {
+      if (!found[next->slot].match(view.value_at(i), next->key, here)) {
+        unique = false;
+      }
+      ++next;
+    }
+  }
+  return unique;
+}
+
+// Linear merge of sorted object keys and the accepted input spellings.
 template <typename Type, bool Tagged>
 [[nodiscard]] bool pair_members(const json_node view, const decode_cursor& here,
                                 field_values<Type>& found) {
@@ -221,27 +275,31 @@ template <typename Type, bool Tagged>
       }
     }
   };
-  const std::size_t size = view.size();
-  std::size_t position = 0;
-  [[maybe_unused]] std::size_t slot = 0;
-  template for (constexpr field_layout field : field_layouts_v<Type>) {
-    for (; position < size; ++position) {
-      const std::string_view key = view.key_at(position);
-      const auto order = key <=> field.key_view();
-      if (std::is_gt(order)) {
-        break;
+  if constexpr (alias_count_v<Type> != 0) {
+    return pair_aliased<Type>(view, here, found, undeclared) && known;
+  } else {
+    const std::size_t size = view.size();
+    std::size_t position = 0;
+    [[maybe_unused]] std::size_t slot = 0;
+    template for (constexpr field_layout field : field_layouts_v<Type>) {
+      for (; position < size; ++position) {
+        const std::string_view key = view.key_at(position);
+        const auto order = key <=> field.key_view();
+        if (std::is_gt(order)) {
+          break;
+        }
+        if (std::is_eq(order)) {
+          found[slot] = view.value_at(position);
+          ++position;
+          break;
+        }
+        undeclared(key);
       }
-      if (std::is_eq(order)) {
-        found[slot] = view.value_at(position);
-        ++position;
-        break;
-      }
-      undeclared(key);
+      ++slot;
     }
-    ++slot;
-  }
-  for (; position < size; ++position) {
-    undeclared(view.key_at(position));
+    for (; position < size; ++position) {
+      undeclared(view.key_at(position));
+    }
   }
   return known;
 }
@@ -278,10 +336,11 @@ template <std::meta::info Member, typename Value, typename Target>
 }
 
 template <typename Root, std::meta::info Member, typename Owner>
-[[nodiscard]] bool read_member(Owner& object, const json_node found,
-                               const decode_cursor& parent) {
+[[nodiscard]] bool
+read_member(Owner& object, const json_node found, const decode_cursor& parent,
+            const std::string_view key =
+                field_layouts_v<Root>[field_position_v<Root, Member>].key_view()) {
   constexpr field_layout field = field_layouts_v<Root>[field_position_v<Root, Member>];
-  constexpr std::string_view key = field.key_view();
   using Value = std::remove_cv_t<typename[:value_type_of(Member):]>;
   const decode_cursor here = parent.member(key);
   if (found) {
@@ -309,6 +368,18 @@ template <typename Root, std::meta::info Member, typename Owner>
     });
   }
   return true;
+}
+
+// Do not validate or recover either value when the input was ambiguous.
+template <typename Root, std::meta::info Member, typename Owner>
+[[nodiscard]] bool read_member(Owner& object, const aliased_input& input,
+                               const decode_cursor& parent) {
+  if (input.conflict) {
+    return false;
+  }
+  constexpr auto field = field_layouts_v<Root>[field_position_v<Root, Member>];
+  return read_member<Root, Member>(object, input.value, parent,
+                                   input ? input.spelling : field.key_view());
 }
 
 consteval bool is_declared_after(const std::meta::info later,
