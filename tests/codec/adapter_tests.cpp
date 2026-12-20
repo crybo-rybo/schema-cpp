@@ -1,7 +1,9 @@
 // One owning domain type is checked through the same representation at every path.
+#include "mentions.hpp"
 #include "multi_tu/domain.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -36,6 +38,42 @@ template <> struct scrydantic::adapter<counted::Ticket> {
     return value.number();
   }
 };
+
+namespace forest {
+// A recursive template needs a definition name for each argument type.
+template <typename Data> struct Tree {
+  Data data;
+  std::vector<Tree> children;
+};
+struct Forest {
+  Tree<std::optional<catalog::Id>> root;
+};
+struct Literals {
+  Tree<scrydantic::literal<"2.0">> version;
+  Tree<scrydantic::literal<"a_b">> underscore;
+  Tree<scrydantic::literal<"a.b">> dot;
+  Tree<scrydantic::literal<-3>> negative;
+  Tree<scrydantic::literal<std::int64_t{-3}>> wide;
+  Tree<scrydantic::literal<true>> flag;
+};
+
+static_assert(scrydantic::SupportedValue<Forest>);
+static_assert(scrydantic::SupportedValue<Literals>);
+static_assert(mentions(scrydantic::schema_v<Forest>,
+                       R"("$ref":"#/$defs/forest.Tree-optional-catalog.Id")"));
+static_assert(mentions(scrydantic::schema_v<Literals>,
+                       R"("forest.Tree-literal-string-2_2e0":)"));
+static_assert(mentions(scrydantic::schema_v<Literals>,
+                       R"("forest.Tree-literal-string-a_5fb":)"));
+static_assert(mentions(scrydantic::schema_v<Literals>,
+                       R"("forest.Tree-literal-string-a_2eb":)"));
+static_assert(mentions(scrydantic::schema_v<Literals>,
+                       R"("forest.Tree-literal-int32-minus3":)"));
+static_assert(mentions(scrydantic::schema_v<Literals>,
+                       R"("forest.Tree-literal-int64-minus3":)"));
+static_assert(mentions(scrydantic::schema_v<Literals>,
+                       R"("forest.Tree-literal-bool-true":)"));
+} // namespace forest
 
 namespace {
 using catalog::Id;

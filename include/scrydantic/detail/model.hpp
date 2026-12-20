@@ -1452,6 +1452,43 @@ consteval std::string leaf_name(const std::meta::info type) {
   return {};
 }
 
+// A literal spells its C++ scalar type and its value. A string spells letters
+// and digits as themselves and every other byte, '_' included, as '_' and two
+// hex digits, so distinct strings keep distinct names.
+template <typename Literal> consteval std::string literal_spelling() {
+  using Scalar = literal_scalar<Literal>;
+  std::string name{"literal-"};
+  if constexpr (std::same_as<Scalar, bool>) {
+    name += Literal::value ? "bool-true" : "bool-false";
+  } else if constexpr (std::same_as<Scalar, std::string_view>) {
+    name += "string-";
+    constexpr std::string_view digits = "0123456789abcdef";
+    for (const char character : Literal::value) {
+      if (character != '_' && is_name_character(character)) {
+        name.push_back(character);
+      } else {
+        const auto byte = static_cast<unsigned char>(character);
+        name.push_back('_');
+        name.push_back(digits[byte >> 4U]);
+        name.push_back(digits[byte & 15U]);
+      }
+    }
+  } else if constexpr (std::is_signed_v<Scalar>) {
+    name += leaf_name(^^Scalar) + "-";
+    const auto value = static_cast<std::int64_t>(Literal::value);
+    name += value < 0 ? "minus" + decimal(static_cast<std::uint64_t>(-(value + 1)) + 1U)
+                      : decimal(static_cast<std::uint64_t>(value));
+  } else {
+    name += leaf_name(^^Scalar) + "-";
+    name += decimal(static_cast<std::uint64_t>(Literal::value));
+  }
+  return name;
+}
+
+template <typename Literal>
+inline constexpr const char* literal_name_v =
+    std::define_static_string(literal_spelling<Literal>());
+
 consteval name_result type_name(const std::meta::info reflected) {
   const auto type = std::meta::dealias(reflected);
   const bool qualified = std::meta::is_reference_type(type) ||
@@ -1464,9 +1501,15 @@ consteval name_result type_name(const std::meta::info reflected) {
     if (auto container = container_name(type)) {
       return *std::move(container);
     }
+    if (kind_of(type) == value_kind::literal) {
+      return std::string{std::meta::extract<const char*>(
+          std::meta::substitute((^^literal_name_v), {type}))};
+    }
+    // An adapted domain type is usually a class that is not an aggregate.
     if (std::meta::is_enum_type(type) ||
         (std::meta::is_class_type(type) && is_complete_class(type) &&
-         std::meta::is_aggregate_type(type))) {
+         (std::meta::is_aggregate_type(type) ||
+          kind_of(type) == value_kind::adapted))) {
       return class_name(type);
     }
   }
@@ -1476,8 +1519,8 @@ consteval name_result type_name(const std::meta::info reflected) {
       "bool, a character or integer type, float, double, std::string, a "
       "std::optional, std::vector, std::inplace_vector, std::indirect, std::array, "
       "std::map, std::unordered_map, std::flat_map, std::set, std::unordered_set, "
-      "std::pair, std::tuple, or std::variant of such types, an aggregate, "
-      "or an enum");
+      "std::pair, std::tuple, or std::variant of such types, an aggregate, an "
+      "adapted class, a scrydantic::literal, or an enum");
 }
 
 template <auto Value>
