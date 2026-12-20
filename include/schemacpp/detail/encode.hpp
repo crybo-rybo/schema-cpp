@@ -18,6 +18,7 @@
 #include <schemacpp/detail/model.hpp>
 #include <schemacpp/error.hpp>
 #include <schemacpp/json.hpp>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -119,6 +120,14 @@ template <typename Number>
   if (!append_utf8_json_string(sink.output, value)) [[unlikely]] {
     return not_utf8(sink);
   }
+  return true;
+}
+
+[[nodiscard]] inline bool write_bytes(encode_sink& sink,
+                                      const std::span<const std::byte> value) {
+  sink.output.push_back('"');
+  append_base64(sink.output, value);
+  sink.output.push_back('"');
   return true;
 }
 
@@ -466,6 +475,8 @@ template <typename Type>
     return write_number(sink, value);
   } else if constexpr (kind == value_kind::string || kind == value_kind::string_view) {
     return write_string(sink, value);
+  } else if constexpr (kind == value_kind::bytes || kind == value_kind::bytes_view) {
+    return write_bytes(sink, value);
   } else if constexpr (kind == value_kind::literal) {
     sink.output.append(literal_json_v<Type>);
     return true;
@@ -563,16 +574,21 @@ template <typename Type>
   }
 }
 
+[[nodiscard]] inline bool views_output(const void* const data,
+                                       const std::string& output) noexcept {
+  const std::less<const void*> less{};
+  return !less(data, output.data()) && !less(output.data() + output.size(), data);
+}
+
 template <typename Type>
 [[nodiscard]] bool references_output(const Type& value, const std::string& output,
                                      const std::size_t depth) {
   constexpr auto kind = kind_of(^^Type);
   if constexpr (kind == value_kind::string) {
     return std::addressof(value) == std::addressof(output);
-  } else if constexpr (kind == value_kind::string_view) {
-    const std::less<const char*> less{};
-    return !less(value.data(), output.data()) &&
-           !less(output.data() + output.size(), value.data());
+  } else if constexpr (kind == value_kind::string_view ||
+                       kind == value_kind::bytes_view) {
+    return views_output(value.data(), output);
   } else if constexpr (kind == value_kind::json) {
     return std::addressof(value.text) == std::addressof(output);
   } else if constexpr (kind <= value_kind::enumeration) {

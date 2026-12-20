@@ -297,6 +297,16 @@ private:
                  : problem(path, shown,
                            "is encode-only borrowed text; decoding and schemas "
                            "take std::string");
+    case value_kind::bytes_view:
+      if (family_ != value_family::encodable) {
+        return problem(path, shown,
+                       "is encode-only borrowed bytes; decoding and schemas "
+                       "take std::vector<std::byte>");
+      }
+      return std::meta::is_volatile_type(element_of(plain_type(shown)))
+                 ? problem(path, element_of(plain_type(shown)),
+                           "is a volatile span element")
+                 : std::string{};
     case value_kind::enumeration:
       return check_enum(plain_type(shown), path);
     default:
@@ -343,6 +353,11 @@ private:
 
   consteval std::string check_enum(const std::meta::info type,
                                    const std::string& path) const {
+    if (type == (^^std::byte)) {
+      return problem(path, type,
+                     "is a single byte; use std::vector<std::byte> for "
+                     "base64-encoded binary data");
+    }
     if (!std::meta::is_scoped_enum_type(type)) {
       return problem(path, type, "is an unscoped enum; reflected enums are enum class");
     }

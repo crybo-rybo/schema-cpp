@@ -392,6 +392,13 @@ consteval std::string applicability_problem(const std::meta::info annotation,
                                             const std::meta::info type) {
   const auto kind = kind_of(type);
   const auto name = owned_text(constraint_name(annotation));
+  if (kind == value_kind::bytes && (annotation_matches(annotation, ^^length) ||
+                                    annotation_matches(annotation, ^^items) ||
+                                    annotation_matches(annotation, ^^pattern))) {
+    return "carries " + name + ", which does not apply to " + display(declared) +
+           " (encoded as a base64 string; use schemacpp::check to bound decoded "
+           "byte length)";
+  }
   bool applies = kind == value_kind::string;
   std::string_view members = "std::string";
   if (annotation_matches(annotation, ^^range) ||

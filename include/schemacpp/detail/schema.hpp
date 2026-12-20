@@ -551,6 +551,9 @@ consteval void append_leaf_schema(std::vector<char>& output, const std::meta::in
     return append_typed_schema(output, "number", std::move(keywords));
   case value_kind::string:
     return append_typed_schema(output, "string", std::move(keywords));
+  case value_kind::bytes:
+    keywords.push_back({.key = "contentEncoding", .value = string_value("base64")});
+    return append_typed_schema(output, "string", std::move(keywords));
   case value_kind::literal: {
     const auto text = std::meta::extract<static_text>(
         std::meta::substitute((^^literal_text_v), {type}));

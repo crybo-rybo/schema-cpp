@@ -130,6 +130,7 @@ auto err = registry->invoke("search_docs", invalid_args);
 
 ### JSON codec & validation
 - **Types:** Plain aggregates, scoped enums, `std::optional`, `std::vector`,
+  base64 binary `std::vector<std::byte>` (`contentEncoding: "base64"`),
   `std::inplace_vector`, `std::array`, `std::set` / `std::unordered_set`,
   `std::pair` / `std::tuple`, `std::map` / `std::unordered_map` /
   `std::flat_map`, recursive models via `std::indirect`, protocol `literal`
@@ -186,9 +187,9 @@ auto err = registry->invoke("search_docs", invalid_args);
   `for_each_change`) with concise single `static_assert` diagnostics.
 - Standalone C++23 JSON core (`schemacpp::json`, `<schemacpp/json.hpp>`) with a
   strict parser, `JsonView`, RFC 6901 JSON Pointers, `constexpr`
-  `compact_json`, `is_valid_json`, and `is_valid_utf8`, structured
-  `Error::json_error` (`JsonErrorKind` such as `invalid_utf8` or
-  `duplicate_key`), and canonical or pretty formatting.
+  `compact_json`, `is_valid_json`, `is_valid_utf8`, `encode_base64`, and
+  `decode_base64`, structured `Error::json_error` (`JsonErrorKind` such as
+  `invalid_utf8` or `duplicate_key`), and canonical or pretty formatting.
 
 **[Read the guide](docs/guide.md)** for full documentation. See
 [`examples/configuration.cpp`](examples/configuration.cpp) for a model and

@@ -5,13 +5,16 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <schemacpp/detail/json_bytes.hpp>
 #include <schemacpp/detail/json_compact.hpp>
 #include <schemacpp/detail/json_utf.hpp>
 #include <schemacpp/error.hpp>
+#include <span>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace schemacpp {
 
@@ -276,6 +279,19 @@ private:
 [[nodiscard]] constexpr std::optional<std::string>
 compact_json(const std::string_view text) {
   return detail::compact_json(text, max_json_depth);
+}
+
+/// Encodes raw bytes using the standard RFC 4648 base64 alphabet with `=` padding.
+[[nodiscard]] constexpr std::string
+encode_base64(const std::span<const std::byte> bytes) {
+  return detail::encode_base64(bytes);
+}
+
+/// Decodes strict RFC 4648 padded base64 text; returns empty on characters outside
+/// the standard alphabet, missing/misplaced padding, or non-zero trailing pad bits.
+[[nodiscard]] constexpr std::optional<std::vector<std::byte>>
+decode_base64(const std::string_view text) {
+  return detail::decode_base64(text);
 }
 
 } // namespace schemacpp
