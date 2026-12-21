@@ -216,14 +216,7 @@ decode(const std::string_view text, const DecodeOptions& options = {},
   if constexpr (!detail::decode_target<Type>::problem.empty()) {
     return std::unexpected(Error{});
   } else {
-    detail::json_input input;
-    const auto root = input.parse(text);
-    if (!root) {
-      return Result<Type>{
-          std::unexpect,
-          detail::invalid_json_error("JSON text is not valid JSON", root.error())};
-    }
-    return detail::decode<Type>(*root, options, on_recovery);
+    return detail::decode_text<Type>(text, options, on_recovery);
   }
 }
 

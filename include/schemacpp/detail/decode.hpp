@@ -15,6 +15,7 @@
 #include <schemacpp/detail/checks.hpp>
 #include <schemacpp/detail/constraints.hpp>
 #include <schemacpp/detail/failure.hpp>
+#include <schemacpp/detail/json_scanner.hpp>
 #include <schemacpp/detail/json_string.hpp>
 #include <schemacpp/detail/json_text.hpp>
 #include <schemacpp/detail/meta.hpp>
@@ -1697,6 +1698,1333 @@ template <typename Type>
         .transform_error(
             [&report](decode_failure) { return decode_error(std::move(report)); });
   }
+}
+
+// ---- Single-pass direct-from-text streaming decoder -------------------------
+// Decodes valid default-option JSON directly from text without building a DOM.
+// Any syntax/UTF-8/duplicate/unknown/missing/constraint failure returns false
+// before invoking user callbacks, falling back to json_input + DOM decode for
+// full structured diagnostics.
+
+struct stream_info {
+  bool streamable{true};
+  bool has_validators{};
+  bool has_default_on_error{};
+};
+
+consteval stream_info merge_stream_info(const stream_info a, const stream_info b) {
+  return {
+      .streamable = a.streamable && b.streamable,
+      .has_validators = a.has_validators || b.has_validators,
+      .has_default_on_error = a.has_default_on_error || b.has_default_on_error,
+  };
+}
+
+consteval bool is_streamable_map(const std::meta::info type) {
+  if (is_specialization_of(type, ^^std::map) ||
+      is_specialization_of(type, ^^std::flat_map)) {
+    return iterates_in_key_order(type);
+  }
+  if (is_specialization_of(type, ^^std::unordered_map)) {
+    const auto eq = std::meta::dealias(std::meta::template_arguments_of(type)[3]);
+    // Parenthesized for clang-format (does not understand ^^).
+    return eq == (^^std::equal_to<std::string>) || eq == (^^std::equal_to<>);
+  }
+  return false;
+}
+
+consteval stream_info stream_info_of(std::meta::info reflected,
+                                     std::vector<std::meta::info>& visited);
+
+consteval stream_info aggregate_stream_info(const std::meta::info type,
+                                            std::vector<std::meta::info>& visited) {
+  if (extra_field_of(type).member != std::meta::info{} ||
+      normalizer_of(std::meta::annotations_of(type)) != std::meta::info{}) {
+    return {.streamable = false};
+  }
+  stream_info info{
+      .streamable = true,
+      .has_validators = !validators_of(std::meta::annotations_of(type)).empty() ||
+                        !member_validators_of(type).empty(),
+  };
+  visited.push_back(type);
+  for (const auto member : data_members_of(type)) {
+    if (normalizer_of(std::meta::annotations_of(member)) != std::meta::info{}) {
+      info.streamable = false;
+      break;
+    }
+    if (!validators_of(std::meta::annotations_of(member)).empty()) {
+      info.has_validators = true;
+    }
+    if (defaults_on_error(type, member)) {
+      info.has_default_on_error = true;
+    }
+    info = merge_stream_info(info, stream_info_of(value_type_of(member), visited));
+    if (!info.streamable) {
+      break;
+    }
+  }
+  visited.pop_back();
+  return info;
+}
+
+consteval stream_info transparent_stream_info(const std::meta::info type,
+                                              std::vector<std::meta::info>& visited) {
+  const auto member = transparent_member_of(type);
+  if (normalizer_of(std::meta::annotations_of(type)) != std::meta::info{} ||
+      normalizer_of(std::meta::annotations_of(member)) != std::meta::info{}) {
+    return {.streamable = false};
+  }
+  visited.push_back(type);
+  auto info = stream_info_of(value_type_of(member), visited);
+  visited.pop_back();
+  if (!validators_of(std::meta::annotations_of(type)).empty() ||
+      !validators_of(std::meta::annotations_of(member)).empty() ||
+      !member_validators_of(type).empty()) {
+    info.has_validators = true;
+  }
+  return info;
+}
+
+consteval stream_info composite_stream_info(const value_kind kind,
+                                            const std::meta::info type,
+                                            std::vector<std::meta::info>& visited) {
+  if (kind == value_kind::sequence) {
+    auto elem = stream_info_of(element_of(type), visited);
+    if (sequence_kind_of(type) == sequence_kind::set && elem.has_validators) {
+      elem.streamable = false;
+    }
+    return elem;
+  }
+  if (kind == value_kind::map) {
+    return is_streamable_map(type) ? stream_info_of(mapped_of(type), visited)
+                                   : stream_info{.streamable = false};
+  }
+  if (kind == value_kind::tuple) {
+    stream_info info{};
+    for (const auto item : std::meta::template_arguments_of(type)) {
+      info = merge_stream_info(info, stream_info_of(item, visited));
+    }
+    return info;
+  }
+  if (kind == value_kind::variant) {
+    stream_info info{};
+    for (const auto alt : alternatives_of(type)) {
+      if (alternative_kind_of(alt) != alternative_kind::null) {
+        info = merge_stream_info(info, stream_info_of(alt, visited));
+      }
+    }
+    return info;
+  }
+  return kind == value_kind::transparent ? transparent_stream_info(type, visited)
+                                         : aggregate_stream_info(type, visited);
+}
+
+consteval stream_info stream_info_of(const std::meta::info reflected,
+                                     std::vector<std::meta::info>& visited) {
+  const auto type = plain_type(reflected);
+  if (std::ranges::contains(visited, type)) {
+    return {};
+  }
+  const auto kind = kind_of(type);
+  if (kind <= value_kind::enumeration) {
+    return {.streamable = kind != value_kind::string_view};
+  }
+  if (kind == value_kind::optional || kind == value_kind::indirect) {
+    return stream_info_of(element_of(type), visited);
+  }
+  if (kind == value_kind::adapted || kind == value_kind::unsupported) {
+    return {.streamable = false};
+  }
+  return composite_stream_info(kind, type, visited);
+}
+
+template <typename Type>
+inline constexpr stream_info stream_info_v = [] consteval {
+  std::vector<std::meta::info> visited{};
+  return stream_info_of(^^Type, visited);
+}();
+
+template <typename Type>
+inline constexpr bool can_stream_decode_v =
+    std::is_default_constructible_v<Type> && stream_info_v<Type>.streamable &&
+    !(stream_info_v<Type>.has_validators && stream_info_v<Type>.has_default_on_error);
+
+template <typename Type>
+inline constexpr bool has_user_validators_v = stream_info_v<Type>.has_validators;
+
+[[nodiscard]] constexpr bool can_stream_options(const DecodeOptions& options) noexcept {
+  return !options.coerce_scalars && !options.coerce_structures &&
+         !options.validate_defaults && !options.reject_duplicate_keys &&
+         !options.canonicalize_json && !options.require_all_members;
+}
+
+template <std::meta::info Constraint, typename Number>
+[[nodiscard]] constexpr bool stream_meets_range(const Number value) noexcept {
+  constexpr checked_range limits = checked_range_of(Constraint, ^^Number);
+  if constexpr (limits.lower.present) {
+    if (!within_value<true, limits.lower.exclusive>(
+            value, bound_value<Number>(limits.lower.value))) {
+      return false;
+    }
+  }
+  if constexpr (limits.upper.present) {
+    if (!within_value<false, limits.upper.exclusive>(
+            value, bound_value<Number>(limits.upper.value))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+template <std::meta::info Constraint, typename Number>
+[[nodiscard]] constexpr bool stream_meets_multiple(const Number value) noexcept {
+  constexpr checked_multiple multiple = checked_multiple_of(Constraint, ^^Number);
+  constexpr auto factor = bound_value<Number>(multiple.value);
+  if constexpr (std::floating_point<Number>) {
+    return std::fmod(value, factor) == Number{0};
+  } else {
+    return value % factor == 0;
+  }
+}
+
+template <std::meta::info Constraint>
+[[nodiscard]] constexpr bool
+stream_meets_length(const std::string_view value) noexcept {
+  constexpr checked_size limits = checked_size_of(Constraint);
+  const std::size_t bytes = value.size();
+  if constexpr (limits.min != 0U) {
+    if (bytes < limits.min) {
+      return false;
+    }
+  }
+  constexpr bool max_unbounded = limits.max == std::numeric_limits<std::size_t>::max();
+  if (max_unbounded || bytes <= limits.max) {
+    if constexpr (limits.min <= 1U) {
+      return true;
+    } else if constexpr (limits.min <= std::numeric_limits<std::size_t>::max() / 4U) {
+      if (bytes >= limits.min * 4U) {
+        return true;
+      }
+    }
+  }
+  const std::size_t cps = code_points(value);
+  return cps >= limits.min && cps <= limits.max;
+}
+
+template <std::meta::info Constraint, typename Value>
+[[nodiscard]] constexpr bool stream_meets(const Value& value) noexcept {
+  if constexpr (annotation_matches(Constraint, ^^range)) {
+    return stream_meets_range<Constraint>(value);
+  } else if constexpr (annotation_matches(Constraint, ^^multiple_of)) {
+    return stream_meets_multiple<Constraint>(value);
+  } else if constexpr (annotation_matches(Constraint, ^^length)) {
+    return stream_meets_length<Constraint>(value);
+  } else {
+    constexpr checked_size limits = checked_size_of(Constraint);
+    return value.size() >= limits.min && value.size() <= limits.max;
+  }
+}
+
+template <std::meta::info Member>
+inline constexpr bool has_member_constraints_v = [] consteval {
+  if constexpr (Member == std::meta::info{}) {
+    return false;
+  } else {
+    return !checked_constraints_v<Member>.empty();
+  }
+}();
+
+template <std::meta::info Member, typename Value>
+[[nodiscard]] bool stream_accepts_member(const Value& value) noexcept {
+  if constexpr (!has_member_constraints_v<Member>) {
+    return true;
+  } else if constexpr (kind_of(^^Value) == value_kind::optional) {
+    return !value.has_value() || stream_accepts_member<Member>(*value);
+  } else if constexpr (kind_of(^^Value) == value_kind::indirect) {
+    return stream_accepts_member<Member>(*value);
+  } else {
+    bool met = true;
+    template for (constexpr std::meta::info c : checked_constraints_v<Member>) {
+      if (!stream_meets<c>(value)) {
+        met = false;
+      }
+    }
+    return met;
+  }
+}
+
+template <bool ValidateAfter, typename Type>
+[[nodiscard]] bool stream_read_value(Type& target, json_scanner& scanner,
+                                     std::string& scratch);
+
+template <typename Integer>
+[[nodiscard]] bool stream_read_integer(Integer& target,
+                                       json_scanner& scanner) noexcept {
+  if constexpr (std::signed_integral<Integer>) {
+    std::int64_t parsed = 0;
+    if (!scanner.consume_int64(parsed) || !std::in_range<Integer>(parsed)) {
+      return false;
+    }
+    target = static_cast<Integer>(parsed);
+    return true;
+  } else {
+    std::uint64_t parsed = 0;
+    if (!scanner.consume_uint64(parsed) || !std::in_range<Integer>(parsed)) {
+      return false;
+    }
+    target = static_cast<Integer>(parsed);
+    return true;
+  }
+}
+
+template <std::meta::info Member, typename Float>
+[[nodiscard]] bool stream_read_constrained_float(Float& target,
+                                                 json_scanner& scanner) noexcept {
+  double parsed = 0.0;
+  if (!scanner.consume_double(parsed)) {
+    return false;
+  }
+  if constexpr (std::same_as<Float, float>) {
+    // Integers >= 2^53 can double-round via double; fall back for direct int->float
+    // cast.
+    if (std::fabs(parsed) >= 0x1p53) [[unlikely]] {
+      return false;
+    }
+  }
+  if (!convert_float(target, parsed)) {
+    return false;
+  }
+  if constexpr (has_member_constraints_v<Member>) {
+    // Integers >= 2^53 may round in double; fall back for exact parsed-integer checks.
+    if (std::fabs(parsed) >= 0x1p53) [[unlikely]] {
+      return false;
+    }
+    template for (constexpr std::meta::info c : checked_constraints_v<Member>) {
+      if (!stream_meets<c>(parsed)) {
+        return false;
+      }
+      if constexpr (std::same_as<Float, float>) {
+        if (!stream_meets<c>(target)) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+template <typename Enum>
+[[nodiscard]] bool stream_read_enum(Enum& target, json_scanner& scanner,
+                                    std::string& scratch) {
+  std::string_view name{};
+  if (!scanner.consume_string_view(name, scratch)) {
+    return false;
+  }
+  if (const auto found = find_enumerator<Enum>(name)) [[likely]] {
+    target = *found;
+    return true;
+  }
+  return false;
+}
+
+template <typename Type>
+[[nodiscard]] bool stream_read_literal(json_scanner& scanner, std::string& scratch) {
+  using Scalar = literal_scalar<Type>;
+  if constexpr (std::same_as<Scalar, std::string_view>) {
+    std::string_view text{};
+    return scanner.consume_string_view(text, scratch) && text == Type::value;
+  } else if constexpr (std::same_as<Scalar, bool>) {
+    bool parsed = false;
+    return scanner.consume_bool(parsed) && parsed == Type::value;
+  } else if constexpr (kind_of(^^Scalar) == value_kind::integer) {
+    if constexpr (std::signed_integral<Scalar>) {
+      std::int64_t parsed = 0;
+      return scanner.consume_int64(parsed) && std::cmp_equal(parsed, Type::value);
+    } else {
+      std::uint64_t parsed = 0;
+      return scanner.consume_uint64(parsed) && std::cmp_equal(parsed, Type::value);
+    }
+  } else {
+    Scalar parsed{};
+    return stream_read_constrained_float<std::meta::info{}>(parsed, scanner) &&
+           parsed == Type::value;
+  }
+}
+
+template <typename Type>
+[[nodiscard]] bool stream_read_leaf(Type& target, json_scanner& scanner,
+                                    std::string& scratch) {
+  constexpr auto kind = kind_of(^^Type);
+  if constexpr (kind == value_kind::boolean) {
+    return scanner.consume_bool(target);
+  } else if constexpr (kind == value_kind::integer) {
+    return stream_read_integer(target, scanner);
+  } else if constexpr (kind == value_kind::floating) {
+    return stream_read_constrained_float<std::meta::info{}>(target, scanner);
+  } else if constexpr (kind == value_kind::string) {
+    std::string_view text{};
+    if (!scanner.consume_string_view(text, scratch)) {
+      return false;
+    }
+    target.assign(text);
+    return true;
+  } else if constexpr (kind == value_kind::json) {
+    std::string_view raw{};
+    if (!scanner.consume_raw_value(raw)) {
+      return false;
+    }
+    target.text.assign(raw);
+    return true;
+  } else if constexpr (kind == value_kind::enumeration) {
+    return stream_read_enum(target, scanner, scratch);
+  } else {
+    return stream_read_literal<Type>(scanner, scratch);
+  }
+}
+
+template <typename Element> consteval std::size_t stream_element_stride() {
+  constexpr auto kind = kind_of(^^Element);
+  if constexpr (kind == value_kind::floating) {
+    return 12U;
+  } else if constexpr (kind == value_kind::integer) {
+    return sizeof(Element) >= 8U ? 8U : 4U;
+  } else if constexpr (kind == value_kind::boolean) {
+    return 5U;
+  } else {
+    return 10U;
+  }
+}
+
+template <bool ValidateAfter, typename Vector>
+[[nodiscard]] bool stream_read_dynamic_vector(Vector& values, json_scanner& scanner,
+                                              std::string& scratch,
+                                              const std::size_t max_items) {
+  using Element = typename Vector::value_type;
+  if (scanner.depth() == 1U) {
+    const std::size_t est = scanner.remaining() / stream_element_stride<Element>();
+    const std::size_t cap = std::min(std::min(est, max_items), std::size_t{8192});
+    if (cap > 0U) {
+      values.reserve(cap);
+    }
+  } else {
+    const std::size_t cap = std::min(std::size_t{4}, max_items);
+    if (cap > 0U) {
+      values.reserve(cap);
+    }
+  }
+  bool done = false;
+  while (!done) {
+    if (values.size() >= max_items) [[unlikely]] {
+      return false;
+    }
+    if constexpr (std::same_as<Element, std::string>) {
+      std::string_view text{};
+      if (!scanner.consume_string_view(text, scratch)) {
+        return false;
+      }
+      values.emplace_back(text);
+    } else if constexpr (std::is_trivially_copyable_v<Element> &&
+                         sizeof(Element) <= 64U) {
+      Element item = Element();
+      if (!stream_read_value<ValidateAfter>(item, scanner, scratch)) {
+        return false;
+      }
+      values.push_back(item);
+    } else {
+      if (!stream_read_value<ValidateAfter>(values.emplace_back(), scanner, scratch)) {
+        return false;
+      }
+    }
+    if (!scanner.after_array_element(done)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+template <bool ValidateAfter, typename Sequence>
+[[nodiscard]] bool stream_read_exact_sequence(Sequence& values, json_scanner& scanner,
+                                              std::string& scratch, const bool empty) {
+  if (empty) {
+    return values.empty();
+  }
+  if (values.empty()) {
+    return false;
+  }
+  for (std::size_t i = 0; i < values.size(); ++i) {
+    bool done = false;
+    if (!stream_read_value<ValidateAfter>(values[i], scanner, scratch) ||
+        !scanner.after_array_element(done) || done != (i + 1U == values.size())) {
+      return false;
+    }
+  }
+  return true;
+}
+
+template <bool ValidateAfter, typename Sequence>
+[[nodiscard]] bool stream_read_set_or_bounded(Sequence& values, json_scanner& scanner,
+                                              std::string& scratch,
+                                              const std::size_t limit) {
+  constexpr auto kind = sequence_kind_of(^^Sequence);
+  bool done = false;
+  while (!done) {
+    if (values.size() >= limit) {
+      return false;
+    }
+    if constexpr (kind == sequence_kind::bounded) {
+      if (!stream_read_value<ValidateAfter>(values.unchecked_emplace_back(), scanner,
+                                            scratch)) {
+        return false;
+      }
+    } else {
+      using Element = typename Sequence::value_type;
+      Element item = Element();
+      if (!stream_read_value<ValidateAfter>(item, scanner, scratch)) {
+        return false;
+      }
+      bool repeated = false;
+      if constexpr (std::floating_point<Element>) {
+        repeated = item == Element{} && values.contains(-item);
+      }
+      if (repeated || !values.insert(std::move(item)).second) {
+        return false;
+      }
+    }
+    if (!scanner.after_array_element(done)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+template <bool ValidateAfter, typename Sequence>
+[[nodiscard]] bool stream_read_sequence(
+    Sequence& values, json_scanner& scanner, std::string& scratch,
+    const std::size_t max_items = std::numeric_limits<std::size_t>::max()) {
+  constexpr auto kind = sequence_kind_of(^^Sequence);
+  bool empty = false;
+  if (!scanner.begin_array(empty)) {
+    return false;
+  }
+  if constexpr (kind == sequence_kind::exact) {
+    return stream_read_exact_sequence<ValidateAfter>(values, scanner, scratch, empty);
+  } else {
+    values.clear();
+    if (empty) {
+      return true;
+    }
+    if constexpr (kind == sequence_kind::dynamic) {
+      return stream_read_dynamic_vector<ValidateAfter>(values, scanner, scratch,
+                                                       max_items);
+    } else if constexpr (kind == sequence_kind::bounded) {
+      return stream_read_set_or_bounded<ValidateAfter>(
+          values, scanner, scratch, std::min(Sequence::capacity(), max_items));
+    } else {
+      return stream_read_set_or_bounded<ValidateAfter>(values, scanner, scratch,
+                                                       max_items);
+    }
+  }
+}
+
+template <bool ValidateAfter, typename Tuple, std::size_t... Index>
+[[nodiscard]] bool stream_read_tuple(Tuple& target, json_scanner& scanner,
+                                     std::string& scratch,
+                                     std::index_sequence<Index...>) {
+  bool empty = false;
+  if (!scanner.begin_array(empty)) {
+    return false;
+  }
+  if constexpr (sizeof...(Index) == 0U) {
+    return empty;
+  } else {
+    if (empty) {
+      return false;
+    }
+    auto step = [&]<std::size_t I>() -> bool {
+      bool done = false;
+      return stream_read_value<ValidateAfter>(std::get<I>(target), scanner, scratch) &&
+             scanner.after_array_element(done) && done == (I + 1U == sizeof...(Index));
+    };
+    return (step.template operator()<Index>() && ...);
+  }
+}
+
+template <bool ValidateAfter, typename Map>
+[[nodiscard]] bool stream_read_flat_map(Map& values, json_scanner& scanner,
+                                        std::string& scratch,
+                                        const std::size_t max_props) {
+  typename Map::key_container_type keys{};
+  typename Map::mapped_container_type mapped{};
+  bool done = false;
+  while (!done) {
+    if (keys.size() >= max_props) {
+      return false;
+    }
+    std::string_view key{};
+    if (!scanner.next_key(key, scratch)) {
+      return false;
+    }
+    if (!keys.empty() && !(keys.back() < key)) {
+      return false;
+    }
+    keys.emplace_back(key);
+    if (!stream_read_value<ValidateAfter>(mapped.emplace_back(), scanner, scratch) ||
+        !scanner.after_object_value(done)) {
+      return false;
+    }
+  }
+  values = Map(std::sorted_unique, std::move(keys), std::move(mapped));
+  return true;
+}
+
+template <bool ValidateAfter, typename Map>
+[[nodiscard]] bool
+stream_read_map(Map& values, json_scanner& scanner, std::string& scratch,
+                const std::size_t max_props = std::numeric_limits<std::size_t>::max()) {
+  bool empty = false;
+  if (!scanner.begin_object(empty)) {
+    return false;
+  }
+  values.clear();
+  if (empty) {
+    return true;
+  }
+  if constexpr (is_specialization_of(plain_type(^^Map), ^^std::flat_map)) {
+    return stream_read_flat_map<ValidateAfter>(values, scanner, scratch, max_props);
+  }
+  bool done = false;
+  while (!done) {
+    if (values.size() >= max_props) {
+      return false;
+    }
+    std::string_view key{};
+    if (!scanner.next_key(key, scratch)) {
+      return false;
+    }
+    auto [it, inserted] = values.try_emplace(std::string{key});
+    if (!inserted || !stream_read_value<ValidateAfter>(it->second, scanner, scratch) ||
+        !scanner.after_object_value(done)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+template <std::size_t Count> struct stream_seen {
+  static constexpr bool compact = Count <= 64U;
+  std::conditional_t<compact, std::uint64_t, std::array<bool, Count>> state{};
+
+  [[nodiscard]] bool mark(const std::size_t slot) noexcept {
+    if constexpr (compact) {
+      const std::uint64_t bit = std::uint64_t{1} << slot;
+      if ((state & bit) != 0U) {
+        return false;
+      }
+      state |= bit;
+      return true;
+    } else {
+      if (state[slot]) {
+        return false;
+      }
+      state[slot] = true;
+      return true;
+    }
+  }
+
+  [[nodiscard]] bool has(const std::size_t slot) const noexcept {
+    if constexpr (compact) {
+      return (state & (std::uint64_t{1} << slot)) != 0U;
+    } else {
+      return state[slot];
+    }
+  }
+};
+
+template <typename Type>
+inline constexpr auto field_keys_v = [] consteval {
+  constexpr std::size_t count = field_layouts_v<Type>.size();
+  std::array<std::string_view, count> names{};
+  for (std::size_t i = 0; i < count; ++i) {
+    names[i] = field_layouts_v<Type>[i].key_view();
+  }
+  return names;
+}();
+
+template <typename Type>
+[[nodiscard]] std::size_t stream_find_field_slow(const std::string_view key,
+                                                 std::size_t& expected) noexcept {
+  constexpr std::size_t count = field_keys_v<Type>.size();
+  constexpr std::size_t total_keys = count + alias_count_v<Type>;
+  if constexpr (total_keys <= 6U) {
+    if constexpr (alias_count_v<Type> == 0U) {
+      for (std::size_t i = 0; i < count; ++i) {
+        if (key == field_keys_v<Type>[i]) {
+          expected = i + 1U;
+          return i;
+        }
+      }
+    } else {
+      for (const auto& entry : decode_keys_v<Type>) {
+        if (key == entry.key) {
+          expected = entry.slot + 1U;
+          return entry.slot;
+        }
+      }
+    }
+    return count;
+  } else {
+    static constexpr auto table = [] consteval {
+      name_lookup<std::size_t, total_keys> index{};
+      if constexpr (alias_count_v<Type> == 0U) {
+        for (std::size_t i = 0; i < count; ++i) {
+          index.insert(field_keys_v<Type>[i], i);
+        }
+      } else {
+        for (const auto& entry : decode_keys_v<Type>) {
+          index.insert(entry.key, entry.slot);
+        }
+      }
+      return index;
+    }();
+    if (const auto found = table.find(key)) {
+      expected = *found + 1U;
+      return *found;
+    }
+    return count;
+  }
+}
+
+template <typename Type>
+[[nodiscard]] std::size_t stream_find_field(const std::string_view key,
+                                            std::size_t& expected) noexcept {
+  constexpr auto& keys = field_keys_v<Type>;
+  if (expected < keys.size()) [[likely]] {
+    if (key == keys[expected]) [[likely]] {
+      return expected++;
+    }
+  }
+  return stream_find_field_slow<Type>(key, expected);
+}
+
+template <bool ValidateAfter, std::meta::info Member, typename Value>
+[[nodiscard]] bool stream_read_member_body(Value& target, json_scanner& scanner,
+                                           std::string& scratch) {
+  constexpr auto kind = kind_of(^^Value);
+  constexpr auto limit = input_limit_v<Member>;
+  constexpr bool bounded = limit.size.max != std::numeric_limits<std::size_t>::max();
+  if constexpr (kind == value_kind::sequence && bounded) {
+    return stream_read_sequence<ValidateAfter>(target, scanner, scratch,
+                                               limit.size.max) &&
+           stream_accepts_member<Member>(target);
+  } else if constexpr (kind == value_kind::map && bounded) {
+    return stream_read_map<ValidateAfter>(target, scanner, scratch, limit.size.max) &&
+           stream_accepts_member<Member>(target);
+  } else {
+    return stream_read_value<ValidateAfter>(target, scanner, scratch) &&
+           stream_accepts_member<Member>(target);
+  }
+}
+
+template <bool ValidateAfter, std::meta::info Member, typename Value>
+[[nodiscard]] bool stream_read_member_value(Value& target, json_scanner& scanner,
+                                            std::string& scratch) {
+  constexpr auto kind = kind_of(^^Value);
+  if constexpr (kind == value_kind::floating && has_member_constraints_v<Member>) {
+    return stream_read_constrained_float<Member>(target, scanner);
+  } else if constexpr (kind == value_kind::optional) {
+    if (scanner.peek() == 'n') {
+      if (!scanner.consume_null()) {
+        return false;
+      }
+      target.reset();
+      return true;
+    }
+    return stream_read_member_value<ValidateAfter, Member>(target.emplace(), scanner,
+                                                           scratch);
+  } else if constexpr (kind == value_kind::indirect) {
+    if (target.valueless_after_move()) {
+      target = Value();
+    }
+    return stream_read_member_value<ValidateAfter, Member>(*target, scanner, scratch);
+  } else {
+    return stream_read_member_body<ValidateAfter, Member>(target, scanner, scratch);
+  }
+}
+
+template <bool ValidateAfter, field_layout Field, typename Type>
+[[nodiscard]] bool stream_read_field(Type& object, json_scanner& scanner,
+                                     std::string& scratch) {
+  auto& owner = declaring_object<Field.path, Field.depth>(object);
+  auto& target = owner.[:Field.member:];
+  using Target = std::remove_cvref_t<decltype(target)>;
+  using Value = std::remove_cvref_t<typename[:value_type_of(Field.member):]>;
+  constexpr auto checks = input_checks(Field.member);
+  if constexpr (std::same_as<Target, Value>) {
+    constexpr bool fresh = Field.depth == 0U && (Field.required || Field.omit_null);
+    if constexpr (!fresh && needs_fresh_target<Value>()) {
+      target = Value();
+    }
+    return stream_read_member_value<ValidateAfter, checks>(target, scanner, scratch);
+  } else {
+    return stream_read_member_value<ValidateAfter, checks>(target.emplace(), scanner,
+                                                           scratch);
+  }
+}
+
+template <bool ValidateAfter, typename Type, std::size_t Slot>
+[[nodiscard]] bool stream_read_slot(Type& object, json_scanner& scanner,
+                                    std::string& scratch) {
+  return stream_read_field<ValidateAfter, field_layouts_v<Type>[Slot]>(object, scanner,
+                                                                       scratch);
+}
+
+template <bool ValidateAfter, typename Type>
+[[nodiscard]] bool stream_dispatch_slot(Type& object, const std::size_t slot,
+                                        json_scanner& scanner, std::string& scratch) {
+  constexpr std::size_t count = field_layouts_v<Type>.size();
+  if constexpr (count == 0U) {
+    return false;
+  } else if constexpr (count <= 4U) {
+    bool ok = false;
+    [[maybe_unused]] std::size_t idx = 0;
+    template for (constexpr field_layout field : field_layouts_v<Type>) {
+      if (slot == idx) {
+        ok = stream_read_field<ValidateAfter, field>(object, scanner, scratch);
+      }
+      ++idx;
+    }
+    return ok;
+  } else {
+    using reader_fn = bool (*)(Type&, json_scanner&, std::string&);
+    static constexpr auto table = []<std::size_t... I>(
+                                      std::index_sequence<I...>) consteval {
+      return std::array<reader_fn, count>{&stream_read_slot<ValidateAfter, Type, I>...};
+    }(std::make_index_sequence<count>{});
+    return table[slot](object, scanner, scratch);
+  }
+}
+
+template <typename Type, std::size_t DeclaredIndex>
+[[nodiscard]] bool stream_has_later_defaulted(
+    const stream_seen<field_layouts_v<Type>.size()>& seen) noexcept {
+  template for (constexpr std::meta::info later : declared_members_v<Type>) {
+    if constexpr (is_defaulted_argument(later)) {
+      constexpr std::size_t lp = field_position_v<Type, later>;
+      if constexpr (field_layouts_v<Type>[lp].declared_index > DeclaredIndex) {
+        if (seen.has(lp)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+template <bool ValidateAfter, typename Type>
+[[nodiscard]] bool stream_finish_object(
+    [[maybe_unused]] Type& object,
+    [[maybe_unused]] const stream_seen<field_layouts_v<Type>.size()>& seen) {
+  constexpr std::size_t count = field_layouts_v<Type>.size();
+  if constexpr (count == 0U) {
+    return true;
+  } else {
+    if constexpr (count <= 64U) {
+      constexpr std::uint64_t required_mask = [] consteval {
+        std::uint64_t mask = 0;
+        for (std::size_t i = 0; i < field_layouts_v<Type>.size(); ++i) {
+          if (field_layouts_v<Type>[i].required) {
+            mask |= std::uint64_t{1} << i;
+          }
+        }
+        return mask;
+      }();
+      if ((seen.state & required_mask) != required_mask) [[unlikely]] {
+        return false;
+      }
+    }
+    std::size_t idx = 0;
+    template for (constexpr field_layout field : field_layouts_v<Type>) {
+      if (!seen.has(idx)) {
+        if constexpr (is_defaulted_argument(field.member)) {
+          if (stream_has_later_defaulted<Type, field.declared_index>(seen)) {
+            return false;
+          }
+        }
+        if constexpr (field.required) {
+          return false;
+        } else if constexpr (field.omit_null) {
+          declaring_object<field.path, field.depth>(object).[:field.member:].reset();
+        } else if constexpr (ValidateAfter && member_has_checks_v<field.member>) {
+          return false;
+        }
+      }
+      ++idx;
+    }
+    return true;
+  }
+}
+
+template <bool ValidateAfter, typename Type, bool Tagged>
+[[nodiscard]] bool
+stream_read_object_entry(Type& object, json_scanner& scanner, std::string& scratch,
+                         stream_seen<field_layouts_v<Type>.size()>& seen,
+                         std::size_t& expected, bool& tag_seen) {
+  std::string_view key{};
+  if (!scanner.next_key(key, scratch)) {
+    return false;
+  }
+  if constexpr (Tagged) {
+    if (key == tag_key_of(^^Type)) {
+      std::string_view tag_val{};
+      if (tag_seen || !scanner.consume_string_view(tag_val, scratch) ||
+          tag_val != *tag_of(^^Type)) {
+        return false;
+      }
+      tag_seen = true;
+      return true;
+    }
+  }
+  constexpr std::size_t count = field_layouts_v<Type>.size();
+  const std::size_t slot = stream_find_field<Type>(key, expected);
+  if (slot == count) [[unlikely]] {
+    if constexpr (!ignores_unknown(^^Type)) {
+      return false;
+    }
+    return scanner.skip_value();
+  }
+  return seen.mark(slot) &&
+         stream_dispatch_slot<ValidateAfter>(object, slot, scanner, scratch);
+}
+
+template <bool ValidateAfter, typename Type, bool Tagged>
+[[nodiscard]] bool
+stream_read_object_tail(Type& object, json_scanner& scanner, std::string& scratch,
+                        stream_seen<field_layouts_v<Type>.size()>& seen,
+                        std::size_t expected, bool tag_seen) {
+  bool done = false;
+  while (!done) {
+    if (!stream_read_object_entry<ValidateAfter, Type, Tagged>(
+            object, scanner, scratch, seen, expected, tag_seen) ||
+        !scanner.after_object_value(done)) {
+      return false;
+    }
+  }
+  if constexpr (Tagged) {
+    if (!tag_seen) {
+      return false;
+    }
+  }
+  return stream_finish_object<ValidateAfter>(object, seen);
+}
+
+template <bool ValidateAfter, typename Type, bool Tagged>
+[[nodiscard]] bool stream_read_object(Type& object, json_scanner& scanner,
+                                      std::string& scratch) {
+  bool empty = false;
+  if (!scanner.begin_object(empty)) {
+    return false;
+  }
+  stream_seen<field_layouts_v<Type>.size()> seen{};
+  if (empty) {
+    if constexpr (Tagged) {
+      return false;
+    } else {
+      return stream_finish_object<ValidateAfter>(object, seen);
+    }
+  }
+  return stream_read_object_tail<ValidateAfter, Type, Tagged>(object, scanner, scratch,
+                                                              seen, 0U, false);
+}
+
+template <bool ValidateAfter, typename Variant, std::meta::info Alternative>
+[[nodiscard]] bool stream_read_alternative(Variant& target, json_scanner& scanner,
+                                           std::string& scratch) {
+  using Type = typename[:Alternative:];
+  if constexpr (alternative_kind_of(Alternative) == alternative_kind::null) {
+    if (!scanner.consume_null()) {
+      return false;
+    }
+    target.template emplace<Type>();
+    return true;
+  } else if constexpr (is_tagged_alternative(Alternative)) {
+    return stream_read_object<ValidateAfter, Type, true>(
+        target.template emplace<Type>(), scanner, scratch);
+  } else {
+    return stream_read_value<ValidateAfter>(target.template emplace<Type>(), scanner,
+                                            scratch);
+  }
+}
+
+template <bool ValidateAfter, typename Variant, std::meta::info Alternative>
+[[nodiscard]] bool stream_read_tagged_after_tag(Variant& target, json_scanner& scanner,
+                                                std::string& scratch, const bool done) {
+  using Type = typename[:Alternative:];
+  auto& object = target.template emplace<Type>();
+  stream_seen<field_layouts_v<Type>.size()> seen{};
+  if (done) {
+    return stream_finish_object<ValidateAfter>(object, seen);
+  }
+  return stream_read_object_tail<ValidateAfter, Type, true>(object, scanner, scratch,
+                                                            seen, 0U, true);
+}
+
+template <bool ValidateAfter, typename Variant, std::meta::info Alternative>
+[[nodiscard]] bool stream_read_tagged_from_slot(Variant& target, const std::size_t slot,
+                                                json_scanner& scanner,
+                                                std::string& scratch) {
+  using Type = typename[:Alternative:];
+  auto& object = target.template emplace<Type>();
+  stream_seen<field_layouts_v<Type>.size()> seen{};
+  bool done = false;
+  if (!seen.mark(slot) ||
+      !stream_dispatch_slot<ValidateAfter>(object, slot, scanner, scratch) ||
+      !scanner.after_object_value(done)) {
+    return false;
+  }
+  if (done) {
+    return false; // Missing tag_key in a tagged alternative.
+  }
+  return stream_read_object_tail<ValidateAfter, Type, true>(object, scanner, scratch,
+                                                            seen, slot + 1U, false);
+}
+
+template <bool ValidateAfter, typename Variant>
+[[nodiscard]] bool stream_dispatch_tagged(Variant& target, const std::string_view tag,
+                                          json_scanner& scanner, std::string& scratch) {
+  if constexpr (alternatives_v<Variant>.size() <= 16U) {
+    template for (constexpr std::meta::info alt : alternatives_v<Variant>) {
+      if constexpr (is_tagged_alternative(alt)) {
+        if (tag == *tag_of(alt)) {
+          return stream_read_alternative<ValidateAfter, Variant, alt>(target, scanner,
+                                                                      scratch);
+        }
+      }
+    }
+    return false;
+  } else {
+    using reader = bool (*)(Variant&, json_scanner&, std::string&);
+    static constexpr auto table = [] consteval {
+      name_lookup<reader, alternatives_v<Variant>.size()> index{};
+      template for (constexpr std::meta::info alt : alternatives_v<Variant>) {
+        if constexpr (is_tagged_alternative(alt)) {
+          index.insert(*tag_of(alt),
+                       &stream_read_alternative<ValidateAfter, Variant, alt>);
+        }
+      }
+      return index;
+    }();
+    if (const auto fn = table.find(tag)) {
+      return (*fn)(target, scanner, scratch);
+    }
+    return false;
+  }
+}
+
+template <bool ValidateAfter, typename Variant>
+[[nodiscard]] bool stream_dispatch_after_tag(Variant& target,
+                                             const std::string_view tag,
+                                             json_scanner& scanner,
+                                             std::string& scratch, const bool done) {
+  if constexpr (alternatives_v<Variant>.size() <= 16U) {
+    template for (constexpr std::meta::info alt : alternatives_v<Variant>) {
+      if constexpr (is_tagged_alternative(alt)) {
+        if (tag == *tag_of(alt)) {
+          return stream_read_tagged_after_tag<ValidateAfter, Variant, alt>(
+              target, scanner, scratch, done);
+        }
+      }
+    }
+    return false;
+  } else {
+    using reader = bool (*)(Variant&, json_scanner&, std::string&, bool);
+    static constexpr auto table = [] consteval {
+      name_lookup<reader, alternatives_v<Variant>.size()> index{};
+      template for (constexpr std::meta::info alt : alternatives_v<Variant>) {
+        if constexpr (is_tagged_alternative(alt)) {
+          index.insert(*tag_of(alt),
+                       &stream_read_tagged_after_tag<ValidateAfter, Variant, alt>);
+        }
+      }
+      return index;
+    }();
+    if (const auto fn = table.find(tag)) {
+      return (*fn)(target, scanner, scratch, done);
+    }
+    return false;
+  }
+}
+
+// Unique first-key check: if `key` belongs to only one tagged alternative in `Variant`,
+// decode that alternative in one pass without pre-scanning to the tag key.
+template <typename Variant, std::meta::info Candidate>
+consteval bool is_unique_variant_key(const std::string_view key) {
+  for (const auto alt : alternatives_of(^^Variant)) {
+    if (alt == Candidate || alternative_kind_of(alt) != alternative_kind::object) {
+      continue;
+    }
+    if (ignores_unknown(alt)) {
+      return false;
+    }
+    for (const auto& field : fields_of(alt)) {
+      if (field.key_view() == key) {
+        return false;
+      }
+      for (const auto ann : std::meta::annotations_of(field.member)) {
+        if (annotation_matches(ann, ^^alias) && annotation_text(ann) == key) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+template <bool ValidateAfter, typename Variant>
+[[nodiscard]] bool stream_try_unique_first_key(Variant& target,
+                                               const std::string_view key,
+                                               json_scanner& scanner,
+                                               std::string& scratch, bool& matched) {
+  if constexpr (alternatives_v<Variant>.size() <= 8U) {
+    template for (constexpr std::meta::info alt : alternatives_v<Variant>) {
+      if constexpr (is_tagged_alternative(alt)) {
+        using Alt = typename[:alt:];
+        constexpr auto first_key = field_layouts_v<Alt>.empty()
+                                       ? std::string_view{}
+                                       : field_layouts_v<Alt>[0].key_view();
+        if constexpr (!field_layouts_v<Alt>.empty() &&
+                      is_unique_variant_key<Variant, alt>(first_key)) {
+          if (key == first_key) {
+            matched = true;
+            return stream_read_tagged_from_slot<ValidateAfter, Variant, alt>(
+                target, 0U, scanner, scratch);
+          }
+        }
+      }
+    }
+  }
+  return false;
+}
+
+template <bool ValidateAfter, typename Variant>
+[[nodiscard]] bool
+stream_read_tagged_scan_rest(Variant& target, const json_scanner::state saved,
+                             json_scanner& scanner, std::string& scratch) {
+  constexpr std::string_view tag_key =
+      tag_key_of(kind_alternative_v<Variant, alternative_kind::object>);
+  constexpr std::meta::info without_tag = default_alternative_of(^^Variant);
+  bool done = false;
+  if (!scanner.skip_value() || !scanner.after_object_value(done)) {
+    return false;
+  }
+  std::string_view tag{};
+  bool found_tag = false;
+  while (!done) {
+    std::string_view key{};
+    if (!scanner.next_key(key, scratch)) {
+      return false;
+    }
+    if (key == tag_key) {
+      if (!scanner.consume_string_view(tag, scratch)) {
+        return false;
+      }
+      found_tag = true;
+      break;
+    }
+    if (!scanner.skip_value() || !scanner.after_object_value(done)) {
+      return false;
+    }
+  }
+  if (!found_tag) {
+    if constexpr (without_tag != std::meta::info{}) {
+      scanner.restore(saved);
+      return stream_read_alternative<ValidateAfter, Variant, without_tag>(
+          target, scanner, scratch);
+    }
+    return false;
+  }
+  std::string owned_tag{};
+  if (!tag.empty() && tag.data() == scratch.data()) [[unlikely]] {
+    owned_tag.assign(tag);
+    tag = owned_tag;
+  }
+  scanner.restore(saved);
+  return stream_dispatch_tagged<ValidateAfter>(target, tag, scanner, scratch);
+}
+
+template <bool ValidateAfter, typename Variant>
+[[nodiscard]] bool stream_read_tagged_variant(Variant& target, json_scanner& scanner,
+                                              std::string& scratch) {
+  const auto saved = scanner.save();
+  bool empty = false;
+  if (!scanner.begin_object(empty)) {
+    return false;
+  }
+  constexpr std::string_view tag_key =
+      tag_key_of(kind_alternative_v<Variant, alternative_kind::object>);
+  constexpr std::meta::info without_tag = default_alternative_of(^^Variant);
+  if (empty) {
+    if constexpr (without_tag != std::meta::info{}) {
+      scanner.restore(saved);
+      return stream_read_alternative<ValidateAfter, Variant, without_tag>(
+          target, scanner, scratch);
+    }
+    return false;
+  }
+  std::string_view key{};
+  if (!scanner.next_key(key, scratch)) {
+    return false;
+  }
+  if (key == tag_key) {
+    std::string_view tag{};
+    bool done = false;
+    if (!scanner.consume_string_view(tag, scratch) ||
+        !scanner.after_object_value(done)) {
+      return false;
+    }
+    std::string owned_tag{};
+    if (tag.data() == scratch.data()) [[unlikely]] {
+      owned_tag.assign(tag);
+      tag = owned_tag;
+    }
+    return stream_dispatch_after_tag<ValidateAfter>(target, tag, scanner, scratch,
+                                                    done);
+  }
+  bool matched = false;
+  const bool ok = stream_try_unique_first_key<ValidateAfter>(target, key, scanner,
+                                                             scratch, matched);
+  if (matched) [[likely]] {
+    return ok;
+  }
+  return stream_read_tagged_scan_rest<ValidateAfter>(target, saved, scanner, scratch);
+}
+
+template <bool ValidateAfter, typename Variant, alternative_kind Kind>
+[[nodiscard]] bool stream_read_kind(Variant& target, json_scanner& scanner,
+                                    std::string& scratch) {
+  constexpr std::meta::info alt = kind_alternative_v<Variant, Kind>;
+  if constexpr (!has_kind_v<Variant, Kind>) {
+    return false;
+  } else if constexpr (is_tagged_alternative(alt)) {
+    return stream_read_tagged_variant<ValidateAfter>(target, scanner, scratch);
+  } else {
+    return stream_read_alternative<ValidateAfter, Variant, alt>(target, scanner,
+                                                                scratch);
+  }
+}
+
+template <bool ValidateAfter, typename Variant>
+[[nodiscard]] bool stream_read_numeric_variant(Variant& target, json_scanner& scanner,
+                                               std::string& scratch) {
+  using enum alternative_kind;
+  if constexpr (has_kind_v<Variant, integer> && has_kind_v<Variant, number>) {
+    const auto saved = scanner.save();
+    if (stream_read_kind<ValidateAfter, Variant, integer>(target, scanner, scratch)) {
+      return true;
+    }
+    scanner.restore(saved);
+    return stream_read_kind<ValidateAfter, Variant, number>(target, scanner, scratch);
+  } else if constexpr (has_kind_v<Variant, integer>) {
+    return stream_read_kind<ValidateAfter, Variant, integer>(target, scanner, scratch);
+  } else {
+    return stream_read_kind<ValidateAfter, Variant, number>(target, scanner, scratch);
+  }
+}
+
+template <bool ValidateAfter, typename Variant>
+[[nodiscard]] bool stream_read_variant(Variant& target, json_scanner& scanner,
+                                       std::string& scratch) {
+  using enum alternative_kind;
+  const char lead = scanner.peek();
+  if (lead == '-' || (lead >= '0' && lead <= '9')) {
+    return stream_read_numeric_variant<ValidateAfter>(target, scanner, scratch);
+  }
+  switch (lead) {
+  case 'n':
+    return stream_read_kind<ValidateAfter, Variant, null>(target, scanner, scratch);
+  case 't':
+  case 'f':
+    return stream_read_kind<ValidateAfter, Variant, boolean>(target, scanner, scratch);
+  case '"':
+    return stream_read_kind<ValidateAfter, Variant, string>(target, scanner, scratch);
+  case '[':
+    return stream_read_kind<ValidateAfter, Variant, array>(target, scanner, scratch);
+  case '{':
+    return stream_read_kind<ValidateAfter, Variant, object>(target, scanner, scratch);
+  default:
+    return false;
+  }
+}
+
+template <bool ValidateAfter, typename Type>
+bool stream_read_value(Type& target, json_scanner& scanner, std::string& scratch) {
+  constexpr auto kind = kind_of(^^Type);
+  if constexpr (kind <= value_kind::enumeration) {
+    return stream_read_leaf(target, scanner, scratch);
+  } else if constexpr (kind == value_kind::optional) {
+    if (scanner.peek() == 'n') {
+      if (!scanner.consume_null()) {
+        return false;
+      }
+      target.reset();
+      return true;
+    }
+    return stream_read_value<ValidateAfter>(target.emplace(), scanner, scratch);
+  } else if constexpr (kind == value_kind::indirect) {
+    if (target.valueless_after_move()) {
+      target = Type();
+    }
+    return stream_read_value<ValidateAfter>(*target, scanner, scratch);
+  } else if constexpr (kind == value_kind::sequence) {
+    return stream_read_sequence<ValidateAfter>(target, scanner, scratch);
+  } else if constexpr (kind == value_kind::tuple) {
+    return stream_read_tuple<ValidateAfter>(
+        target, scanner, scratch, std::make_index_sequence<std::tuple_size_v<Type>>{});
+  } else if constexpr (kind == value_kind::map) {
+    return stream_read_map<ValidateAfter>(target, scanner, scratch);
+  } else if constexpr (kind == value_kind::variant) {
+    return stream_read_variant<ValidateAfter>(target, scanner, scratch);
+  } else if constexpr (kind == value_kind::transparent) {
+    constexpr std::meta::info member = transparent_member_of(^^Type);
+    return stream_read_member_value<ValidateAfter, member>(target.[:member:], scanner,
+                                                                            scratch);
+  } else {
+    return stream_read_object<ValidateAfter, Type, false>(target, scanner, scratch);
+  }
+}
+
+template <typename Type>
+[[nodiscard]] bool stream_decode_into(Type& target, const std::string_view text) {
+  json_scanner scanner{text};
+  std::string scratch{};
+  return stream_read_value<has_user_validators_v<Type>>(target, scanner, scratch) &&
+         scanner.finish();
+}
+
+template <typename Type>
+[[nodiscard]] Result<Type>
+decode_text(const std::string_view text, const DecodeOptions& options = {},
+            std::optional<RecoveryHandler> on_recovery = {}) {
+  if constexpr (can_stream_decode_v<Type>) {
+    if (!on_recovery && can_stream_options(options)) {
+      Result<Type> result{std::in_place};
+      if (stream_decode_into(*result, text)) [[likely]] {
+        if constexpr (has_user_validators_v<Type>) {
+          if (auto status = validate_root(*result); !status) [[unlikely]] {
+            return Result<Type>{std::unexpect, std::move(status).error()};
+          }
+        }
+        return result;
+      }
+    }
+  }
+  json_input input;
+  const auto root = input.parse(text);
+  if (!root) {
+    return Result<Type>{
+        std::unexpect, invalid_json_error("JSON text is not valid JSON", root.error())};
+  }
+  return decode<Type>(*root, options, on_recovery);
 }
 
 } // namespace schemacpp::detail

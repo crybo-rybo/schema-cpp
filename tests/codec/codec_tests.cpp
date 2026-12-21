@@ -3737,3 +3737,225 @@ TEST_CASE("decode accepts borrowed JsonRef values from JsonView traversal") {
   CHECK(schemacpp::decode<int>("123").value() == 123);
   CHECK(schemacpp::decode<int>(schemacpp::Json{.text = "456"}).value() == 456);
 }
+
+namespace streaming_parity {
+
+struct[[= schemacpp::tag{"alpha"}]] Alpha {
+  std::string text{};
+  int value{};
+  [[nodiscard]] bool operator==(const Alpha&) const = default;
+};
+
+struct[[= schemacpp::tag{"beta"}]] Beta {
+  std::vector<int> nums{};
+  schemacpp::Json extra{};
+  [[nodiscard]] bool operator==(const Beta& other) const {
+    return nums == other.nums && extra.text == other.extra.text;
+  }
+};
+
+using Tagged = std::variant<Alpha, Beta>;
+
+struct FlattenedMeta {
+  [[= schemacpp::alias{"owner_name"}]] std::string owner{};
+  [[= schemacpp::length{.min = 2, .max = 8}]] std::string code{};
+  [[nodiscard]] bool operator==(const FlattenedMeta&) const = default;
+};
+
+struct[[= schemacpp::skip_null]] Model {
+  [[= schemacpp::flatten]] FlattenedMeta meta{};
+  [[= schemacpp::range{.min = 1, .max = 100}]] int count{1};
+  std::optional<std::string> note{"default_note"};
+  std::vector<Tagged> items{};
+  std::map<std::string, int> scores{};
+  std::unordered_map<std::string, int> counts{};
+  std::set<std::string> tags{};
+  [[nodiscard]] bool operator==(const Model&) const = default;
+};
+
+inline int member_check_calls = 0;
+inline int class_validator_calls = 0;
+inline int normalizer_calls = 0;
+inline int adapter_calls = 0;
+
+[[nodiscard]] inline schemacpp::Status check_positive(const int& value) {
+  ++member_check_calls;
+  if (value > 0) {
+    return {};
+  }
+  return std::unexpected(schemacpp::rejection("must be positive"));
+}
+
+inline void normalize_text(std::string& value) {
+  ++normalizer_calls;
+  if (!value.empty() && value[0] == ' ') {
+    value.erase(value.begin());
+  }
+}
+
+struct CheckedCallbacks {
+  [[
+    = schemacpp::range{.min = -10, .max = 100}, = schemacpp::check<&check_positive>
+  ]] int x{};
+  [[= schemacpp::length{.min = 1, .max = 16}]] std::string label{};
+
+  [[= schemacpp::validator]] schemacpp::Status check_class() const {
+    ++class_validator_calls;
+    if (label != "forbidden") {
+      return {};
+    }
+    return std::unexpected(schemacpp::rejection("forbidden label"));
+  }
+};
+
+struct NormalizedCallbacks {
+  [[= schemacpp::normalize<&normalize_text>]] std::string text{};
+  int count{};
+};
+
+class AdaptedCode {
+public:
+  AdaptedCode() = default;
+  explicit AdaptedCode(const int raw) : raw_{raw} {}
+  [[nodiscard]] int raw() const noexcept { return raw_; }
+
+private:
+  int raw_{};
+};
+
+struct AdaptedHolder {
+  AdaptedCode code{};
+  int other{};
+};
+
+} // namespace streaming_parity
+
+template <> struct schemacpp::adapter<streaming_parity::AdaptedCode> {
+  using wire_type = int;
+  static schemacpp::Result<streaming_parity::AdaptedCode> from_wire(const int wire) {
+    ++streaming_parity::adapter_calls;
+    if (wire < 0) {
+      return std::unexpected(schemacpp::rejection("negative wire"));
+    }
+    return streaming_parity::AdaptedCode{wire};
+  }
+  static schemacpp::Result<int> to_wire(const streaming_parity::AdaptedCode& value) {
+    return value.raw();
+  }
+};
+
+TEST_CASE("streaming decode matches DOM decode across ordering, escapes, duplicates, "
+          "options, and diagnostics") {
+  using streaming_parity::Model;
+
+  const auto check_parity = [](const std::string_view text,
+                               const schemacpp::DecodeOptions options = {}) {
+    const auto from_text = schemacpp::decode<Model>(text, options);
+    const auto parsed = schemacpp::JsonView::parse(text);
+    REQUIRE(parsed);
+    const auto from_view = schemacpp::decode<Model>(*parsed, options);
+    REQUIRE(from_text.has_value() == from_view.has_value());
+    if (from_text) {
+      CHECK(*from_text == *from_view);
+      CHECK(schemacpp::encode(*from_text)->text == schemacpp::encode(*from_view)->text);
+    } else {
+      CHECK(from_text.error() == from_view.error());
+    }
+  };
+
+  // Canonical order, out-of-order keys, tag-first / tag-last / escaped keys & UTF-8.
+  check_parity(
+      R"({"code":"ab","count":5,"counts":{"a":1,"b":2},"items":[{"text":"hi \"world\"","type":"alpha","value":7},{"extra":{"k":[1,2]},"nums":[3,4],"type":"beta"}],"owner":"ada","scores":{"x":9,"y":8},"tags":["t1","t2"]})");
+  check_parity(
+      R"({"tags":["t2","t1"],"scores":{"y":8,"x":9},"owner_name":"ada","items":[{"type":"beta","nums":[3,4],"extra":{"k":[1,2]}},{"\u0074ype":"al\u0070ha","value":7,"text":"caf\u00e9 \uD83D\uDE00"}],"counts":{"b":2,"a":1},"count":5,"code":"éé"})");
+
+  // Duplicate keys (object, map, tagged variant): last-wins default & reject option.
+  check_parity(
+      R"({"code":"ab","count":5,"count":9,"counts":{"a":1,"a":2},"items":[{"type":"alpha","type":"beta","nums":[1],"extra":null}],"owner":"ada","scores":{"x":1,"x":2},"tags":[]})");
+  check_parity(
+      R"({"code":"ab","count":5,"count":9,"counts":{},"items":[],"owner":"ada","scores":{},"tags":[]})",
+      schemacpp::DecodeOptions{.reject_duplicate_keys = true});
+
+  // Unknown member, missing required fields, wrong types, and constraint violations.
+  check_parity(
+      R"({"code":"x","count":999,"counts":{},"extra_bad":1,"items":[{"type":"unknown"}],"scores":{},"tags":["a","a"]})");
+  check_parity(
+      R"({"code":"ab","counts":{},"items":[],"owner":"ada","scores":{},"tags":[]})",
+      schemacpp::DecodeOptions{.require_all_members = true});
+  check_parity(
+      R"({"code":"ab","count":"7","counts":{},"items":[],"owner":"ada","scores":{},"tags":[]})",
+      schemacpp::DecodeOptions{.coerce_scalars = true});
+  check_parity(
+      R"({"code":"ab","count":5,"counts":{},"items":[{"extra":{"b":1,"a":2},"nums":[],"type":"beta"}],"owner":"ada","scores":{},"tags":[]})",
+      schemacpp::DecodeOptions{.canonicalize_json = true});
+
+  // Deep nesting boundary: depth 256 succeeds, depth 257 fails identically.
+  const std::string depth_256 = std::string(schemacpp::max_json_depth, '[') +
+                                std::string(schemacpp::max_json_depth, ']');
+  const std::string depth_257 = "[" + depth_256 + "]";
+  CHECK(schemacpp::decode<schemacpp::Json>(depth_256).has_value());
+  CHECK_FALSE(schemacpp::decode<schemacpp::Json>(depth_257).has_value());
+}
+
+TEST_CASE("streaming decode never invokes user callbacks twice on fallback") {
+  using namespace streaming_parity;
+
+  // Member + class validators: valid, validator fail, built-in constraint fail,
+  // duplicate key fallback, and syntax error.
+  member_check_calls = 0;
+  class_validator_calls = 0;
+  REQUIRE(schemacpp::decode<CheckedCallbacks>(R"({"label":"ok","x":5})"));
+  CHECK(member_check_calls == 1);
+  CHECK(class_validator_calls == 1);
+
+  member_check_calls = 0;
+  class_validator_calls = 0;
+  const auto bad_member =
+      schemacpp::decode<CheckedCallbacks>(R"({"label":"ok","x":-1})");
+  REQUIRE_FALSE(bad_member);
+  CHECK(member_check_calls == 1);
+  CHECK(class_validator_calls == 0);
+  CHECK(bad_member.error().message == "$.x must be positive");
+
+  member_check_calls = 0;
+  class_validator_calls = 0;
+  const auto bad_class =
+      schemacpp::decode<CheckedCallbacks>(R"({"label":"forbidden","x":5})");
+  REQUIRE_FALSE(bad_class);
+  CHECK(member_check_calls == 1);
+  CHECK(class_validator_calls == 1);
+  CHECK(bad_class.error().message == "$ forbidden label");
+
+  member_check_calls = 0;
+  class_validator_calls = 0;
+  const auto dup_fallback =
+      schemacpp::decode<CheckedCallbacks>(R"({"label":"ok","x":5,"x":6})");
+  REQUIRE(dup_fallback);
+  CHECK(dup_fallback->x == 6);
+  CHECK(member_check_calls == 1);
+  CHECK(class_validator_calls == 1);
+
+  member_check_calls = 0;
+  class_validator_calls = 0;
+  CHECK_FALSE(schemacpp::decode<CheckedCallbacks>(R"({"label":"ok","x":5,})"));
+  CHECK(member_check_calls == 0);
+  CHECK(class_validator_calls == 0);
+
+  // Normalizer and adapter models bypass streaming and invoke callbacks at most once.
+  normalizer_calls = 0;
+  REQUIRE(schemacpp::decode<NormalizedCallbacks>(R"({"count":1,"text":" hi"})"));
+  CHECK(normalizer_calls == 1);
+
+  normalizer_calls = 0;
+  CHECK_FALSE(
+      schemacpp::decode<NormalizedCallbacks>(R"({"count":"bad","text":" hi"})"));
+  CHECK(normalizer_calls <= 1);
+
+  adapter_calls = 0;
+  REQUIRE(schemacpp::decode<AdaptedHolder>(R"({"code":4,"other":2})"));
+  CHECK(adapter_calls == 1);
+
+  adapter_calls = 0;
+  CHECK_FALSE(schemacpp::decode<AdaptedHolder>(R"({"code":4,"other":"bad"})"));
+  CHECK(adapter_calls <= 1);
+}
