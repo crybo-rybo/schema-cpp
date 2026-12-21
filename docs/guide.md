@@ -417,7 +417,8 @@ Tool tool{
     .read_only_hint = true,
     .meta = {"{}"},
 };
-auto encoded = schemacpp::encode(tool);
+// Verbatim, because encode would sort the properties of the schema it holds.
+auto encoded = schemacpp::encode_verbatim(tool);
 // encoded->text:
 //   {"_meta":{},"inputSchema":{},"name":"search","readOnlyHint":true}
 
@@ -709,14 +710,14 @@ auto encoded = schemacpp::encode(request);
 schemacpp::schema_v<InputRequest>
 // {"anyOf":[
 //   {"additionalProperties":false,
-//    "properties":{"message":{"type":"string"},
-//                  "mode":{"enum":["form"],"type":"string"}},
+//    "properties":{"mode":{"enum":["form"],"type":"string"},
+//                  "message":{"type":"string"}},
 //    "required":["message"],"type":"object"},
 //   {"additionalProperties":false,
-//    "properties":{"message":{"type":"string"},
-//                  "mode":{"enum":["url"],"type":"string"},
+//    "properties":{"mode":{"enum":["url"],"type":"string"},
+//                  "message":{"type":"string"},
 //                  "url":{"type":"string"}},
-//    "required":["message","mode","url"],"type":"object"}]}
+//    "required":["mode","message","url"],"type":"object"}]}
 ```
 
 Outside a variant `tag_key` and `default_tag` have no effect, as `tag` has
@@ -820,9 +821,9 @@ may be null, hold the wrapper in the optional: `std::optional<Port>`.
 schemacpp::schema_v<Reading>
 // {"additionalProperties":false,
 //  "properties":{"degrees":{"type":"number"},
-//                "label":{"anyOf":[{"type":"string"},{"type":"null"}]},
 //                "unit":{"default":"celsius",
-//                        "enum":["celsius","fahrenheit"],"type":"string"}},
+//                        "enum":["celsius","fahrenheit"],"type":"string"},
+//                "label":{"anyOf":[{"type":"string"},{"type":"null"}]}},
 //  "required":["degrees","label"],"type":"object"}
 ```
 
@@ -846,6 +847,33 @@ schemacpp::schema_v<Scores>
 //    "type":"object"}},
 //  "required":["by_player"],"type":"object"}
 ```
+
+**Property order.** `properties` and `required` list an object's members in the
+order they are declared. The fields of a flattened member stand in its place, a
+tool's parameters are in their own order, and the tag of a variant's alternative
+comes first. The order matters because models generally write structured output
+in it. With this type, the model reasons before it answers:
+
+```cpp
+struct Verdict {
+  std::string reasoning;
+  std::string answer;
+};
+
+schemacpp::schema_v<Verdict>
+// {"additionalProperties":false,
+//  "properties":{"reasoning":{"type":"string"},
+//                "answer":{"type":"string"}},
+//  "required":["reasoning","answer"],"type":"object"}
+```
+
+Declare the members that may be left out last. A model that has passed one over
+may not be able to go back to it.
+
+A schema's keywords are sorted. So are the keys that `encode` writes, whatever
+the schema says, and that includes the properties of a schema held in a `Json`
+member. To send a schema inside a larger document, see
+[Schemas in a larger document](#encoding).
 
 **Defaults.** A member with a default member initializer has a `default` in
 its schema: the value the member has when the input leaves it out, written as
@@ -922,11 +950,11 @@ struct [[= schemacpp::description{"A thermostat setting"}]] Setting {
 
 schemacpp::schema_v<Setting>
 // {"additionalProperties":false,"description":"A thermostat setting",
-//  "properties":{"shown":{"description":"Unit the display shows",
-//                         "enum":["celsius","fahrenheit"],"type":"string"},
-//                "unit":{"description":"Temperature unit",
-//                        "enum":["celsius","fahrenheit"],"type":"string"}},
-//  "required":["shown","unit"],"type":"object"}
+//  "properties":{"unit":{"description":"Temperature unit",
+//                        "enum":["celsius","fahrenheit"],"type":"string"},
+//                "shown":{"description":"Unit the display shows",
+//                         "enum":["celsius","fahrenheit"],"type":"string"}},
+//  "required":["unit","shown"],"type":"object"}
 ```
 
 A class's or an enum's description is on its schema wherever the type appears,
@@ -1009,9 +1037,9 @@ struct Query {
 
 schemacpp::schema_v<Query>
 // {"additionalProperties":false,
-//  "properties":{"region":{"type":"string","x-header":"Region"},
-//                "zone":{"examples":["us-west1","eu-north1"],"type":"string"}},
-//  "required":["region","zone"],"type":"object"}
+//  "properties":{"zone":{"examples":["us-west1","eu-north1"],"type":"string"},
+//                "region":{"type":"string","x-header":"Region"}},
+//  "required":["zone","region"],"type":"object"}
 ```
 
 Like `pattern`, a custom keyword is written to the schema only. Decoding does
@@ -1020,8 +1048,7 @@ a keyword, check it in a validator too.
 
 The value must be exactly one JSON value, or the type does not compile. It is
 written as you wrote it, without the whitespace between its tokens. The keys of
-an object in it are not sorted, and its numbers are not respelled, so write the
-value in canonical form if the whole schema must be canonical. The keyword
+an object in it are not sorted, and its numbers are not respelled. The keyword
 itself is sorted among the schema's other keywords.
 
 A member, a class, or an enum can carry several keywords, each with a key of
@@ -1059,9 +1086,9 @@ recursive root refers to itself as `{"$ref":"#"}`:
 ```cpp
 schemacpp::schema_v<Comment>
 // {"additionalProperties":false,
-//  "properties":{"replies":{"items":{"$ref":"#"},"type":"array"},
-//                "text":{"type":"string"}},
-//  "required":["replies","text"],"type":"object"}
+//  "properties":{"text":{"type":"string"},
+//                "replies":{"items":{"$ref":"#"},"type":"array"}},
+//  "required":["text","replies"],"type":"object"}
 ```
 
 A member whose type is recursive states its own `description`, `default`,
@@ -1161,6 +1188,29 @@ decoded from input. `encode_verbatim(value)` is shorthand for
 it formats typed floating-point values with `std::to_chars`'s shortest
 round-trip spelling and copies validated `Json` members byte for byte. Tool
 results are encoded this way.
+
+**Schemas in a larger document.** The default spelling undoes a schema's
+[property order](#schemas), because it sorts the keys of every `Json` it embeds.
+Write a request or a tool list that holds a schema verbatim:
+
+```cpp
+struct ListedTool {
+  std::string name;
+  schemacpp::Json input_schema;
+};
+
+ListedTool listed{
+    .name = "judge",
+    .input_schema = {std::string{schemacpp::schema_v<Verdict>}},
+};
+auto sorted = schemacpp::encode(listed);         // lists answer first
+auto kept = schemacpp::encode_verbatim(listed);  // lists reasoning first
+```
+
+`encode(listed, {.json = schemacpp::JsonSpelling::verbatim})` keeps the order
+too. `encode_pretty`, `JsonView::to_json()` and
+[`canonicalize_json`](#decoding-and-errors) always sort, so do not pass a schema
+through them on its way to a model.
 
 To reuse an output buffer across calls, pass a `std::string&` to
 `encode_into(value, output, options)` or `encode_verbatim_into(value, output)`.
@@ -1729,7 +1779,9 @@ Each `BoundTool` has a `name`, a `description`, an `input_schema`, an
 `output_schema`, and an `invoke` handler. Two optional function annotations
 give the host a display `title` and a `deprecated` flag for its catalog.
 They default to an empty string and `false`. They leave the tool name,
-schemas and invocation unchanged.
+schemas and invocation unchanged. To send the schemas on in a struct of your
+own, write it with `encode_verbatim`: plain `encode` would sort their properties
+([Schemas in a larger document](#encoding)).
 
 ```cpp
 [[= schemacpp::tool{"Read a record"}, = schemacpp::title{"Legacy lookup"},
@@ -1816,8 +1868,8 @@ auto bound = schemacpp::bind<^^catalog>();
 const auto& search = bound[0];
 search.input_schema.text;
 // {"additionalProperties":false,
-//  "properties":{"limit":{"maximum":50,"minimum":1,"type":"integer"},
-//                "query":{"description":"Title or author","type":"string"}},
+//  "properties":{"query":{"description":"Title or author","type":"string"},
+//                "limit":{"maximum":50,"minimum":1,"type":"integer"}},
 //  "required":["query"],"type":"object"}
 
 auto ok = search.invoke(R"({"query":"dune"})");
@@ -2336,7 +2388,8 @@ result, see [For library authors](#for-library-authors).
   reads annotations of its own.
 - `declaration_order_v<T>` gives the indexes into `keys_v<T>`, `fields_v<T>`,
   and `field_members_v<T>` in C++ declaration order, with each `flatten` member
-  replaced in place by its own fields.
+  replaced in place by its own fields. This is the order in which `schema_v<T>`
+  lists them.
 - `enumerators_v<E>` lists the JSON names of an enum's enumerators, in
   declaration order.
 - `enumerator_named<E>(name)` returns the enumerator whose JSON name is `name`
@@ -2519,9 +2572,9 @@ shell::run<^^timers::remaining>(*input); // 180 s
 const auto short_input = schemacpp::JsonView::parse(R"({"name":"tea"})");
 shell::run<^^timers::remaining>(*short_input);
 // $.laps is a required member; expected {"additionalProperties":false,
-//  "properties":{"laps":{"type":"integer"},
-//                "name":{"type":"string"}},
-//  "required":["laps","name"],"type":"object"}
+//  "properties":{"name":{"type":"string"},
+//                "laps":{"type":"integer"}},
+//  "required":["name","laps"],"type":"object"}
 ```
 
 A function that cannot be bound fails once, under the library's name:

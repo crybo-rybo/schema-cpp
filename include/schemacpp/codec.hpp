@@ -60,12 +60,13 @@ concept ToolArguments = detail::tool_arguments_problem(^^Type).empty();
 /// repeated submodels in local $defs.
 enum class SchemaMode { standard, compact };
 
-/// Canonical JSON Schema generated for any SupportedValue.
+/// JSON Schema generated for any SupportedValue. Properties are in declaration
+/// order, and every other key is sorted.
 template <typename Value, SchemaMode Mode = SchemaMode::standard>
 inline constexpr std::string_view schema_v =
     detail::checked_schema<Value>(Mode == SchemaMode::compact);
 
-/// Canonical JSON Schema generated for a reflected ToolArguments aggregate.
+/// The same schema, for a reflected ToolArguments aggregate alone.
 template <typename Args, SchemaMode Mode = SchemaMode::standard>
 inline constexpr std::string_view input_schema_v =
     detail::checked_input_schema<Args>(Mode == SchemaMode::compact);
@@ -80,7 +81,8 @@ enum class NumberSpelling : std::uint8_t {
 
 /// How embedded `Json` values are written during encoding.
 enum class JsonSpelling : std::uint8_t {
-  /// Re-spells embedded `Json` canonically (sorted keys, no whitespace).
+  /// Re-spells embedded `Json` canonically (sorted keys, no whitespace). An
+  /// embedded schema loses the order of its properties.
   canonical,
   /// Validates and copies embedded `Json` bytes verbatim.
   verbatim,

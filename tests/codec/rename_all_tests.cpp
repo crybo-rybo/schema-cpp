@@ -513,7 +513,9 @@ TEST_CASE("a class's rule names its members in JSON") {
   // The guide's value.
   const Tool guide{
       .name = "search", .input_schema = {"{}"}, .read_only_hint = true, .meta = {"{}"}};
-  CHECK(encoded(guide) ==
+  const auto verbatim = schemacpp::encode_verbatim(guide);
+  REQUIRE(verbatim);
+  CHECK(verbatim->text ==
         R"({"_meta":{},"inputSchema":{},"name":"search","readOnlyHint":true})");
 }
 

@@ -112,9 +112,11 @@ auto registry = schemacpp::ToolSet<>::make(std::move(bound));
 const auto* search = registry->find("search_docs");
 // search->input_schema.text (compact JSON, wrapped here for readability):
 //   {"additionalProperties":false,
-//    "properties":{"limit":{"maximum":50,"minimum":1,"type":"integer"},
-//                  "query":{"description":"Search query","type":"string"}},
+//    "properties":{"query":{"description":"Search query","type":"string"},
+//                  "limit":{"maximum":50,"minimum":1,"type":"integer"}},
 //    "required":["query"],"type":"object"}
+// To embed a schema in a struct of your own, write it with encode_verbatim:
+// plain encode would sort its properties.
 
 // Dispatch by name: decodes & validates arguments, calls the function, encodes the result.
 const char* valid_args = R"({"query": "reflection"})";
@@ -161,6 +163,9 @@ auto err = registry->invoke("search_docs", invalid_args);
 - `schema_v<T>` and `input_schema_v<Args>` as `constexpr std::string_view`,
   including `$defs` / `$ref` for recursive types and optional
   `SchemaMode::compact` reference sharing.
+- `properties` and `required` follow declaration order, and a variant's tag comes
+  first, because models generally write structured output in
+  [that order](docs/guide.md#schemas).
 - `anyOf` / `oneOf`, `default`, `title`, `description`, `format`, `deprecated`,
   custom keywords (`keyword` / `keyword_string`), and MCP-compatible titled
   enum schemas.
