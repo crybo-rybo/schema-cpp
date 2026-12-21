@@ -147,8 +147,8 @@ auto err = registry->invoke("search_docs", invalid_args);
 - **Decoding & diagnostics:** Multi-error JSONPath and RFC 6901 JSON Pointer
   diagnostics, `Error` equality, `std::string_view` error builders (`fail`,
   `rejection`, `tool_error`), and `constexpr` `to_string` helpers for
-  `IssueKind`, `ErrorStage`, and `JsonErrorKind`. Decode directly from text,
-  `Json`, `JsonView`, or borrowed `JsonRef` handles without re-parsing. Use
+  `IssueKind`, `ErrorStage`, and `JsonErrorKind`. Decode from text or `Json`,
+  or reuse parsed data with `JsonView` or a borrowed `JsonRef`. Use
   [`DecodeOptions`](docs/guide.md#decoding-and-errors) to
   coerce stringified values (`coerce_scalars`, `coerce_structures`), reject
   duplicate keys (`reject_duplicate_keys`), check defaults
@@ -179,10 +179,10 @@ auto err = registry->invoke("search_docs", invalid_args);
 - Auto-generated `input_schema` and `output_schema`, `O(1)` `ToolSet` name
   dispatch (`find`, `contains`, `size`, `empty`), dependency-injected call
   contexts, refusable `supplier<Param, Context>` extractors (auth, DB handles,
-  `std::stop_token`), automatic result validation, parsed `JsonView` / borrowed
-  `JsonRef` / zero-copy `const Json&` invocation without re-parsing, and a
-  lightweight `<schemacpp/bound_tool.hpp>` header without reflection
-  dependencies for tool-host interfaces.
+  `std::stop_token`), and automatic result validation.
+- Typed tools reuse parsed `JsonView` and `JsonRef` arguments. They borrow and
+  parse the text of a `const Json&` on each call. C++26 hosts can use
+  `<schemacpp/bound_tool.hpp>` without enabling reflection.
 - Separate host `message` vs. model-safe `model_message` errors for agent retry
   loops, plus library-author primitives (`arguments_t`, `apply`, `try_apply`
   with or without context, `describe`, `annotated_functions_of`) for building

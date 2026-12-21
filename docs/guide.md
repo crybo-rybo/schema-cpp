@@ -9,6 +9,12 @@ live in `inline namespace annotations`, so you can write either
 unqualified annotations without pulling the rest of `schemacpp` into scope.
 Examples below use qualified names so each snippet stands on its own.
 
+A C++26 host that only consumes bound tools can include
+`<schemacpp/bound_tool.hpp>` and link `schemacpp::json` without enabling
+reflection. Creating typed bindings still requires `schemacpp::schemacpp`.
+The layout of owning JSON views has changed since v0.11.0. Rebuild the
+compiled JSON library and all consumers together with matching headers.
+
 - [Models](#models)
 - [Adapting a domain type](#adapting-a-domain-type)
 - [Annotations](#annotations)
@@ -1170,6 +1176,8 @@ or `encode_pretty_into(value, output, indent)`.
 All append one value, return `Status`, and restore the buffer's prior contents
 on failure. Clear the buffer between calls to reuse capacity. Inputs that alias
 the output buffer are handled safely via temporary storage when needed.
+`encode_pretty_into` builds one compact JSON temporary, then writes the
+indented result directly into the destination.
 
 Since v0.10.0, `encode`, `encode_into`, and `encode_checked` have overloads
 that accept `EncodeOptions`. When passing an encoder as a callback, use a
@@ -1682,18 +1690,24 @@ patch, so its fields can change independently under their usual keys.
 `patch_t<T>` rejects another patch and argument objects with defaulted
 parameters, whose positional dependencies prevent independent updates.
 
-`apply_patch` returns a `Status`. For models with checks, it runs `validate`
-on an updated copy, including unchanged fields and class validators.
-This requires a copy-constructible model, including skipped state and
-extension properties. A validation failure leaves the original untouched. Supplied members are
-checked during both decoding and application. Models without checks update
-only the supplied fields in place and can be patched at compile time.
+`apply_patch` returns a `Status`. Models without checks update only the
+supplied fields in place and can be patched at compile time. Checked models
+must be copy-constructible, including skipped state and extension properties.
+Application validates the updated model, including unchanged fields. Supplied
+members are checked during both decoding and application.
+
+For built-in checks on fields with safe, nonthrowing swaps, such as numbers,
+strings and ordinary vectors of unchecked values, the library swaps in
+supplied replacements and reverses those swaps if validation fails or throws.
+An edit to a number can therefore leave a large string in place. Models with
+user validators, extension properties or other storage such as custom
+allocator vectors use a separate copy and commit it only after validation
+succeeds. A failed validation leaves the original untouched.
 
 Pass an lvalue patch to copy its supplied values and reuse it. With
 `apply_patch(user, std::move(change))`, replacements move into the model
 or its validation copy. Treat the patch as moved from even on validation
-failure. A checked model still pays for copying the original on a small
-edit. Assignment exceptions propagate. If an assignment throws during an
+failure. Assignment exceptions propagate. If an assignment throws during an
 in-place update or the final move into the original, earlier assignments
 may already have taken effect. Because both overloads exist,
 `&schemacpp::apply_patch<Model>` is ambiguous; name the reusable one with
@@ -2194,12 +2208,18 @@ callable. A custom handler taking a `JsonView` can keep a copy of that view,
 even when the caller supplied temporary text.
 
 A view goes wherever `invoke` takes a `Json`: after the context if there is
-one, in a `ToolSet`, and in a `bind_handler` handler. Borrowed `JsonRef`
-handles (from `JsonView::elements()` / `members()`) and lvalue `const Json&`
-values are accepted directly too without re-parsing or copying argument text on
-typed handlers. Both calls return the same
-result for the same arguments. Only a text call can fail with `tool arguments
-are not valid JSON`, because a view is JSON already. A view of something that is
+one, in a `ToolSet`, and in a `bind_handler` handler. Typed handlers reuse
+the parsed nodes of both `JsonView` and borrowed `JsonRef` arguments. A
+`const Json&` holds text, so typed handlers borrow its bytes and parse them
+on every call. For repeated calls, parse once and pass a view or a ref.
+
+A custom handler taking an owning `JsonView` reparses a `JsonRef`'s source
+to give the handler a document it can retain. A handler taking `Json` by
+value gets a copy of the text from a view, ref, or lvalue `Json`. Pass an
+rvalue `Json` to transfer its storage to that handler.
+
+Invalid argument text can fail with `tool arguments are not valid JSON`.
+A view of something that is
 not an object fails as its text does:
 
 ```cpp

@@ -36,3 +36,11 @@ set_target_properties(
   schemacpp_json_consumer
   PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
 )
+
+# A tool host can use bound handlers without enabling reflection.
+add_executable(schemacpp_host_consumer host.cpp)
+target_link_libraries(schemacpp_host_consumer PRIVATE schemacpp::json)
+set_target_properties(
+  schemacpp_host_consumer
+  PROPERTIES CXX_STANDARD 26 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
+)

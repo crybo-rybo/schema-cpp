@@ -35,24 +35,53 @@ consteval std::meta::info patch_member(const std::meta::info member) {
       std::meta::substitute(wrapper, {std::meta::type_of(member)}), options);
 }
 
-template <typename Model> struct synthesized_patch {
-  static constexpr auto problem = [] consteval -> std::string_view {
-    if constexpr (is_qualified(^^Model) || kind_of(^^Model) != value_kind::aggregate) {
-      return static_string(
-          "schemacpp::patch_t requires an unqualified plain aggregate, got " +
-          display(^^Model));
-    } else if constexpr (patch_model_of(^^Model) != std::meta::info{}) {
-      return "schemacpp::patch_t cannot update another patch";
-    } else {
-      for (const auto member : data_members_of(^^Model)) {
-        if (is_defaulted_argument(member)) {
-          return "schemacpp::patch_t cannot update defaulted function arguments "
-                 "independently";
-        }
-      }
+consteval std::string_view patch_target_problem(const std::meta::info type) {
+  if (is_qualified(type) || kind_of(type) != value_kind::aggregate) {
+    return static_string(
+        "schemacpp::patch_t requires an unqualified plain aggregate, got " +
+        display(type));
+  }
+  if (patch_model_of(type) != std::meta::info{}) {
+    return "schemacpp::patch_t cannot update another patch";
+  }
+  for (const auto member : data_members_of(type)) {
+    if (is_defaulted_argument(member)) {
+      return "schemacpp::patch_t cannot update defaulted function arguments "
+             "independently";
     }
-    return supported_diagnostic<Model>();
-  }();
+  }
+  return {};
+}
+
+consteval std::string_view flattened_patch_problem(const std::meta::info type) {
+  for (const auto member : data_members_of(type)) {
+    if (!is_flattened(member)) {
+      continue;
+    }
+    const auto member_type = std::meta::type_of(member);
+    if (const auto problem = patch_target_problem(member_type); !problem.empty()) {
+      return problem;
+    }
+    if (const auto nested = flattened_patch_problem(member_type); !nested.empty()) {
+      return nested;
+    }
+  }
+  return {};
+}
+
+template <typename Type> consteval std::string_view patch_problem() {
+  if constexpr (constexpr auto target = patch_target_problem(^^Type); !target.empty()) {
+    return target;
+  } else if constexpr (constexpr auto supported = supported_diagnostic<Type>();
+                       !supported.empty()) {
+    return supported;
+  } else {
+    return flattened_patch_problem(^^Type);
+  }
+}
+
+template <typename Model> struct synthesized_patch {
+  static constexpr auto problem = patch_problem<Model>();
   static_assert(problem.empty(), problem);
   struct type;
 
