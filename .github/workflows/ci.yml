@@ -106,9 +106,10 @@ jobs:
       - name: Use the source tree
         if: matrix.mode == 'subdirectory'
         run: echo "CONSUMER_ARGS=-DSCHEMACPP_SOURCE_DIR=${GITHUB_WORKSPACE}" >> "${GITHUB_ENV}"
-      - name: Build and run both consumers
+      - name: Build and run package consumers
         run: |
           cmake -S tests/package -B build/consumer -G Ninja "${CONSUMER_ARGS}"
           cmake --build build/consumer
           build/consumer/schemacpp_package_consumer
           build/consumer/schemacpp_json_consumer
+          build/consumer/schemacpp_host_consumer

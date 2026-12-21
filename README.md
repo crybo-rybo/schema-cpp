@@ -145,17 +145,23 @@ auto err = registry->invoke("search_docs", invalid_args);
   `properties`, decode-time `normalize<&fn>`, custom validators (`check<&fn>`,
   `[[= validator]]`), and standalone `validate()`.
 - **Decoding & diagnostics:** Multi-error JSONPath and RFC 6901 JSON Pointer
-  diagnostics. Use [`DecodeOptions`](docs/guide.md#decoding-and-errors) to
+  diagnostics, `Error` equality, `std::string_view` error builders (`fail`,
+  `rejection`, `tool_error`), and `constexpr` `to_string` helpers for
+  `IssueKind`, `ErrorStage`, and `JsonErrorKind`. Decode from text or `Json`,
+  or reuse parsed data with `JsonView` or a borrowed `JsonRef`. Use
+  [`DecodeOptions`](docs/guide.md#decoding-and-errors) to
   coerce stringified values (`coerce_scalars`, `coerce_structures`), reject
   duplicate keys (`reject_duplicate_keys`), check defaults
   (`validate_defaults`), require explicit keys even for defaulted members
   (`require_all_members`), or store embedded `Json` in canonical form
   (`canonicalize_json`).
 - **Encoding:** Pass [`EncodeOptions`](docs/guide.md#encoding) to `encode`,
-  `encode_into`, or `encode_checked` for canonical floating-point numbers while
-  optionally preserving embedded `Json` byte for byte; use `encode_pretty` for
-  indented output or `encode_verbatim` for shortest round-trip numbers and
-  verbatim payloads.
+  `encode_into`, `encode_checked`, or `encode_checked_into` for canonical
+  floating-point numbers while optionally preserving embedded `Json` byte for
+  byte; use `encode_pretty` / `encode_pretty_into` for indented output or
+  `encode_verbatim` / `encode_verbatim_into` / `encode_verbatim_checked` /
+  `encode_verbatim_checked_into` for shortest round-trip numbers and verbatim
+  payloads.
 
 ### Compile-time JSON Schema
 - `schema_v<T>` and `input_schema_v<Args>` as `constexpr std::string_view`,
@@ -170,27 +176,34 @@ auto err = registry->invoke("search_docs", invalid_args);
 ### LLM & MCP tool calling
 - Bind free functions, namespaces, plain callables (`make_tool`), or stateful
   class toolboxes (`std::shared_ptr<T>`) with `[[= tool{...}]]`.
-- Auto-generated `input_schema` and `output_schema`, `ToolSet` name dispatch,
-  dependency-injected call contexts, refusable `supplier<Param, Context>`
-  extractors (auth, DB handles, `std::stop_token`), automatic result
-  validation, and parsed `JsonView` invocation without re-parsing.
+- Auto-generated `input_schema` and `output_schema`, `O(1)` `ToolSet` name
+  dispatch (`find`, `contains`, `size`, `empty`), dependency-injected call
+  contexts, refusable `supplier<Param, Context>` extractors (auth, DB handles,
+  `std::stop_token`), and automatic result validation.
+- Typed tools reuse parsed `JsonView` and `JsonRef` arguments. They borrow and
+  parse the text of a `const Json&` on each call. C++26 hosts can use
+  `<schemacpp/bound_tool.hpp>` without enabling reflection.
 - Separate host `message` vs. model-safe `model_message` errors for agent retry
-  loops, plus library-author primitives (`arguments_t`, `apply`, `try_apply`,
-  `describe`, `annotated_functions_of`) for building MCP servers, JSON-RPC
-  handlers, HTTP routes, or CLIs.
+  loops, plus library-author primitives (`arguments_t`, `apply`, `try_apply`
+  with or without context, `describe`, `annotated_functions_of`) for building
+  MCP servers, JSON-RPC handlers, HTTP routes, or CLIs.
 
 ### Partial updates, introspection & JSON core
-- Auto-generated `patch_t<T>`, `diff`, and `apply_patch` for HTTP `PATCH` /
-  partial updates with absent/null/value semantics and transactional validation.
+- Auto-generated `patch_t<T>`, `diff`, `apply_patch`, and compile-time
+  `patch_diagnostic<T>()` for HTTP `PATCH` / partial updates with
+  absent/null/value semantics and transactional validation.
 - Compile-time metadata and visitation (`fields_v`, `keys_v`, `tags_v`,
   `field_members_v`, `declaration_order_v`, `enumerators_v`, `enumerator_name`,
   `enumerator_named`, `for_each_field`, `for_each_key_value`,
   `for_each_change`) with concise single `static_assert` diagnostics.
 - Standalone C++23 JSON core (`schemacpp::json`, `<schemacpp/json.hpp>`) with a
-  strict parser, `JsonView`, RFC 6901 JSON Pointers, `constexpr`
-  `compact_json`, `is_valid_json`, `is_valid_utf8`, `encode_base64`, and
-  `decode_base64`, structured `Error::json_error` (`JsonErrorKind` such as
-  `invalid_utf8` or `duplicate_key`), and canonical or pretty formatting.
+  strict parser, `JsonView` and `JsonRef` (`key_at`, `value_at`,
+  `to_json_into`, random-access `elements()`/`members()`, `JsonView == JsonRef`,
+  `to_string(JsonKind)`), RFC 6901 JSON Pointers, `constexpr` `compact_json`,
+  `is_valid_json`, `is_valid_utf8`, `encode_base64`, and `decode_base64`,
+  structured `Error::json_error`
+  (`JsonErrorKind` such as `invalid_utf8` or `duplicate_key`), and canonical or
+  pretty formatting.
 
 **[Read the guide](docs/guide.md)** for full documentation. See
 [`examples/configuration.cpp`](examples/configuration.cpp) for a model and

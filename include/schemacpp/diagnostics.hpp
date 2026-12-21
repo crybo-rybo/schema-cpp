@@ -8,6 +8,8 @@
 #include <schemacpp/codec.hpp>
 #include <schemacpp/detail/defaults.hpp>
 #include <schemacpp/detail/meta.hpp>
+#include <schemacpp/detail/model.hpp>
+#include <schemacpp/detail/patch.hpp>
 #include <schemacpp/detail/tools.hpp>
 #include <schemacpp/tools.hpp>
 #include <string_view>
@@ -52,6 +54,11 @@ template <typename Type>
 template <typename Type>
 [[nodiscard]] consteval std::string_view decodable_diagnostic() {
   return detail::decodable_diagnostic<Type>();
+}
+
+/// Diagnostic reason why patch_t<Type> is ill-formed, or empty.
+template <typename Type> [[nodiscard]] consteval std::string_view patch_diagnostic() {
+  return detail::patch_problem<Type>();
 }
 
 /// Diagnostic reason why Type does not satisfy ToolArguments, or empty.
