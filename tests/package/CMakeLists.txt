@@ -25,6 +25,13 @@ else()
   endif()
 endif()
 
+# Existing consumers still link the original target names.
+foreach(target IN ITEMS schemacpp::schemacpp schemacpp::json)
+  if(NOT TARGET ${target})
+    message(FATAL_ERROR "The original target ${target} is missing")
+  endif()
+endforeach()
+
 add_executable(schemacpp_package_consumer main.cpp)
 target_link_libraries(schemacpp_package_consumer PRIVATE schema-cpp::schema-cpp)
 # The version macros must spell the version that CMake reports for the package.
@@ -40,12 +47,4 @@ target_link_libraries(schemacpp_json_consumer PRIVATE schema-cpp::json)
 set_target_properties(
   schemacpp_json_consumer
   PROPERTIES CXX_STANDARD 23 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
-)
-
-# Exercise the original target name with a host that needs no reflection.
-add_executable(schemacpp_host_consumer host.cpp)
-target_link_libraries(schemacpp_host_consumer PRIVATE schemacpp::json)
-set_target_properties(
-  schemacpp_host_consumer
-  PROPERTIES CXX_STANDARD 26 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
 )

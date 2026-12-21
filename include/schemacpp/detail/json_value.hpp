@@ -1,9 +1,7 @@
 #pragma once
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <optional>
 #include <schemacpp/error.hpp>
@@ -90,14 +88,10 @@ private:
     const Member* members;
   };
 
-  // The low byte holds JsonKind and duplicate flags (local and subtree).
+  // The low byte holds JsonKind and a flag for objects with repeated keys.
   // The upper 56 bits hold length or count.
   static constexpr unsigned int kind_bits = 8;
   static constexpr std::uint64_t duplicate_bit = 0x80U;
-  static constexpr std::uint64_t subtree_duplicate_bit = 0x40U;
-  static constexpr std::uint64_t any_duplicate_mask =
-      duplicate_bit | subtree_duplicate_bit;
-  static constexpr std::uint64_t kind_mask = 0x3FU;
 
   [[nodiscard]] const Member* repeated_key() const noexcept;
 
@@ -125,6 +119,7 @@ struct Member {
 };
 
 inline JsonKind Value::kind() const noexcept {
+  constexpr std::uint64_t kind_mask = duplicate_bit - 1U;
   return static_cast<JsonKind>(meta_ & kind_mask);
 }
 
@@ -203,57 +198,6 @@ inline Object Value::members() const noexcept {
 inline std::size_t Value::size() const noexcept {
   const JsonKind held = kind();
   return held == JsonKind::array || held == JsonKind::object ? extent() : 0;
-}
-
-[[nodiscard]] inline int fast_compare_key(const std::string_view left,
-                                          const std::string_view right) noexcept {
-  const std::size_t common = std::min(left.size(), right.size());
-  if (common != 0 && left[0] != right[0]) {
-    return static_cast<unsigned char>(left[0]) < static_cast<unsigned char>(right[0])
-               ? -1
-               : 1;
-  }
-  if (common > 1U) {
-    const int cmp = std::memcmp(left.data(), right.data(), common);
-    if (cmp != 0) {
-      return cmp;
-    }
-  }
-  if (left.size() < right.size()) {
-    return -1;
-  }
-  return left.size() > right.size() ? 1 : 0;
-}
-
-inline const Value* Value::find(const std::string_view key) const noexcept {
-  const Object all = members();
-  if (all.size() <= 6U) {
-    for (const auto& entry : all) {
-      if (entry.key.size() == key.size() &&
-          (key.empty() ||
-           (entry.key[0] == key[0] &&
-            (key.size() == 1U ||
-             std::memcmp(entry.key.data(), key.data(), key.size()) == 0)))) {
-        return &entry.value;
-      }
-    }
-    return nullptr;
-  }
-  std::size_t low = 0;
-  std::size_t high = all.size();
-  while (low < high) {
-    const std::size_t mid = low + ((high - low) >> 1U);
-    const int cmp = fast_compare_key(all[mid].key, key);
-    if (cmp == 0) {
-      return &all[mid].value;
-    }
-    if (cmp < 0) {
-      low = mid + 1U;
-    } else {
-      high = mid;
-    }
-  }
-  return nullptr;
 }
 
 inline std::string_view Value::source() const noexcept {

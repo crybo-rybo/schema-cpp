@@ -489,22 +489,3 @@ TEST_CASE("wide object", "[codec][wide]") {
   measure("wide decode, text", [&] { return schemacpp::decode<Wide>(text); }, decoded);
   measure("wide decode, view", [&] { return schemacpp::decode<Wide>(view); }, decoded);
 }
-
-TEST_CASE("skewed payload sizes", "[codec][capacity]") {
-  using Rows = std::vector<std::array<int, 4096>>;
-  const auto input = schemacpp::encode(Rows(1)).value();
-  measure(
-      "decode one 4096-int row", [&] { return schemacpp::decode<Rows>(input); },
-      [](const auto& rows) {
-        return rows && rows->size() == 1 &&
-               rows->capacity() * sizeof(Rows::value_type) <= 128U * 1024U;
-      });
-  std::vector<std::string> values(1024);
-  values.front().assign(65536, 'x');
-  measure(
-      "encode one large string among short strings",
-      [&] { return schemacpp::encode(values); },
-      [](const auto& output) {
-        return output && output->text.capacity() < 1024U * 1024U;
-      });
-}

@@ -200,31 +200,3 @@ TEST_CASE("bound tools honor DecodeOptions::canonicalize_json") {
   CHECK(text_dup.error().stage == schemacpp::ErrorStage::arguments);
   CHECK(view_dup.error().stage == schemacpp::ErrorStage::arguments);
 }
-
-TEST_CASE(
-    "rvalue Json results move without copying and lvalue Json calls preserve input") {
-  schemacpp::Json large{.text = R"(")" + std::string(4096, 'a') + R"(")"};
-  const void* const returned_ptr = large.text.data();
-  const auto moved = schemacpp::encode_tool_result(std::move(large));
-  REQUIRE(moved);
-  CHECK(moved->text.data() == returned_ptr);
-
-  const schemacpp::Json kept{.text = R"({"document":1})"};
-  const auto tools = schemacpp::bind<^^document_tools>();
-  const auto forwarded = tools[1].invoke(kept);
-  REQUIRE(forwarded);
-  CHECK(forwarded->text == "1");
-  CHECK(kept.text == R"({"document":1})");
-
-  const void* seen_ptr = nullptr;
-  const schemacpp::ToolFunction<> raw_handler =
-      [&seen_ptr](schemacpp::Json arguments) -> schemacpp::Result<schemacpp::Json> {
-    seen_ptr = arguments.text.data();
-    return arguments;
-  };
-  schemacpp::Json payload{.text = std::string(4096, 'b')};
-  const void* const payload_ptr = payload.text.data();
-  const auto raw_res = raw_handler(std::move(payload));
-  REQUIRE(raw_res);
-  CHECK(seen_ptr == payload_ptr);
-}

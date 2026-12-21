@@ -40,36 +40,18 @@ template <typename Value> [[nodiscard]] Status check_result(const Value& value) 
   return {};
 }
 
-template <typename Return>
-[[nodiscard]] Result<Json> encode_tool_value(Return&& value) {
-  using Value = std::remove_cvref_t<Return>;
-  if constexpr (std::same_as<Value, Json> && std::is_rvalue_reference_v<Return&&> &&
-                !std::is_const_v<std::remove_reference_t<Return>>) {
-    if (check_json(value.text, 0) != json_validity::valid) [[unlikely]] {
-      return std::unexpected(Error{.message = "$ is not valid JSON",
-                                   .stage = ErrorStage::result_encoding});
+template <typename Value>
+[[nodiscard]] Result<Json> encode_tool_value(const Value& value) {
+  if constexpr (has_checks_v<Value>) {
+    if (auto valid = check_result<Value>(value); !valid) {
+      return std::unexpected(std::move(valid.error()));
     }
-    return std::move(value);
-  } else if constexpr (kind_of(^^Value) == value_kind::adapted) {
-    auto wire = adapter<Value>::to_wire(value);
-    if (!wire) {
-      decode_report report{};
-      decode_cursor{report}.reject(wire.error());
-      return std::unexpected(invalid_result_error(report));
-    }
-    return encode_tool_value(std::move(*wire));
-  } else {
-    if constexpr (has_checks_v<Value>) {
-      if (auto valid = check_result<Value>(value); !valid) {
-        return std::unexpected(std::move(valid.error()));
-      }
-    }
-    auto encoded = encode_value<Value>(value);
-    if (!encoded) {
-      encoded.error().stage = ErrorStage::result_encoding;
-    }
-    return encoded;
   }
+  auto encoded = encode_value<Value>(value);
+  if (!encoded) {
+    encoded.error().stage = ErrorStage::result_encoding;
+  }
+  return encoded;
 }
 
 [[nodiscard]] inline Json acknowledgment() { return Json{.text = "{}"}; }
@@ -85,10 +67,10 @@ template <typename Return>
     if constexpr (is_acknowledgment(^^ResultType)) {
       return acknowledgment();
     } else {
-      return encode_tool_value(*std::forward<Return>(result));
+      return encode_tool_value(*result);
     }
   } else {
-    return encode_tool_value(std::forward<Return>(result));
+    return encode_tool_value(result);
   }
 }
 
@@ -108,43 +90,20 @@ template <typename Context>
 using context_argument_t =
     std::conditional_t<std::is_void_v<Context>, no_context, Context>;
 
-[[nodiscard]] constexpr bool is_default_options(const DecodeOptions& options) noexcept {
-  return !options.coerce_scalars && !options.coerce_structures &&
-         !options.validate_defaults && !options.reject_duplicate_keys &&
-         !options.canonicalize_json && !options.require_all_members;
-}
-
-template <typename Args, bool DefaultOptions>
-[[nodiscard]] Result<Args> decode_tool_arguments(const json_node input,
-                                                 const DecodeOptions& options) {
-  if constexpr (std::same_as<Args, no_arguments>) {
-    if (input.kind() == JsonKind::object && input.size() == 0U) [[likely]] {
-      return no_arguments{};
-    }
-  }
-  if constexpr (DefaultOptions) {
-    return detail::decode<Args>(input, DecodeOptions{});
+template <typename Context, typename Body>
+[[nodiscard]] ToolFunction<Context> tool_function_of(Body body) {
+  if constexpr (std::is_void_v<Context>) {
+    return ToolFunction<Context>{
+        std::in_place_type<json_node>,
+        [body = std::move(body)](const json_node input) -> Result<Json> {
+          return body(no_context{}, input);
+        }};
   } else {
-    return detail::decode<Args>(input, options);
+    return ToolFunction<Context>{
+        std::in_place_type<json_node>,
+        [body = std::move(body)](const Context& context, const json_node input)
+            -> Result<Json> { return body(context, input); }};
   }
-}
-
-template <typename Args, typename Context, bool DefaultOptions, typename Callable>
-[[nodiscard]] Result<Json>
-invoke_custom_handler(const Callable& callable,
-                      [[maybe_unused]] const context_argument_t<Context>& context,
-                      const json_node input, const DecodeOptions& options) {
-  auto arguments = decode_tool_arguments<Args, DefaultOptions>(input, options);
-  if (!arguments) {
-    return argument_failure(std::move(arguments.error()));
-  }
-  return run_tool([&]() -> decltype(auto) {
-    if constexpr (takes_context_first<Callable, Context, Args>) {
-      return std::invoke(callable, context, std::move(*arguments));
-    } else {
-      return std::invoke(callable, std::move(*arguments));
-    }
-  });
 }
 
 // Invokes stored callable as const; contextual overload wins if both match.
@@ -152,41 +111,22 @@ template <typename Args, typename Context, typename Handler>
 [[nodiscard]] ToolFunction<Context>
 make_tool_handler(Handler&& handler, const DecodeOptions& options = {}) {
   using Callable = std::decay_t<Handler>;
-  if (is_default_options(options)) {
-    if constexpr (std::is_void_v<Context>) {
-      return ToolFunction<Context>{
-          std::in_place_type<json_node>,
-          [callable = Callable{std::forward<Handler>(handler)}](
-              const json_node input) -> Result<Json> {
-            return invoke_custom_handler<Args, Context, true>(callable, no_context{},
-                                                              input, {});
-          }};
-    } else {
-      return ToolFunction<Context>{
-          std::in_place_type<json_node>,
-          [callable = Callable{std::forward<Handler>(handler)}](
-              const Context& context, const json_node input) -> Result<Json> {
-            return invoke_custom_handler<Args, Context, true>(callable, context, input,
-                                                              {});
-          }};
-    }
-  }
-  if constexpr (std::is_void_v<Context>) {
-    return ToolFunction<Context>{std::in_place_type<json_node>,
-                                 [callable = Callable{std::forward<Handler>(handler)},
-                                  options](const json_node input) -> Result<Json> {
-                                   return invoke_custom_handler<Args, Context, false>(
-                                       callable, no_context{}, input, options);
-                                 }};
-  } else {
-    return ToolFunction<Context>{
-        std::in_place_type<json_node>,
-        [callable = Callable{std::forward<Handler>(handler)},
-         options](const Context& context, const json_node input) -> Result<Json> {
-          return invoke_custom_handler<Args, Context, false>(callable, context, input,
-                                                             options);
-        }};
-  }
+  return tool_function_of<Context>(
+      [callable = Callable{std::forward<Handler>(handler)},
+       options]([[maybe_unused]] const context_argument_t<Context>& context,
+                const json_node input) -> Result<Json> {
+        auto arguments = detail::decode<Args>(input, options);
+        if (!arguments) {
+          return argument_failure(std::move(arguments.error()));
+        }
+        return run_tool([&]() -> decltype(auto) {
+          if constexpr (takes_context_first<Callable, Context, Args>) {
+            return std::invoke(callable, context, std::move(*arguments));
+          } else {
+            return std::invoke(callable, std::move(*arguments));
+          }
+        });
+      });
 }
 
 // Call helpers depend only on Function, Context, and Args (whose identity encodes
@@ -388,12 +328,9 @@ template <typename Applied, typename Call>
 }
 
 template <typename Binding, typename Context, typename Object, typename Args>
-auto try_apply_binding(Object* object, const context_argument_t<Context>& context,
-                       Args& arguments) {
+auto try_apply_binding(Object* object, const Context& context, Args& arguments) {
   constexpr std::string_view problem = object_diagnostic<Binding, Object>(
-      "schemacpp::try_apply", std::is_void_v<Context>
-                                  ? "try_apply(object, arguments)"
-                                  : "try_apply(object, context, arguments)");
+      "schemacpp::try_apply", "try_apply(object, context, arguments)");
   static_assert(problem.empty(), problem);
   if constexpr (is_bound_v<Binding> && problem.empty()) {
     using Return = typename[:std::meta::return_type_of(Binding::function):];
@@ -408,112 +345,29 @@ auto try_apply_binding(Object* object, const context_argument_t<Context>& contex
   }
 }
 
-template <typename Tool, typename Context, bool DefaultOptions, typename Object>
-[[nodiscard]] Result<Json>
-invoke_bound_function(Object* const object, const context_argument_t<Context>& context,
-                      const json_node input, const DecodeOptions& options) {
-  using Binding = typename Tool::binding;
-  using Args = function_arguments_t<Binding>;
-  auto arguments = decode_tool_arguments<Args, DefaultOptions>(input, options);
-  if (!arguments) {
-    return argument_failure(std::move(arguments.error()));
-  }
-  return supply_then<Binding::function, Context, Result<Json>>(
-      context, [&](auto&&... supplied) -> Result<Json> {
-        return run_tool([&]() -> decltype(auto) {
-          return apply_function<Binding::function, Context>(
-              object, *arguments, std::forward<decltype(supplied)>(supplied)...);
-        });
-      });
-}
-
-template <typename Tool, typename Context>
-[[nodiscard]] ToolFunction<Context>
-make_free_function_handler(const DecodeOptions& options) {
-  if (is_default_options(options)) {
-    if constexpr (std::is_void_v<Context>) {
-      return ToolFunction<Context>{
-          std::in_place_type<json_node>, +[](const json_node input) -> Result<Json> {
-            return invoke_bound_function<Tool, Context, true>(
-                static_cast<void*>(nullptr), no_context{}, input, {});
-          }};
-    } else {
-      return ToolFunction<Context>{
-          std::in_place_type<json_node>,
-          +[](const Context& context, const json_node input) -> Result<Json> {
-            return invoke_bound_function<Tool, Context, true>(
-                static_cast<void*>(nullptr), context, input, {});
-          }};
-    }
-  }
-  if constexpr (std::is_void_v<Context>) {
-    return ToolFunction<Context>{std::in_place_type<json_node>,
-                                 [options](const json_node input) -> Result<Json> {
-                                   return invoke_bound_function<Tool, Context, false>(
-                                       static_cast<void*>(nullptr), no_context{}, input,
-                                       options);
-                                 }};
-  } else {
-    return ToolFunction<Context>{
-        std::in_place_type<json_node>,
-        [options](const Context& context, const json_node input) -> Result<Json> {
-          return invoke_bound_function<Tool, Context, false>(
-              static_cast<void*>(nullptr), context, input, options);
-        }};
-  }
-}
-
-template <typename Tool, typename Context, typename Object>
-[[nodiscard]] ToolFunction<Context>
-make_member_function_handler(std::shared_ptr<Object> object,
-                             const DecodeOptions& options) {
-  if (is_default_options(options)) {
-    if constexpr (std::is_void_v<Context>) {
-      return ToolFunction<Context>{
-          std::in_place_type<json_node>,
-          [object = std::move(object)](const json_node input) -> Result<Json> {
-            return invoke_bound_function<Tool, Context, true>(object.get(),
-                                                              no_context{}, input, {});
-          }};
-    } else {
-      return ToolFunction<Context>{
-          std::in_place_type<json_node>,
-          [object = std::move(object)](const Context& context,
-                                       const json_node input) -> Result<Json> {
-            return invoke_bound_function<Tool, Context, true>(object.get(), context,
-                                                              input, {});
-          }};
-    }
-  }
-  if constexpr (std::is_void_v<Context>) {
-    return ToolFunction<Context>{
-        std::in_place_type<json_node>,
-        [object = std::move(object), options](const json_node input) -> Result<Json> {
-          return invoke_bound_function<Tool, Context, false>(object.get(), no_context{},
-                                                             input, options);
-        }};
-  } else {
-    return ToolFunction<Context>{
-        std::in_place_type<json_node>,
-        [object = std::move(object), options](const Context& context,
-                                              const json_node input) -> Result<Json> {
-          return invoke_bound_function<Tool, Context, false>(object.get(), context,
-                                                             input, options);
-        }};
-  }
-}
-
 // Shares toolbox ownership (mutable via pointer); decodes before running suppliers.
 template <typename Tool, typename Context, typename Object>
 [[nodiscard]] ToolFunction<Context>
-make_function_handler(const std::shared_ptr<Object>& object,
+make_function_handler(std::shared_ptr<Object> object,
                       const DecodeOptions& options = {}) {
-  constexpr auto fn = Tool::binding::function;
-  if constexpr (std::meta::is_class_member(fn) && !std::meta::is_static_member(fn)) {
-    return make_member_function_handler<Tool, Context>(object, options);
-  } else {
-    return make_free_function_handler<Tool, Context>(options);
-  }
+  using Binding = typename Tool::binding;
+  using Args = function_arguments_t<Binding>;
+  return tool_function_of<Context>(
+      [object = std::move(object), options](const context_argument_t<Context>& context,
+                                            const json_node input) -> Result<Json> {
+        auto arguments = detail::decode<Args>(input, options);
+        if (!arguments) {
+          return argument_failure(std::move(arguments.error()));
+        }
+        return supply_then<Binding::function, Context, Result<Json>>(
+            context, [&](auto&&... supplied) -> Result<Json> {
+              return run_tool([&]() -> decltype(auto) {
+                return apply_function<Binding::function, Context>(
+                    object.get(), *arguments,
+                    std::forward<decltype(supplied)>(supplied)...);
+              });
+            });
+      });
 }
 
 // Empty view for void/Status (no output schema).
