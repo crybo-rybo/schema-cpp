@@ -143,34 +143,34 @@ TEST_CASE("classes and scoped enums emit their own descriptions and metadata") {
 TEST_CASE("member descriptions override class and enum descriptions") {
   CHECK(schemacpp::schema_v<Order> ==
         R"({"additionalProperties":false,"properties":{)"
-        R"("backup":{"anyOf":[)"
-        R"({"additionalProperties":false,"description":"A postal address",)"
+        R"("shipping":{"additionalProperties":false,"description":"A postal address",)"
         R"("properties":{"city":{"type":"string"}},"required":["city"],)"
-        R"("title":"Postal address","type":"object"},{"type":"null"}]},)"
+        R"("title":"Postal address","type":"object"},)"
         R"("billing":{"additionalProperties":false,)"
         R"("description":"Where to send the invoice",)"
         R"("properties":{"city":{"type":"string"}},"required":["city"],)"
         R"("title":"Postal address","type":"object"},)"
+        R"("backup":{"anyOf":[)"
+        R"({"additionalProperties":false,"description":"A postal address",)"
+        R"("properties":{"city":{"type":"string"}},"required":["city"],)"
+        R"("title":"Postal address","type":"object"},{"type":"null"}]},)"
+        R"("unit":{"description":"Temperature unit","enum":["celsius","fahrenheit"],)"
+        R"("title":"Unit","type":"string"},)"
         R"("display_unit":{"description":"Display unit",)"
         R"("enum":["celsius","fahrenheit"],"title":"Unit","type":"string"},)"
         R"("mode":{"deprecated":true,"enum":["basic","verbose"],"type":"string",)"
-        R"("x-since":"0.1"},)"
-        R"("shipping":{"additionalProperties":false,"description":"A postal address",)"
-        R"("properties":{"city":{"type":"string"}},"required":["city"],)"
-        R"("title":"Postal address","type":"object"},)"
-        R"("unit":{"description":"Temperature unit","enum":["celsius","fahrenheit"],)"
-        R"("title":"Unit","type":"string"}},)"
-        R"("required":["backup","billing","display_unit","mode","shipping","unit"],)"
+        R"("x-since":"0.1"}},)"
+        R"("required":["shipping","billing","backup","unit","display_unit","mode"],)"
         R"("type":"object"})");
 }
 
 TEST_CASE("format and deprecated emit schema keywords and do not restrict decoding") {
   CHECK(schemacpp::schema_v<LegacyHeader> ==
         R"({"additionalProperties":false,"deprecated":true,"properties":{)"
-        R"("homepage":{"anyOf":[{"format":"uri","type":"string"},{"type":"null"}]},)"
         R"("sent_at":{"description":"Timestamp","format":"date-time","type":"string"},)"
-        R"("token":{"anyOf":[{"deprecated":true,"type":"string"},{"type":"null"}]}},)"
-        R"("required":["homepage","sent_at","token"],"type":"object"})");
+        R"("token":{"anyOf":[{"deprecated":true,"type":"string"},{"type":"null"}]},)"
+        R"("homepage":{"anyOf":[{"format":"uri","type":"string"},{"type":"null"}]}},)"
+        R"("required":["sent_at","token","homepage"],"type":"object"})");
 
   // Schema-only: non-date text and deprecated fields still decode and encode.
   const auto decoded = schemacpp::decode<LegacyHeader>(
@@ -187,8 +187,8 @@ TEST_CASE("format and deprecated work on tool parameters") {
   REQUIRE(tools.size() == 1);
   CHECK(tools[0].input_schema.text ==
         R"({"additionalProperties":false,"properties":{)"
-        R"("channel":{"anyOf":[{"deprecated":true,"type":"string"},{"type":"null"}]},)"
-        R"("when":{"format":"date-time","type":"string"}},)"
+        R"("when":{"format":"date-time","type":"string"},)"
+        R"("channel":{"anyOf":[{"deprecated":true,"type":"string"},{"type":"null"}]}},)"
         R"("required":["when"],"type":"object"})");
 
   const auto reply = tools[0].invoke(R"({"when":"2026-11-28T15:00:00Z"})");
@@ -217,9 +217,9 @@ TEST_CASE("using namespace schemacpp::annotations brings only annotations into s
 
   CHECK(schemacpp::schema_v<Profile> ==
         R"({"additionalProperties":false,"properties":{)"
-        R"("bio":{"anyOf":[{"type":"string"},{"type":"null"}]},)"
+        R"("userName":{"description":"Display name","minLength":1,"type":"string"},)"
         R"("maxAge":{"default":30,"maximum":120,"minimum":1,"type":"integer"},)"
-        R"("userName":{"description":"Display name","minLength":1,"type":"string"}},)"
+        R"("bio":{"anyOf":[{"type":"string"},{"type":"null"}]}},)"
         R"("required":["userName"],"type":"object"})");
 
   const auto encoded = schemacpp::encode(Profile{.user_name = "Ada"});

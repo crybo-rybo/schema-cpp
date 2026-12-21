@@ -88,10 +88,10 @@ static_assert(schemacpp::schema_v<Access> ==
               R"({"enum":["public","private","internal"],"type":"string"})");
 static_assert(
     schemacpp::schema_v<Envelope> ==
-    R"({"additionalProperties":false,"properties":{"id":{"default":0,"type":"integer"},"version":{"enum":["2.0"],"type":"string"}},"required":["version"],"type":"object"})");
+    R"({"additionalProperties":false,"properties":{"version":{"enum":["2.0"],"type":"string"},"id":{"default":0,"type":"integer"}},"required":["version"],"type":"object"})");
 static_assert(
     schemacpp::schema_v<Request> ==
-    R"({"additionalProperties":false,"properties":{"allowed":{"items":{"enum":["tools/call","other"],"type":"string"},"type":"array"},"preferred":{"anyOf":[{"enum":["tools/call","other"],"type":"string"},{"type":"null"}]}},"required":["allowed","preferred"],"type":"object"})");
+    R"({"additionalProperties":false,"properties":{"preferred":{"anyOf":[{"enum":["tools/call","other"],"type":"string"},{"type":"null"}]},"allowed":{"items":{"enum":["tools/call","other"],"type":"string"},"type":"array"}},"required":["preferred","allowed"],"type":"object"})");
 static_assert(schemacpp::schema_v<Quoted> ==
               R"({"enum":["say \"hi\"","a\tb"],"type":"string"})");
 static_assert(schemacpp::schema_v<Annotated> ==

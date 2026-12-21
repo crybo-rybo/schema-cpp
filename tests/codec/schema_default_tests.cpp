@@ -123,8 +123,8 @@ struct Reading {
 static_assert(
     schemacpp::schema_v<Reading> ==
     R"({"additionalProperties":false,"properties":{"degrees":{"type":"number"},)"
-    R"("label":{"anyOf":[{"type":"string"},{"type":"null"}]},)"
-    R"("unit":{"default":"celsius","enum":["celsius","fahrenheit"],"type":"string"}},)"
+    R"("unit":{"default":"celsius","enum":["celsius","fahrenheit"],"type":"string"},)"
+    R"("label":{"anyOf":[{"type":"string"},{"type":"null"}]}},)"
     R"("required":["degrees","label"],"type":"object"})");
 
 // ---- Every kind of value -------------------------------------------------------
@@ -278,12 +278,12 @@ struct Tree {
 };
 
 // A recursive root: a default stands beside "$ref" as it does beside "anyOf".
-static_assert(
-    schemacpp::schema_v<Tree> ==
-    R"({"additionalProperties":false,"properties":{)"
-    R"("children":{"default":[],"items":{"$ref":"#"},"type":"array"},)"
-    R"("parent":{"anyOf":[{"$ref":"#"},{"type":"null"}],"default":null},)"
-    R"("value":{"default":1,"type":"integer"}},"required":[],"type":"object"})");
+static_assert(schemacpp::schema_v<Tree> ==
+              R"({"additionalProperties":false,"properties":{)"
+              R"("value":{"default":1,"type":"integer"},)"
+              R"("children":{"default":[],"items":{"$ref":"#"},"type":"array"},)"
+              R"("parent":{"anyOf":[{"$ref":"#"},{"type":"null"}],"default":null}},)"
+              R"("required":[],"type":"object"})");
 
 struct Grove {
   Tree oak{};
@@ -295,9 +295,10 @@ struct Grove {
 static_assert(
     schemacpp::schema_v<Grove> ==
     R"({"$defs":{"anonymous.Tree":{"additionalProperties":false,"properties":{)"
+    R"("value":{"default":1,"type":"integer"},)"
     R"("children":{"default":[],"items":{"$ref":"#/$defs/anonymous.Tree"},"type":"array"},)"
-    R"("parent":{"anyOf":[{"$ref":"#/$defs/anonymous.Tree"},{"type":"null"}],"default":null},)"
-    R"("value":{"default":1,"type":"integer"}},"required":[],"type":"object"}},)"
+    R"("parent":{"anyOf":[{"$ref":"#/$defs/anonymous.Tree"},{"type":"null"}],"default":null}},)"
+    R"("required":[],"type":"object"}},)"
     R"("additionalProperties":false,"properties":{)"
     R"("oak":{"$ref":"#/$defs/anonymous.Tree",)"
     R"("default":{"children":[],"parent":null,"value":1}},)"
@@ -320,10 +321,10 @@ struct[[= schemacpp::skip_null]] Sparse {
 static_assert(
     schemacpp::schema_v<Sparse> ==
     R"({"additionalProperties":false,"properties":{)"
+    R"("plain":{"anyOf":[{"type":"integer"},{"type":"null"}]},)"
     R"("initialized":{"anyOf":[{"type":"integer"},{"type":"null"}]},)"
     R"("kept":{"anyOf":[{"type":"integer"},{"type":"null"}]},)"
-    R"("nullable":{"anyOf":[{"type":"integer"},{"type":"null"}],"default":null},)"
-    R"("plain":{"anyOf":[{"type":"integer"},{"type":"null"}]}},)"
+    R"("nullable":{"anyOf":[{"type":"integer"},{"type":"null"}],"default":null}},)"
     R"("required":["kept"],"type":"object"})");
 
 // A number is left out where the schema could not be sure of spelling it as
@@ -385,11 +386,11 @@ struct Session {
 
 static_assert(schemacpp::schema_v<Session> ==
               R"({"additionalProperties":false,"properties":{"id":{"type":"string"},)"
+              R"("retries":{"type":"integer"},)"
               R"("origin":{"additionalProperties":false,"properties":{)"
               R"("x":{"default":1,"type":"integer"},)"
               R"("y":{"default":-2,"type":"integer"}},)"
-              R"("required":[],"type":"object"},)"
-              R"("retries":{"type":"integer"}},)"
+              R"("required":[],"type":"object"}},)"
               R"("required":[],"type":"object"})");
 
 // Even an empty string sequence prevents constant evaluation on libstdc++ 16.

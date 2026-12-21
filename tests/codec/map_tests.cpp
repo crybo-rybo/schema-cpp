@@ -230,17 +230,17 @@ static_assert(schemacpp::schema_v<Folded> == schemacpp::schema_v<Hashed>);
 static_assert(
     schemacpp::schema_v<Places> ==
     R"({"additionalProperties":false,"properties":{)"
-    R"("counts":{"additionalProperties":{"type":"integer"},"type":"object"},)"
-    R"("flags":{"anyOf":[{"additionalProperties":{"type":"boolean"},"type":"object"},{"type":"null"}]},)"
     R"("players":{"additionalProperties":{"additionalProperties":false,"properties":{"team":{"type":"string"},"wins":{"default":0,"type":"integer"}},"required":["team"],"type":"object"},"description":"Players by name","type":"object"},)"
-    R"("readings":{"additionalProperties":{"anyOf":[{"type":"number"},{"type":"null"}]},"type":"object"},)"
+    R"("flags":{"anyOf":[{"additionalProperties":{"type":"boolean"},"type":"object"},{"type":"null"}]},)"
     R"("rows":{"items":{"additionalProperties":{"type":"string"},"type":"object"},"type":"array"},)"
-    R"("series":{"additionalProperties":{"items":{"type":"integer"},"type":"array"},"type":"object"})"
-    R"(},"required":["flags","players","readings","rows","series"],"type":"object"})");
+    R"("series":{"additionalProperties":{"items":{"type":"integer"},"type":"array"},"type":"object"},)"
+    R"("readings":{"additionalProperties":{"anyOf":[{"type":"number"},{"type":"null"}]},"type":"object"},)"
+    R"("counts":{"additionalProperties":{"type":"integer"},"type":"object"})"
+    R"(},"required":["players","flags","rows","series","readings"],"type":"object"})");
 
 static_assert(
     schemacpp::schema_v<std::map<std::string, std::variant<Circle, Square>>> ==
-    R"({"additionalProperties":{"anyOf":[{"additionalProperties":false,"properties":{"radius":{"default":0,"type":"number"},"type":{"enum":["circle"],"type":"string"}},"required":["type"],"type":"object"},{"additionalProperties":false,"properties":{"side":{"default":0,"type":"number"},"type":{"enum":["square"],"type":"string"}},"required":["type"],"type":"object"}]},"type":"object"})");
+    R"({"additionalProperties":{"anyOf":[{"additionalProperties":false,"properties":{"type":{"enum":["circle"],"type":"string"},"radius":{"default":0,"type":"number"}},"required":["type"],"type":"object"},{"additionalProperties":false,"properties":{"type":{"enum":["square"],"type":"string"},"side":{"default":0,"type":"number"}},"required":["type"],"type":"object"}]},"type":"object"})");
 
 // A recursive root refers to itself through the map, as it does through a vector.
 static_assert(

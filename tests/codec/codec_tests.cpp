@@ -441,13 +441,13 @@ static_assert(tags_are<StreamEvent>({"delta", "stop"}));
 
 static_assert(
     schemacpp::schema_v<Shape> ==
-    R"({"anyOf":[{"additionalProperties":false,"properties":{"radius":{"default":0,"type":"number"},"type":{"enum":["circle"],"type":"string"}},"required":["type"],"type":"object"},{"additionalProperties":false,"properties":{"height":{"default":0,"type":"number"},"type":{"enum":["rectangle"],"type":"string"},"width":{"default":0,"type":"number"}},"required":["type"],"type":"object"}]})");
+    R"({"anyOf":[{"additionalProperties":false,"properties":{"type":{"enum":["circle"],"type":"string"},"radius":{"default":0,"type":"number"}},"required":["type"],"type":"object"},{"additionalProperties":false,"properties":{"type":{"enum":["rectangle"],"type":"string"},"height":{"default":0,"type":"number"},"width":{"default":0,"type":"number"}},"required":["type"],"type":"object"}]})");
 
 // An optional variant joins null to the alternatives; a described variant keeps
 // its description beside anyOf.
 static_assert(
     schemacpp::input_schema_v<Drawing> ==
-    R"({"additionalProperties":false,"properties":{"highlight":{"anyOf":[{"additionalProperties":false,"properties":{"radius":{"default":0,"type":"number"},"type":{"enum":["circle"],"type":"string"}},"required":["type"],"type":"object"},{"additionalProperties":false,"properties":{"height":{"default":0,"type":"number"},"type":{"enum":["rectangle"],"type":"string"},"width":{"default":0,"type":"number"}},"required":["type"],"type":"object"},{"type":"null"}],"default":null},"shapes":{"description":"Shapes to draw","items":{"anyOf":[{"additionalProperties":false,"properties":{"radius":{"default":0,"type":"number"},"type":{"enum":["circle"],"type":"string"}},"required":["type"],"type":"object"},{"additionalProperties":false,"properties":{"height":{"default":0,"type":"number"},"type":{"enum":["rectangle"],"type":"string"},"width":{"default":0,"type":"number"}},"required":["type"],"type":"object"}]},"type":"array"}},"required":["shapes"],"type":"object"})");
+    R"({"additionalProperties":false,"properties":{"shapes":{"description":"Shapes to draw","items":{"anyOf":[{"additionalProperties":false,"properties":{"type":{"enum":["circle"],"type":"string"},"radius":{"default":0,"type":"number"}},"required":["type"],"type":"object"},{"additionalProperties":false,"properties":{"type":{"enum":["rectangle"],"type":"string"},"height":{"default":0,"type":"number"},"width":{"default":0,"type":"number"}},"required":["type"],"type":"object"}]},"type":"array"},"highlight":{"anyOf":[{"additionalProperties":false,"properties":{"type":{"enum":["circle"],"type":"string"},"radius":{"default":0,"type":"number"}},"required":["type"],"type":"object"},{"additionalProperties":false,"properties":{"type":{"enum":["rectangle"],"type":"string"},"height":{"default":0,"type":"number"},"width":{"default":0,"type":"number"}},"required":["type"],"type":"object"},{"type":"null"}],"default":null}},"required":["shapes"],"type":"object"})");
 
 static_assert(
     schemacpp::schema_v<Edge> ==
@@ -455,7 +455,7 @@ static_assert(
 
 static_assert(
     schemacpp::schema_v<Renamed> ==
-    R"({"additionalProperties":false,"properties":{"a_first":{"description":"Sorted by its key","type":"string"},"max_tokens":{"default":0,"minimum":0,"type":"integer"}},"required":["a_first"],"type":"object"})");
+    R"({"additionalProperties":false,"properties":{"max_tokens":{"default":0,"minimum":0,"type":"integer"},"a_first":{"description":"Sorted by its key","type":"string"}},"required":["a_first"],"type":"object"})");
 
 // A skip_null member may be absent, so only the emit_null one stays required.
 static_assert(
@@ -2449,7 +2449,7 @@ static_assert(
 // Only the alternatives that recurse are definitions; the leaf stays in place.
 static_assert(
     schemacpp::schema_v<recursive::Expression> ==
-    R"({"$defs":{"recursive.Negate":{"additionalProperties":false,"properties":{"operand":{"anyOf":[{"additionalProperties":false,"properties":{"type":{"enum":["literal"],"type":"string"},"value":{"default":0,"type":"number"}},"required":["type"],"type":"object"},{"$ref":"#/$defs/recursive.Negate"},{"$ref":"#/$defs/recursive.Sum"}]},"type":{"enum":["negate"],"type":"string"}},"required":["operand","type"],"type":"object"},"recursive.Sum":{"additionalProperties":false,"properties":{"terms":{"items":{"anyOf":[{"additionalProperties":false,"properties":{"type":{"enum":["literal"],"type":"string"},"value":{"default":0,"type":"number"}},"required":["type"],"type":"object"},{"$ref":"#/$defs/recursive.Negate"},{"$ref":"#/$defs/recursive.Sum"}]},"type":"array"},"type":{"enum":["sum"],"type":"string"}},"required":["terms","type"],"type":"object"}},"anyOf":[{"additionalProperties":false,"properties":{"type":{"enum":["literal"],"type":"string"},"value":{"default":0,"type":"number"}},"required":["type"],"type":"object"},{"$ref":"#/$defs/recursive.Negate"},{"$ref":"#/$defs/recursive.Sum"}]})");
+    R"({"$defs":{"recursive.Negate":{"additionalProperties":false,"properties":{"type":{"enum":["negate"],"type":"string"},"operand":{"anyOf":[{"additionalProperties":false,"properties":{"type":{"enum":["literal"],"type":"string"},"value":{"default":0,"type":"number"}},"required":["type"],"type":"object"},{"$ref":"#/$defs/recursive.Negate"},{"$ref":"#/$defs/recursive.Sum"}]}},"required":["type","operand"],"type":"object"},"recursive.Sum":{"additionalProperties":false,"properties":{"type":{"enum":["sum"],"type":"string"},"terms":{"items":{"anyOf":[{"additionalProperties":false,"properties":{"type":{"enum":["literal"],"type":"string"},"value":{"default":0,"type":"number"}},"required":["type"],"type":"object"},{"$ref":"#/$defs/recursive.Negate"},{"$ref":"#/$defs/recursive.Sum"}]},"type":"array"}},"required":["type","terms"],"type":"object"}},"anyOf":[{"additionalProperties":false,"properties":{"type":{"enum":["literal"],"type":"string"},"value":{"default":0,"type":"number"}},"required":["type"],"type":"object"},{"$ref":"#/$defs/recursive.Negate"},{"$ref":"#/$defs/recursive.Sum"}]})");
 
 static_assert(
     schemacpp::schema_v<recursive::Forest> ==
@@ -2461,7 +2461,7 @@ static_assert(
 
 static_assert(
     schemacpp::schema_v<recursive::Drive> ==
-    R"({"$defs":{"recursive.Folder":{"additionalProperties":false,"properties":{"entries":{"items":{"anyOf":[{"additionalProperties":false,"properties":{"name":{"type":"string"},"type":{"enum":["file"],"type":"string"}},"required":["name","type"],"type":"object"},{"$ref":"#/$defs/recursive.Folder"}]},"type":"array"},"folders":{"items":{"$ref":"#/$defs/recursive.Folder-untagged"},"type":"array"},"type":{"enum":["folder"],"type":"string"}},"required":["entries","folders","type"],"type":"object"},"recursive.Folder-untagged":{"additionalProperties":false,"properties":{"entries":{"items":{"anyOf":[{"additionalProperties":false,"properties":{"name":{"type":"string"},"type":{"enum":["file"],"type":"string"}},"required":["name","type"],"type":"object"},{"$ref":"#/$defs/recursive.Folder"}]},"type":"array"},"folders":{"items":{"$ref":"#/$defs/recursive.Folder-untagged"},"type":"array"}},"required":["entries","folders"],"type":"object"}},"additionalProperties":false,"properties":{"top":{"$ref":"#/$defs/recursive.Folder-untagged"}},"required":["top"],"type":"object"})");
+    R"({"$defs":{"recursive.Folder":{"additionalProperties":false,"properties":{"type":{"enum":["folder"],"type":"string"},"entries":{"items":{"anyOf":[{"additionalProperties":false,"properties":{"type":{"enum":["file"],"type":"string"},"name":{"type":"string"}},"required":["type","name"],"type":"object"},{"$ref":"#/$defs/recursive.Folder"}]},"type":"array"},"folders":{"items":{"$ref":"#/$defs/recursive.Folder-untagged"},"type":"array"}},"required":["type","entries","folders"],"type":"object"},"recursive.Folder-untagged":{"additionalProperties":false,"properties":{"entries":{"items":{"anyOf":[{"additionalProperties":false,"properties":{"type":{"enum":["file"],"type":"string"},"name":{"type":"string"}},"required":["type","name"],"type":"object"},{"$ref":"#/$defs/recursive.Folder"}]},"type":"array"},"folders":{"items":{"$ref":"#/$defs/recursive.Folder-untagged"},"type":"array"}},"required":["entries","folders"],"type":"object"}},"additionalProperties":false,"properties":{"top":{"$ref":"#/$defs/recursive.Folder-untagged"}},"required":["top"],"type":"object"})");
 
 static_assert(
     schemacpp::schema_v<Report> ==
@@ -2861,7 +2861,7 @@ static_assert(schemacpp::schema_v<Revision> == R"({"const":2,"type":"integer"})"
 static_assert(schemacpp::schema_v<Enabled> == R"({"const":true,"type":"boolean"})");
 static_assert(
     schemacpp::schema_v<Request> ==
-    R"({"additionalProperties":false,"properties":{"enabled":{"const":true,"default":true,"type":"boolean"},"jsonrpc":{"const":"2.0","type":"string"},"revision":{"const":2,"default":2,"type":"integer"}},"required":["jsonrpc"],"type":"object"})");
+    R"({"additionalProperties":false,"properties":{"jsonrpc":{"const":"2.0","type":"string"},"revision":{"const":2,"default":2,"type":"integer"},"enabled":{"const":true,"default":true,"type":"boolean"}},"required":["jsonrpc"],"type":"object"})");
 static_assert(!schemacpp::SupportedValue<std::variant<Version, std::string>>);
 
 [[= schemacpp::tool{"Check the request"}]] inline Enabled check(Request) { return {}; }

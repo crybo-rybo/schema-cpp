@@ -251,13 +251,14 @@ constexpr bool names_are(const std::vector<std::string_view>& expected) {
 }
 
 // The `properties` and `required` members of an object's schema, written from
-// fields_v alone. None of the keys here needs a JSON escape.
+// fields_v and declaration_order_v alone. None of the keys here needs a JSON escape.
 template <typename Type> std::string members_from_fields() {
   std::string properties{R"("properties":{)"};
   std::string required{R"("required":[)"};
   bool first_property = true;
   bool first_required = true;
-  for (const FieldDescriptor& field : schemacpp::fields_v<Type>) {
+  for (const std::size_t index : schemacpp::declaration_order_v<Type>) {
+    const FieldDescriptor& field = schemacpp::fields_v<Type>[index];
     const std::string key = '"' + std::string{field.key} + '"';
     properties += (first_property ? "" : ",") + key + ':' + std::string{field.schema};
     first_property = false;
@@ -270,7 +271,7 @@ template <typename Type> std::string members_from_fields() {
 }
 
 // Whether the schema of `Type` holds exactly the fields that fields_v lists:
-// each field's schema text under its key, in the same order, and the same
+// each field's schema text under its key, in declaration order, and the same
 // required keys.
 template <typename Type> bool schema_holds_fields(const std::string_view schema) {
   return schema.find(members_from_fields<Type>()) != std::string_view::npos;

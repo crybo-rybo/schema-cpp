@@ -2,6 +2,7 @@
 // is a SupportedValue wherever it sits, and decoding and encoding treat it as
 // they did before it had a schema.
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
@@ -112,10 +113,11 @@ static_assert(
     R"("required":["attachment","extras"],"type":"object"})");
 static_assert(
     schemacpp::schema_v<Envelope> ==
-    R"({"additionalProperties":false,"properties":{"boxed":{},"items":{"items":{},)"
-    R"("type":"array"},"meta":{"anyOf":[{},{"type":"null"}]},"pair":{"items":{},)"
-    R"("maxItems":2,"minItems":2,"type":"array"},"topic":{"type":"string"}},)"
-    R"("required":["boxed","items","pair","topic"],"type":"object"})");
+    R"({"additionalProperties":false,"properties":{"pair":{"items":{},)"
+    R"("maxItems":2,"minItems":2,"type":"array"},"boxed":{},"items":{"items":{},)"
+    R"("type":"array"},)"
+    R"("meta":{"anyOf":[{},{"type":"null"}]},"topic":{"type":"string"}},)"
+    R"("required":["pair","boxed","items","topic"],"type":"object"})");
 static_assert(
     schemacpp::schema_v<Block> ==
     R"({"anyOf":[{"additionalProperties":false,"properties":{"type":{"enum":["text"],)"
@@ -151,8 +153,9 @@ TEST_CASE("a schema's Json positions are the empty schema, which is valid JSON")
         schemacpp::schema_v<any_json::Forum>}) {
     const auto parsed = schemacpp::JsonView::parse(schema);
     REQUIRE(parsed);
-    // A schema is written in canonical form, empty objects included.
-    CHECK(parsed->to_json().text == schema);
+    // A schema is spelled canonically, empty objects included: sorting its
+    // properties moves text and changes none of it.
+    CHECK(std::ranges::is_permutation(parsed->to_json().text, schema));
   }
 }
 

@@ -833,9 +833,9 @@ TEST_CASE("a tool's argument constraints are in its schema and checked on each c
   auto tools = schemacpp::bind<^^mixer_tools>();
   REQUIRE(names_of(tools) == std::vector<std::string>{"set_level", "crossfade"});
   const std::string channel =
-      R"({"additionalProperties":false,"properties":{"level":{"default":0,)"
-      R"("maximum":11,"minimum":0,"type":"integer"},"name":{"default":"",)"
-      R"("maxLength":8,"minLength":1,"type":"string"}},"required":[],)"
+      R"({"additionalProperties":false,"properties":{"name":{"default":"",)"
+      R"("maxLength":8,"minLength":1,"type":"string"},"level":{"default":0,)"
+      R"("maximum":11,"minimum":0,"type":"integer"}},"required":[],)"
       R"("type":"object"})";
   CHECK(tools[0].input_schema.text == channel);
   CHECK(tools[1].input_schema.text ==

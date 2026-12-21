@@ -421,13 +421,13 @@ template <typename... Schemas>
 // The tag property stands under the key, in the form it has under "type", and
 // the alternative that an object without it is does not require it.
 constexpr std::string_view form_schema =
-    R"({"additionalProperties":false,"properties":{"message":{"type":"string"},"mode":{"enum":["form"],"type":"string"}},"required":["message"],"type":"object"})";
+    R"({"additionalProperties":false,"properties":{"mode":{"enum":["form"],"type":"string"},"message":{"type":"string"}},"required":["message"],"type":"object"})";
 constexpr std::string_view url_schema =
-    R"({"additionalProperties":false,"properties":{"message":{"type":"string"},"mode":{"enum":["url"],"type":"string"},"url":{"type":"string"}},"required":["message","mode","url"],"type":"object"})";
+    R"({"additionalProperties":false,"properties":{"mode":{"enum":["url"],"type":"string"},"message":{"type":"string"},"url":{"type":"string"}},"required":["mode","message","url"],"type":"object"})";
 constexpr std::string_view pod_schema =
     R"({"additionalProperties":false,"properties":{"kind":{"enum":["Pod"],"type":"string"},"name":{"type":"string"},"type":{"type":"string"}},"required":["kind","name","type"],"type":"object"})";
 constexpr std::string_view job_schema =
-    R"({"additionalProperties":false,"properties":{"attempts":{"default":0,"type":"integer"},"kind":{"enum":["Job"],"type":"string"}},"required":["kind"],"type":"object"})";
+    R"({"additionalProperties":false,"properties":{"kind":{"enum":["Job"],"type":"string"},"attempts":{"default":0,"type":"integer"}},"required":["kind"],"type":"object"})";
 
 // ---- The key -----------------------------------------------------------------
 
@@ -525,8 +525,8 @@ TEST_CASE("default_tag selects an alternative on \"type\" as on any key") {
   CHECK(
       schemacpp::schema_v<Content> ==
       any_of(
-          R"({"additionalProperties":false,"properties":{"text":{"type":"string"},"type":{"enum":["text"],"type":"string"}},"required":["text"],"type":"object"})",
-          R"({"additionalProperties":false,"properties":{"source":{"type":"string"},"type":{"enum":["image"],"type":"string"}},"required":["source","type"],"type":"object"})"));
+          R"({"additionalProperties":false,"properties":{"type":{"enum":["text"],"type":"string"},"text":{"type":"string"}},"required":["text"],"type":"object"})",
+          R"({"additionalProperties":false,"properties":{"type":{"enum":["image"],"type":"string"},"source":{"type":"string"}},"required":["type","source"],"type":"object"})"));
   CHECK(decoded<Content>(R"({"text":"hi"})") == Content{Text{.text = "hi"}});
   CHECK(encoded(Content{Text{.text = "hi"}}) == R"({"text":"hi","type":"text"})");
   CHECK(decoded<Content>(R"({"source":"a.png","type":"image"})").index() == 1);
@@ -541,8 +541,8 @@ TEST_CASE("a variant on \"type\" without either annotation is unchanged") {
   CHECK(
       schemacpp::schema_v<Shape> ==
       any_of(
-          R"({"additionalProperties":false,"properties":{"radius":{"default":0,"type":"number"},"type":{"enum":["circle"],"type":"string"}},"required":["type"],"type":"object"})",
-          R"({"additionalProperties":false,"properties":{"side":{"default":0,"type":"number"},"type":{"enum":["square"],"type":"string"}},"required":["type"],"type":"object"})"));
+          R"({"additionalProperties":false,"properties":{"type":{"enum":["circle"],"type":"string"},"radius":{"default":0,"type":"number"}},"required":["type"],"type":"object"})",
+          R"({"additionalProperties":false,"properties":{"type":{"enum":["square"],"type":"string"},"side":{"default":0,"type":"number"}},"required":["type"],"type":"object"})"));
   CHECK(encoded(Shape{Circle{.radius = 2}}) == R"({"radius":2,"type":"circle"})");
   CHECK(decoded<Shape>(R"({"side":1.5,"type":"square"})") ==
         Shape{Square{.side = 1.5}});
@@ -632,7 +632,7 @@ TEST_CASE(
   using tag_keys::Node;
   CHECK(
       schemacpp::schema_v<Node> ==
-      R"({"$defs":{"tag_keys.Group":{"additionalProperties":false,"properties":{"children":{"items":{"anyOf":[{"additionalProperties":false,"properties":{"node":{"enum":["leaf"],"type":"string"},"value":{"default":0,"type":"integer"}},"required":[],"type":"object"},{"$ref":"#/$defs/tag_keys.Group"}]},"type":"array"},"node":{"enum":["group"],"type":"string"}},"required":["children","node"],"type":"object"}},"anyOf":[{"additionalProperties":false,"properties":{"node":{"enum":["leaf"],"type":"string"},"value":{"default":0,"type":"integer"}},"required":[],"type":"object"},{"$ref":"#/$defs/tag_keys.Group"}]})");
+      R"({"$defs":{"tag_keys.Group":{"additionalProperties":false,"properties":{"node":{"enum":["group"],"type":"string"},"children":{"items":{"anyOf":[{"additionalProperties":false,"properties":{"node":{"enum":["leaf"],"type":"string"},"value":{"default":0,"type":"integer"}},"required":[],"type":"object"},{"$ref":"#/$defs/tag_keys.Group"}]},"type":"array"}},"required":["node","children"],"type":"object"}},"anyOf":[{"additionalProperties":false,"properties":{"node":{"enum":["leaf"],"type":"string"},"value":{"default":0,"type":"integer"}},"required":[],"type":"object"},{"$ref":"#/$defs/tag_keys.Group"}]})");
   const Node tree{Group{.children = {Leaf{.value = 1}, Group{.children = {Leaf{}}}}}};
   const std::string_view text =
       R"({"children":[{"node":"leaf","value":1},{"children":[{"node":"leaf","value":0}],"node":"group"}],"node":"group"})";

@@ -275,9 +275,9 @@ TEST_CASE("a parameter's description and range are in the schema and checked") {
   REQUIRE(tools.size() == 1);
   CHECK(tools[0].input_schema.text ==
         R"({"additionalProperties":false,"properties":{)"
-        R"("limit":{"maximum":50,"minimum":1,"type":"integer"},)"
-        R"("query":{"description":"Title or author","type":"string"}},)"
-        R"("required":["limit","query"],"type":"object"})");
+        R"("query":{"description":"Title or author","type":"string"},)"
+        R"("limit":{"maximum":50,"minimum":1,"type":"integer"}},)"
+        R"("required":["query","limit"],"type":"object"})");
   CHECK(tools[0].invoke(json(R"({"query":"x","limit":2})"))->text ==
         R"([{"title":"x"},{"title":"x"}])");
   CHECK(model_message(tools[0].invoke(json(R"({"query":"x","limit":99})"))) ==
@@ -290,10 +290,10 @@ TEST_CASE("name, title, length, pattern, and multiple_of apply to a parameter") 
   const auto& shelf = tools[0].invoke;
   CHECK(tools[0].input_schema.text ==
         R"({"additionalProperties":false,"properties":{)"
+        R"("shelf-id":{"title":"Shelf","type":"string"},)"
         R"("aisle":{"maxLength":8,"minLength":2,"pattern":"^[a-z]+$","type":"string"},)"
-        R"("page_size":{"multipleOf":2,"type":"integer"},)"
-        R"("shelf-id":{"title":"Shelf","type":"string"}},)"
-        R"("required":["aisle","page_size","shelf-id"],"type":"object"})");
+        R"("page_size":{"multipleOf":2,"type":"integer"}},)"
+        R"("required":["shelf-id","aisle","page_size"],"type":"object"})");
   CHECK(shelf(json(R"({"shelf-id":"s1","aisle":"north","page_size":4})"))->text ==
         R"("s1:north:4")");
 

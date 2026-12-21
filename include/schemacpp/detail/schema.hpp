@@ -265,33 +265,29 @@ consteval void append_field_schema(std::vector<char>& output, const field_layout
                 value_keywords(field.member), references);
 }
 
+// Fields arrive in declaration order. A tagged alternative's tag precedes them, so a
+// model chooses the alternative before it writes what the alternative holds. A
 // default_tag alternative keeps its tag property but omits tag_key from "required".
 consteval void append_object_keys(std::vector<char>& output, const schema_node node,
                                   const std::span<const field_layout> fields,
                                   const bool required_only,
                                   schema_references& references) {
-  const auto key_of_tag = tag_key_of(node.type);
   bool first = true;
-  bool tag_pending = node.tagged && !(required_only && is_default_tagged(node.type));
   const auto separate = [&output, &first] {
     if (!first) {
       output.push_back(',');
     }
     first = false;
   };
-  const auto flush_tag = [&](const bool before) {
-    if (tag_pending && before) {
-      separate();
-      if (required_only) {
-        append_json_string(output, key_of_tag);
-      } else {
-        append_tag_property(output, node.type);
-      }
-      tag_pending = false;
+  if (node.tagged && !(required_only && is_default_tagged(node.type))) {
+    separate();
+    if (required_only) {
+      append_json_string(output, tag_key_of(node.type));
+    } else {
+      append_tag_property(output, node.type);
     }
-  };
+  }
   for (const auto& field : fields) {
-    flush_tag(field.key_view() > key_of_tag);
     if (required_only && !field.required) {
       continue;
     }
@@ -302,7 +298,6 @@ consteval void append_object_keys(std::vector<char>& output, const schema_node n
       append_field_schema(output, field, references);
     }
   }
-  flush_tag(true);
 }
 
 // Each defaulted argument depends on its predecessor, transitively.
@@ -318,7 +313,6 @@ append_argument_dependencies(schema_keywords& keywords,
   if (defaults.size() < 2) {
     return;
   }
-  std::ranges::sort(defaults, {}, &field_layout::declared_index);
   keywords.push_back(
       written_keyword("dependentRequired", [&](std::vector<char>& output) {
         schema_keywords dependencies{};
@@ -342,10 +336,16 @@ template <typename Type>
 inline constexpr field_span schema_fields_v{field_layouts_v<Type>.data(),
                                             field_layouts_v<Type>.size()};
 
-consteval std::span<const field_layout> schema_fields_of(const std::meta::info type) {
-  const auto fields = std::meta::extract<field_span>(
+// The codec caches fields in key order, the order encode writes. A schema lists them
+// as they are declared, because a model writes an object's members in schema order.
+consteval std::vector<field_layout> schema_fields_of(const std::meta::info type) {
+  const auto sorted = std::meta::extract<field_span>(
       std::meta::substitute((^^schema_fields_v), {type}));
-  return {fields.data, fields.size};
+  std::vector<field_layout> declared(sorted.size);
+  for (const auto& field : std::span{sorted.data, sorted.size}) {
+    declared[field.declared_index] = field;
+  }
+  return declared;
 }
 
 // An input alias names a declared field, not an extension. Schemas advertise

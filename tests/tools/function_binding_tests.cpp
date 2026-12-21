@@ -165,12 +165,14 @@ constexpr std::string_view no_members =
     R"({"additionalProperties":false,"properties":{},"required":[],"type":"object"})";
 
 constexpr std::string_view name_and_copies =
-    R"({"additionalProperties":false,"properties":{"copies":{"type":"integer"},)"
-    R"("name":{"type":"string"}},"required":["copies","name"],"type":"object"})";
+    R"({"additionalProperties":false,"properties":{)"
+    R"("name":{"type":"string"},"copies":{"type":"integer"}},)"
+    R"("required":["name","copies"],"type":"object"})";
 
 constexpr std::string_view note_and_loud =
-    R"({"additionalProperties":false,"properties":{"loud":{"type":"boolean"},)"
-    R"("note":{"type":"string"}},"required":["loud","note"],"type":"object"})";
+    R"({"additionalProperties":false,"properties":{)"
+    R"("note":{"type":"string"},"loud":{"type":"boolean"}},)"
+    R"("required":["note","loud"],"type":"object"})";
 
 } // namespace
 
@@ -860,8 +862,8 @@ TEST_CASE("the guide's command runner reads, calls, and prints by its own rules"
   CHECK(shell::run<^^timers::remaining>(*input) == "180 s");
   CHECK(shell::run<^^timers::remaining>(*short_input) ==
         R"($.laps is a required member; expected {"additionalProperties":false,)"
-        R"("properties":{"laps":{"type":"integer"},"name":{"type":"string"}},)"
-        R"("required":["laps","name"],"type":"object"})");
+        R"("properties":{"name":{"type":"string"},"laps":{"type":"integer"}},)"
+        R"("required":["name","laps"],"type":"object"})");
 
   CHECK(timer_commands() == std::vector<std::string>{"remaining 2", "snooze 0"});
 }

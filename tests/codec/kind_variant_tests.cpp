@@ -201,11 +201,11 @@ static_assert(mentions(schemacpp::supported_value_diagnostic<Borrowed>(),
 constexpr std::string_view int64_schema = R"({"type":"integer"})";
 constexpr std::string_view int32_schema = R"({"type":"integer"})";
 constexpr std::string_view item_schema =
-    R"({"additionalProperties":false,"properties":{"count":{"default":1,"type":"integer"},"name":{"type":"string"}},"required":["name"],"type":"object"})";
+    R"({"additionalProperties":false,"properties":{"name":{"type":"string"},"count":{"default":1,"type":"integer"}},"required":["name"],"type":"object"})";
 constexpr std::string_view circle_schema =
-    R"({"additionalProperties":false,"properties":{"radius":{"default":0,"type":"number"},"type":{"enum":["circle"],"type":"string"}},"required":["type"],"type":"object"})";
+    R"({"additionalProperties":false,"properties":{"type":{"enum":["circle"],"type":"string"},"radius":{"default":0,"type":"number"}},"required":["type"],"type":"object"})";
 constexpr std::string_view square_schema =
-    R"({"additionalProperties":false,"properties":{"side":{"default":0,"type":"number"},"type":{"enum":["square"],"type":"string"}},"required":["type"],"type":"object"})";
+    R"({"additionalProperties":false,"properties":{"type":{"enum":["square"],"type":"string"},"side":{"default":0,"type":"number"}},"required":["type"],"type":"object"})";
 
 // The schemas above, joined as the members of an "anyOf".
 template <typename... Schemas>
@@ -258,7 +258,7 @@ static_assert(
 // a tagged union.
 static_assert(
     schemacpp::schema_v<kind_variants::Formula> ==
-    R"({"$defs":{"kind_variants.Negation":{"additionalProperties":false,"properties":{"of":{"items":{"anyOf":[{"type":"number"},{"$ref":"#/$defs/kind_variants.Sum"},{"$ref":"#/$defs/kind_variants.Negation"}]},"type":"array"},"type":{"enum":["negation"],"type":"string"}},"required":["of","type"],"type":"object"},"kind_variants.Sum":{"additionalProperties":false,"properties":{"terms":{"items":{"anyOf":[{"type":"number"},{"$ref":"#/$defs/kind_variants.Sum"},{"$ref":"#/$defs/kind_variants.Negation"}]},"type":"array"},"type":{"enum":["sum"],"type":"string"}},"required":["terms","type"],"type":"object"}},"additionalProperties":false,"properties":{"root":{"anyOf":[{"type":"number"},{"$ref":"#/$defs/kind_variants.Sum"},{"$ref":"#/$defs/kind_variants.Negation"}]}},"required":["root"],"type":"object"})");
+    R"({"$defs":{"kind_variants.Negation":{"additionalProperties":false,"properties":{"type":{"enum":["negation"],"type":"string"},"of":{"items":{"anyOf":[{"type":"number"},{"$ref":"#/$defs/kind_variants.Sum"},{"$ref":"#/$defs/kind_variants.Negation"}]},"type":"array"}},"required":["type","of"],"type":"object"},"kind_variants.Sum":{"additionalProperties":false,"properties":{"type":{"enum":["sum"],"type":"string"},"terms":{"items":{"anyOf":[{"type":"number"},{"$ref":"#/$defs/kind_variants.Sum"},{"$ref":"#/$defs/kind_variants.Negation"}]},"type":"array"}},"required":["type","terms"],"type":"object"}},"additionalProperties":false,"properties":{"root":{"anyOf":[{"type":"number"},{"$ref":"#/$defs/kind_variants.Sum"},{"$ref":"#/$defs/kind_variants.Negation"}]}},"required":["root"],"type":"object"})");
 
 // A default is the alternative that the member's initializer holds.
 static_assert(mentions(schemacpp::schema_v<Defaults>, R"(,"default":7})"));
