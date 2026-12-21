@@ -1642,6 +1642,10 @@ arrays, maps, variants, nested and flattened members. It skips normalizers
 and checks every member, including one that still holds its default.
 It checks a `float` or a `double` once, as the value it is. Decoding also
 checks the number as its text spelled it unless a normalizer changes it.
+The two can differ for a `float` on its bound. With `range{.min = 0.1f}`, the
+bound is 0.10000000149011612. `0.1f` meets it, but `encode` writes that value as
+`0.1`, which decoding refuses. Use a `double`, or a bound that is short in
+binary, such as `0.25f`.
 
 `validate` accepts any type that `encode` takes. It checks constraints,
 validators and [domain conversions](#adapting-a-domain-type). It skips
