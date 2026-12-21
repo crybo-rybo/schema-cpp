@@ -1,10 +1,8 @@
 #pragma once
 
 #include <algorithm>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <iterator>
 #include <optional>
 #include <schemacpp/detail/json_number.hpp>
@@ -232,25 +230,12 @@ struct compact_json_reader {
     while (true) {
       if !consteval {
         while (text.size() - position >= 8U) {
-          std::uint64_t word = 0;
-          std::memcpy(&word, text.data() + position, sizeof(word));
-          constexpr std::uint64_t ones = 0x0101010101010101ULL;
-          constexpr std::uint64_t highs = 0x8080808080808080ULL;
-          const std::uint64_t below = (word - (ones * 0x20U)) & ~word & highs;
-          const std::uint64_t qx = word ^ (ones * static_cast<unsigned char>('"'));
-          const std::uint64_t bx = word ^ (ones * static_cast<unsigned char>('\\'));
-          const std::uint64_t eq_q = (qx - ones) & ~qx & highs;
-          const std::uint64_t eq_b = (bx - ones) & ~bx & highs;
-          const std::uint64_t mask = below | eq_q | eq_b;
+          const auto mask = escape_mask(load_word(text.data() + position));
           if (mask == 0U) {
             position += 8U;
             continue;
           }
-          if constexpr (std::endian::native == std::endian::little) {
-            position += static_cast<std::size_t>(std::countr_zero(mask)) >> 3U;
-          } else {
-            position += static_cast<std::size_t>(std::countl_zero(mask)) >> 3U;
-          }
+          position += first_marked_byte(mask);
           break;
         }
       }

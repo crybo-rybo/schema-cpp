@@ -1,7 +1,7 @@
 #pragma once
 
 #include <array>
-#include <bit>
+#include <cfenv>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -246,10 +246,6 @@ public:
   }
 
 private:
-  static constexpr std::size_t word_size = sizeof(std::uint64_t);
-  static constexpr std::uint64_t byte_ones = 0x0101010101010101ULL;
-  static constexpr std::uint64_t byte_highs = 0x8080808080808080ULL;
-
   static constexpr std::array<double, 23> exact_pow10{
       1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
       1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
@@ -314,37 +310,6 @@ private:
       return '\t';
     default:
       return '\0';
-    }
-  }
-
-  [[nodiscard]] static std::uint64_t load_word(const char* bytes) noexcept {
-    std::uint64_t word = 0;
-    std::memcpy(&word, bytes, word_size);
-    return word;
-  }
-
-  [[nodiscard]] static constexpr std::uint64_t
-  bytes_below(const std::uint64_t word, const std::uint64_t bound) noexcept {
-    return (word - (byte_ones * bound)) & ~word & byte_highs;
-  }
-
-  [[nodiscard]] static constexpr std::uint64_t
-  bytes_equal(const std::uint64_t word, const unsigned char byte) noexcept {
-    return bytes_below(word ^ (byte_ones * byte), 1U);
-  }
-
-  [[nodiscard]] static constexpr std::uint64_t
-  non_plain_mask(const std::uint64_t word) noexcept {
-    return (word & byte_highs) | bytes_below(word, 0x20U) | bytes_equal(word, '"') |
-           bytes_equal(word, '\\');
-  }
-
-  [[nodiscard]] static constexpr std::size_t
-  first_marked_byte(const std::uint64_t mask) noexcept {
-    if constexpr (std::endian::native == std::endian::little) {
-      return static_cast<std::size_t>(std::countr_zero(mask)) >> 3U;
-    } else {
-      return static_cast<std::size_t>(std::countl_zero(mask)) >> 3U;
     }
   }
 
@@ -487,7 +452,8 @@ private:
     }
     if (scan.exact_mantissa) {
       const int total_exp = scan.frac_exp + scan.exp10;
-      if (total_exp >= -22 && total_exp <= 22) {
+      if (total_exp >= -22 && total_exp <= 22 &&
+          (total_exp == 0 || round_to_nearest_)) {
         auto result = static_cast<double>(scan.mantissa);
         if (total_exp > 0) {
           result *= exact_pow10[static_cast<std::size_t>(total_exp)];
@@ -802,6 +768,8 @@ private:
   const char* cursor_{};
   const char* end_{};
   std::size_t depth_{};
+  // One scanner per synchronous text decode, before any user validators run.
+  bool round_to_nearest_ = std::fegetround() == FE_TONEAREST;
 };
 
 } // namespace schemacpp::detail

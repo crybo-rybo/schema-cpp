@@ -7,6 +7,7 @@
 #include <array>
 #include <bit>
 #include <catch2/catch_test_macros.hpp>
+#include <cfenv>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -14,6 +15,7 @@
 #include <limits>
 #include <optional>
 #include <random>
+#include <schemacpp/detail/json_scanner.hpp>
 #include <schemacpp/detail/json_text.hpp>
 #include <schemacpp/json.hpp>
 #include <string>
@@ -520,4 +522,29 @@ TEST_CASE("append_shortest_json_number matches std::to_chars bit-for-bit") {
     }
   }
   CHECK(mismatches == 0);
+}
+
+TEST_CASE("decimal conversion is independent of the thread rounding mode") {
+  struct restore_rounding {
+    int saved{std::fegetround()};
+    ~restore_rounding() { std::fesetround(saved); }
+  } restore;
+  for (int mode : {FE_DOWNWARD, FE_UPWARD, FE_TOWARDZERO, FE_TONEAREST}) {
+    REQUIRE(std::fesetround(mode) == 0);
+    for (std::string_view text :
+         {"0.1", "-0.1", "0.1000000000000000000000", "1e-1", "-1e-1"}) {
+      const double expected = text.front() == '-' ? -0.1 : 0.1;
+      CHECK(parse_ok(text).number() == expected);
+      schemacpp::detail::json_scanner scanner{text};
+      double number{};
+      REQUIRE(scanner.consume_double(number));
+      CHECK(number == expected);
+    }
+  }
+}
+
+TEST_CASE("string scanning handles borrows adjacent to special bytes") {
+  CHECK(schemacpp::escape_json_string("#\"abcdef") == R"("#\"abcdef")");
+  CHECK(schemacpp::escape_json_string("]\\abcdef") == R"("]\\abcdef")");
+  CHECK(canonical(R"(["#","abcdefgh"])") == R"(["#","abcdefgh"])");
 }

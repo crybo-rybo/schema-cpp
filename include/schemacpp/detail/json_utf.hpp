@@ -9,6 +9,47 @@
 // Shared UTF-8 validation for the JSON core, compact_json(), and codec.
 namespace schemacpp::detail {
 
+// SWAR 8-byte string scan; bytes_below/bytes_equal assume bound <= 0x80.
+inline constexpr std::size_t word_size = sizeof(std::uint64_t);
+inline constexpr std::uint64_t byte_ones = 0x0101010101010101U;
+inline constexpr std::uint64_t byte_highs = 0x8080808080808080U;
+
+[[nodiscard]] inline std::uint64_t load_word(const char* bytes) noexcept {
+  std::uint64_t word = 0;
+  std::memcpy(&word, bytes, word_size);
+  // A borrow can mark the next more significant byte too. Scan low to
+  // high so the first marked byte always identifies a real match.
+  if constexpr (std::endian::native == std::endian::big) {
+    return std::byteswap(word);
+  }
+  return word;
+}
+
+[[nodiscard]] inline constexpr std::uint64_t
+bytes_below(const std::uint64_t word, const std::uint64_t bound) noexcept {
+  return (word - (byte_ones * bound)) & ~word & byte_highs;
+}
+
+[[nodiscard]] inline constexpr std::uint64_t
+bytes_equal(const std::uint64_t word, const unsigned char byte) noexcept {
+  return bytes_below(word ^ (byte_ones * byte), 1U);
+}
+
+[[nodiscard]] inline constexpr std::uint64_t
+escape_mask(const std::uint64_t word) noexcept {
+  return bytes_below(word, 0x20U) | bytes_equal(word, '"') | bytes_equal(word, '\\');
+}
+
+[[nodiscard]] inline constexpr std::uint64_t
+non_plain_mask(const std::uint64_t word) noexcept {
+  return (word & byte_highs) | escape_mask(word);
+}
+
+[[nodiscard]] inline constexpr std::size_t
+first_marked_byte(const std::uint64_t mask) noexcept {
+  return static_cast<std::size_t>(std::countr_zero(mask)) >> 3U;
+}
+
 // Sequence length and allowed 2nd-byte range (Unicode Table 3-7); length 0 = invalid.
 struct utf8_lead {
   std::size_t length{};

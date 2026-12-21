@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <bit>
+#include <cfenv>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -198,45 +198,6 @@ struct ObjectState {
     return character - 'A' + 10;
   }
   return -1;
-}
-
-// SWAR 8-byte string scan; bytes_below/bytes_equal assume bound <= 0x80.
-constexpr std::size_t word_size = sizeof(std::uint64_t);
-constexpr std::uint64_t byte_ones = 0x0101010101010101U;
-constexpr std::uint64_t byte_highs = 0x8080808080808080U;
-
-[[nodiscard]] std::uint64_t load_word(const char* bytes) noexcept {
-  std::uint64_t word = 0;
-  std::memcpy(&word, bytes, word_size);
-  return word;
-}
-
-[[nodiscard]] constexpr std::uint64_t bytes_below(const std::uint64_t word,
-                                                  const std::uint64_t bound) noexcept {
-  return (word - (byte_ones * bound)) & ~word & byte_highs;
-}
-
-[[nodiscard]] constexpr std::uint64_t bytes_equal(const std::uint64_t word,
-                                                  const unsigned char byte) noexcept {
-  return bytes_below(word ^ (byte_ones * byte), 1U);
-}
-
-[[nodiscard]] constexpr std::uint64_t escape_mask(const std::uint64_t word) noexcept {
-  return bytes_below(word, 0x20U) | bytes_equal(word, '"') | bytes_equal(word, '\\');
-}
-
-[[nodiscard]] constexpr std::uint64_t
-non_plain_mask(const std::uint64_t word) noexcept {
-  return (word & byte_highs) | escape_mask(word);
-}
-
-[[nodiscard]] constexpr std::size_t
-first_marked_byte(const std::uint64_t mask) noexcept {
-  if constexpr (std::endian::native == std::endian::little) {
-    return static_cast<std::size_t>(std::countr_zero(mask)) >> 3U;
-  } else {
-    return static_cast<std::size_t>(std::countl_zero(mask)) >> 3U;
-  }
 }
 
 [[nodiscard]] std::size_t first_non_whitespace(const std::string_view text) noexcept {
@@ -1164,7 +1125,8 @@ private:
       return std::nullopt;
     }
     const int total_exp = scanned.frac_exp + scanned.exp10;
-    if (total_exp < -22 || total_exp > 22) {
+    if (total_exp < -22 || total_exp > 22 ||
+        (total_exp != 0 && std::fegetround() != FE_TONEAREST)) {
       return std::nullopt;
     }
     auto value = static_cast<double>(scanned.mantissa);
