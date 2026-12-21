@@ -4,16 +4,25 @@
 
 #include "json/document.hpp"
 
+#include <array>
+#include <bit>
 #include <catch2/catch_test_macros.hpp>
+#include <cfenv>
+#include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <random>
+#include <schemacpp/detail/json_scanner.hpp>
+#include <schemacpp/detail/json_text.hpp>
 #include <schemacpp/json.hpp>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -36,6 +45,58 @@ using schemacpp::JsonKind;
 
 [[nodiscard]] std::string canonical(const std::string_view text) {
   return json::write(parse_ok(text));
+}
+
+[[nodiscard]] std::string reference_double_spelling(const double value) {
+  std::string out{};
+  if (std::signbit(value)) {
+    out.push_back('-');
+  }
+  if (value == 0.0) {
+    out.push_back('0');
+    return out;
+  }
+  std::array<char, 32> buf{};
+  const auto [ptr, ec] = std::to_chars(buf.data(), buf.data() + buf.size(),
+                                       std::fabs(value), std::chars_format::scientific);
+  REQUIRE(ec == std::errc{});
+  std::string digits{};
+  const char* p = buf.data();
+  for (; *p != 'e'; ++p) {
+    if (*p != '.') {
+      digits.push_back(*p);
+    }
+  }
+  const bool neg = p[1] == '-';
+  int exp = 0;
+  for (p += 2; p != ptr; ++p) {
+    exp = (exp * 10) + (*p - '0');
+  }
+  exp = neg ? -exp : exp;
+  if (exp >= -4 && exp <= 15) {
+    if (exp < 0) {
+      out.append("0.");
+      out.append(static_cast<std::size_t>(-exp - 1), '0');
+      out.append(digits);
+    } else if (const auto whole = static_cast<std::size_t>(exp) + 1U;
+               digits.size() <= whole) {
+      out.append(digits);
+      out.append(whole - digits.size(), '0');
+    } else {
+      out.append(digits.substr(0, whole));
+      out.push_back('.');
+      out.append(digits.substr(whole));
+    }
+    return out;
+  }
+  out.push_back(digits.front());
+  if (digits.size() > 1U) {
+    out.push_back('.');
+    out.append(digits.substr(1));
+  }
+  out.push_back('E');
+  out.append(std::to_string(exp));
+  return out;
 }
 
 } // namespace
@@ -251,6 +312,48 @@ TEST_CASE("json doubles take the canonical spelling") {
         "1.0000000000000002");
 }
 
+TEST_CASE("json double formatting matches std::to_chars across boundary and random "
+          "doubles") {
+  const auto check_bits = [](const std::uint64_t bits) {
+    const double value = std::bit_cast<double>(bits);
+    const std::string actual = schemacpp::format_json_number(value);
+    const std::string expected = reference_double_spelling(value);
+    if (actual != expected) {
+      CAPTURE(bits, value, actual, expected);
+      FAIL_CHECK("format_json_number diverged from std::to_chars");
+    }
+  };
+
+  check_bits(0ULL);
+  check_bits(std::uint64_t{1} << 63U);
+  for (std::uint64_t sub = 1; sub <= 256; ++sub) {
+    check_bits(sub);
+    check_bits(sub | (std::uint64_t{1} << 63U));
+  }
+  for (std::uint64_t exp = 1; exp < 2047; ++exp) {
+    const std::uint64_t base = exp << 52U;
+    for (const std::int64_t delta : {-2, -1, 0, 1, 2}) {
+      const auto bits =
+          static_cast<std::uint64_t>(static_cast<std::int64_t>(base) + delta);
+      if ((bits >> 52U) < 2047U) {
+        check_bits(bits);
+      }
+    }
+  }
+  std::uint64_t state = 0x9e3779b97f4a7c15ULL;
+  for (int i = 0; i < 20000; ++i) {
+    state += 0x9e3779b97f4a7c15ULL;
+    std::uint64_t z = state;
+    z = (z ^ (z >> 30U)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27U)) * 0x94d049bb133111ebULL;
+    z ^= z >> 31U;
+    if (((z >> 52U) & 0x7FFU) == 0x7FFU) {
+      z ^= std::uint64_t{1} << 52U;
+    }
+    check_bits(z);
+  }
+}
+
 TEST_CASE("json numbers a double cannot hold are rejected") {
   CHECK(rejected("1e400"));
   CHECK(rejected("-1e400"));
@@ -260,6 +363,10 @@ TEST_CASE("json numbers a double cannot hold are rejected") {
   CHECK(canonical("2.4703282292062328e-324") == "5E-324");
   CHECK(canonical("0e99999999999999999999") == "0");
   CHECK(rejected(std::string(400, '9')));
+  // Saturated leading zeros + huge exponent must not cancel in validate().
+  CHECK(rejected("0." + std::string(1'000'000, '0') + "1e1000310"));
+  CHECK(canonical("0." + std::string(1'000'000, '0') + "1e1000309") == "1E308");
+  CHECK(canonical("0." + std::string(1'000'000, '0') + "1e1000001") == "1");
 }
 
 TEST_CASE("json number grammar is RFC 8259's") {
@@ -343,4 +450,101 @@ TEST_CASE("json quoting escapes only what JSON requires") {
   json::append_quoted(appended, "y");
   CHECK(appended == R"(x"y")");
   CHECK(canonical("\"\\u001f\\u007f\\/\"") == "\"\\u001F\x7f/\"");
+}
+
+namespace {
+
+[[nodiscard]] std::vector<double> shortest_double_cases() {
+  std::vector<double> values{0.0, -0.0, std::numeric_limits<double>::denorm_min(),
+                             std::numeric_limits<double>::min(),
+                             std::numeric_limits<double>::max()};
+  for (int exp = -1074; exp < 1024; ++exp) {
+    const double power = std::ldexp(1.0, exp);
+    values.insert(values.end(),
+                  {power, std::nextafter(power, 0.0),
+                   std::nextafter(power, std::numeric_limits<double>::max())});
+  }
+  for (int step = 0; step < 32; ++step) {
+    values.push_back(std::ldexp(1.0, 54) + (4.0 * static_cast<double>(step)));
+    values.push_back(std::ldexp(1.0, 73) + std::ldexp(static_cast<double>(step), 21));
+  }
+  const auto parsed = [](const std::string& text) {
+    double value{};
+    std::from_chars(text.data(), text.data() + text.size(), value);
+    return value;
+  };
+  for (int exp = -323; exp <= 308; ++exp) {
+    values.push_back(parsed("1e" + std::to_string(exp)));
+  }
+  for (const std::string_view coeff :
+       {"1", "12", "123", "1234", "12345", "123456", "1234567", "99999"}) {
+    for (int exp = -8; exp <= 22; ++exp) {
+      values.push_back(parsed(std::string{coeff} + "e" + std::to_string(exp)));
+    }
+  }
+  std::mt19937_64 rng{20261220ULL};
+  for (int i = 0; i < 6000; ++i) {
+    const auto value = std::bit_cast<double>(rng());
+    if (std::isfinite(value)) {
+      values.push_back(value);
+    }
+  }
+  for (const double value : std::vector<double>{values}) {
+    values.push_back(-value);
+  }
+  return values;
+}
+
+} // namespace
+
+TEST_CASE("append_shortest_json_number matches std::to_chars bit-for-bit") {
+  std::string non_finite{};
+  schemacpp::detail::append_shortest_json_number(
+      non_finite, std::numeric_limits<double>::quiet_NaN());
+  CHECK(non_finite == "null");
+  non_finite.clear();
+  schemacpp::detail::append_shortest_json_number(
+      non_finite, std::numeric_limits<double>::infinity());
+  CHECK(non_finite == "null");
+
+  std::size_t mismatches = 0;
+  std::string got{};
+  std::array<char, 32> ref_buf{};
+  for (const double value : shortest_double_cases()) {
+    got.clear();
+    schemacpp::detail::append_shortest_json_number(got, value);
+    const auto [end, ec] =
+        std::to_chars(ref_buf.data(), ref_buf.data() + ref_buf.size(), value);
+    REQUIRE(ec == std::errc{});
+    const std::string_view expected{ref_buf.data(), end};
+    if (got != expected && ++mismatches <= 5) {
+      UNSCOPED_INFO("value=" << value << " expected=" << expected << " got=" << got);
+    }
+  }
+  CHECK(mismatches == 0);
+}
+
+TEST_CASE("decimal conversion is independent of the thread rounding mode") {
+  struct restore_rounding {
+    int saved{std::fegetround()};
+    ~restore_rounding() { std::fesetround(saved); }
+  } restore;
+  for (int mode : {FE_DOWNWARD, FE_UPWARD, FE_TOWARDZERO, FE_TONEAREST}) {
+    REQUIRE(std::fesetround(mode) == 0);
+    for (std::string_view text :
+         {"0.1", "-0.1", "0.1000000000000000000000", "1e-1", "-1e-1"}) {
+      const double expected = text.front() == '-' ? -0.1 : 0.1;
+      CHECK(parse_ok(text).number() == expected);
+      schemacpp::detail::json_scanner scanner{text};
+      double number{};
+      REQUIRE(scanner.consume_double(number));
+      CHECK(number == expected);
+    }
+  }
+}
+
+TEST_CASE("string scanning handles borrows adjacent to special bytes") {
+  CHECK(schemacpp::escape_json_string("#\"abcdef") == R"("#\"abcdef")");
+  CHECK(schemacpp::escape_json_string("]\\abcdef") == R"("]\\abcdef")");
+  CHECK(canonical(R"(["#","abcdefgh"])") == R"(["#","abcdefgh"])");
 }

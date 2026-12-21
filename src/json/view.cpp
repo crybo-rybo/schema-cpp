@@ -8,7 +8,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <memory>
 #include <optional>
 #include <schemacpp/detail/json_text.hpp>
 #include <schemacpp/error.hpp>
@@ -121,18 +120,13 @@ pointer_index(const std::string_view token) noexcept {
 
 } // namespace
 
-JsonView::JsonView(std::shared_ptr<const void> value) noexcept
-    : value_(std::move(value)) {}
-
 std::expected<JsonView, detail::json_parse_error>
 detail::json_node::parse(const std::string_view text) {
-  auto document = detail::json::parse(text);
-  if (!document) {
-    return std::unexpected(detail::json::describe(text, document.error()));
+  auto parsed = detail::json::parse_shared(text);
+  if (!parsed) {
+    return std::unexpected(detail::json::describe(text, parsed.error()));
   }
-  auto owner = std::make_shared<const detail::json::Document>(std::move(*document));
-  const detail::json::Value* const root = owner.get();
-  return JsonView{std::shared_ptr<const void>{std::move(owner), root}};
+  return JsonView{parsed->first, parsed->second};
 }
 
 Result<JsonView> JsonView::parse(const std::string_view text,
@@ -159,10 +153,18 @@ Result<JsonView> JsonView::parse(const Json& json, const JsonParseOptions option
 JsonKind JsonRef::kind() const noexcept { return node(value_).kind(); }
 
 bool JsonRef::empty() const noexcept {
-  if (const auto text = string()) {
-    return text->empty();
+  const Value& target = node(value_);
+  switch (target.kind()) {
+  case JsonKind::null:
+    return true;
+  case JsonKind::string:
+    return target.string().value_or(std::string_view{}).empty();
+  case JsonKind::array:
+  case JsonKind::object:
+    return target.size() == 0;
+  default:
+    return false;
   }
-  return is_null() || ((is_object() || is_array()) && size() == 0);
 }
 
 std::optional<bool> JsonRef::boolean() const noexcept { return node(value_).boolean(); }
@@ -204,6 +206,23 @@ std::optional<JsonRef> JsonRef::at(const std::size_t index) const noexcept {
   return element(index);
 }
 
+std::optional<std::string_view>
+JsonRef::key_at(const std::size_t index) const noexcept {
+  const auto entries = node(value_).members();
+  if (index >= entries.size()) {
+    return std::nullopt;
+  }
+  return entries[index].key;
+}
+
+std::optional<JsonRef> JsonRef::value_at(const std::size_t index) const noexcept {
+  const auto entries = node(value_).members();
+  if (index >= entries.size()) {
+    return std::nullopt;
+  }
+  return JsonRef{&entries[index].value};
+}
+
 std::optional<JsonRef> JsonRef::find(const std::string_view name) const noexcept {
   const auto* found = node(value_).find(name);
   if (found == nullptr) {
@@ -213,7 +232,7 @@ std::optional<JsonRef> JsonRef::find(const std::string_view name) const noexcept
 }
 
 std::optional<JsonRef> JsonRef::at_pointer(std::string_view pointer) const {
-  auto current = *this;
+  const Value* current = &node(value_);
   std::string storage;
   while (!pointer.empty()) {
     if (pointer.front() != '/') {
@@ -222,19 +241,25 @@ std::optional<JsonRef> JsonRef::at_pointer(std::string_view pointer) const {
     pointer.remove_prefix(1);
     const auto token = pointer.substr(0, pointer.find('/'));
     pointer.remove_prefix(token.size());
-    const auto next =
-        current.is_array()
-            ? pointer_index(token).and_then(
-                  [current](const auto index) { return current.at(index); })
-            : pointer_key(token, storage).and_then([current](const auto name) {
-                return current.find(name);
-              });
-    if (!next) {
-      return std::nullopt;
+    if (current->kind() == JsonKind::array) {
+      const auto index = pointer_index(token);
+      const auto items = current->elements();
+      if (!index || *index >= items.size()) {
+        return std::nullopt;
+      }
+      current = &items[*index];
+    } else {
+      const auto name = pointer_key(token, storage);
+      if (!name) {
+        return std::nullopt;
+      }
+      current = current->find(*name);
+      if (current == nullptr) {
+        return std::nullopt;
+      }
     }
-    current = *next;
   }
-  return current;
+  return JsonRef{current};
 }
 
 std::optional<JsonView>
@@ -242,7 +267,10 @@ JsonView::own(const std::optional<JsonRef> child) const noexcept {
   if (!child) {
     return std::nullopt;
   }
-  return JsonView{std::shared_ptr<const void>{value_, child->value_}};
+  if (owner_ != nullptr) {
+    detail::retain_json_document(owner_);
+  }
+  return JsonView{child->value_, owner_};
 }
 
 std::optional<JsonView> JsonView::at(const std::size_t index) const noexcept {
@@ -251,18 +279,11 @@ std::optional<JsonView> JsonView::at(const std::size_t index) const noexcept {
 
 std::optional<std::string_view>
 JsonView::key_at(const std::size_t index) const noexcept {
-  const auto entries = node(value_.get()).members();
-  if (index >= entries.size()) {
-    return std::nullopt;
-  }
-  return entries[index].key;
+  return ref().key_at(index);
 }
 
 std::optional<JsonView> JsonView::value_at(const std::size_t index) const noexcept {
-  if (index >= node(value_.get()).members().size()) {
-    return std::nullopt;
-  }
-  return own(ref().member(index).second);
+  return own(ref().value_at(index));
 }
 
 std::optional<JsonView> JsonView::find(const std::string_view name) const noexcept {
@@ -283,6 +304,15 @@ Json JsonRef::to_json() const {
   return Json{.text = detail::json::write(node(value_))};
 }
 
+void JsonRef::to_json_into(std::string& output) const {
+  const Value& target = node(value_);
+  if (output.empty() &&
+      (target.kind() == JsonKind::array || target.kind() == JsonKind::object)) {
+    output.reserve(target.source().size());
+  }
+  detail::json::write(target, output);
+}
+
 Json JsonRef::to_pretty_json(const std::size_t indent) const {
   return detail::pretty_json(to_json(), indent);
 }
@@ -296,9 +326,6 @@ std::string escape_json_string(const std::string_view value) {
 }
 
 namespace detail {
-
-json_node::json_node(const JsonView& view) noexcept
-    : value_{&node(view.value_.get())} {}
 
 Json json_node::to_json() const { return Json{.text = json::write(*value_)}; }
 

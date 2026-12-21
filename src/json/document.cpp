@@ -6,8 +6,8 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
-#include <compare>
+#include <atomic>
+#include <cfenv>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -29,6 +29,10 @@ namespace schemacpp::detail::json {
 
 class Builder {
 public:
+  struct DuplicateFlags {
+    bool self{};
+    bool subtree{};
+  };
   [[nodiscard]] static Value make(std::nullptr_t) noexcept { return {}; }
 
   [[nodiscard]] static Value make(const bool data) noexcept {
@@ -53,20 +57,52 @@ public:
     return {JsonKind::string, data.size(), payload};
   }
 
-  [[nodiscard]] static Value make(const Array data) noexcept {
-    return {JsonKind::array, data.size(), {.elements = data.data()}};
+  [[nodiscard]] static Value make(const Array data, const bool subtree_dup) noexcept {
+    Value array{JsonKind::array, data.size(), {.elements = data.data()}};
+    if (subtree_dup) {
+      array.meta_ |= Value::subtree_duplicate_bit;
+    }
+    return array;
   }
 
-  [[nodiscard]] static Value make(const Object data, const bool repeated) noexcept {
+  [[nodiscard]] static Value make(const Object data,
+                                  const DuplicateFlags duplicates) noexcept {
     Value object{JsonKind::object, data.size(), {.members = data.data()}};
-    if (repeated) {
+    if (duplicates.self) {
       object.meta_ |= Value::duplicate_bit;
+    }
+    if (duplicates.subtree) {
+      object.meta_ |= Value::subtree_duplicate_bit;
     }
     return object;
   }
 
+  [[nodiscard]] static bool has_any_duplicate(const Value& value) noexcept {
+    return (value.meta_ & Value::any_duplicate_mask) != 0U;
+  }
+
   static void set_source(Value& value, const std::string_view source) noexcept {
     value.source_ = source;
+  }
+
+  [[nodiscard]] static bool raw_boolean(const Value& value) noexcept {
+    return value.payload_.boolean;
+  }
+
+  [[nodiscard]] static std::int64_t raw_signed(const Value& value) noexcept {
+    return value.payload_.signed_integer;
+  }
+
+  [[nodiscard]] static std::uint64_t raw_unsigned(const Value& value) noexcept {
+    return value.payload_.unsigned_integer;
+  }
+
+  [[nodiscard]] static double raw_number(const Value& value) noexcept {
+    return value.payload_.number;
+  }
+
+  [[nodiscard]] static std::string_view raw_string(const Value& value) noexcept {
+    return {value.payload_.text, value.extent()};
   }
 };
 
@@ -80,6 +116,9 @@ void* Arena::take(const std::size_t bytes, const std::align_val_t alignment) {
   const auto multiple = static_cast<std::size_t>(alignment);
   std::size_t start = (used_ + multiple - 1U) & ~(multiple - 1U);
   if (start > capacity_ || bytes > capacity_ - start) {
+    if (bytes > next_chunk_) {
+      return allocate_oversized(bytes);
+    }
     add_chunk(bytes);
     start = 0;
   }
@@ -87,9 +126,24 @@ void* Arena::take(const std::size_t bytes, const std::align_val_t alignment) {
   return base_ + start;
 }
 
+void* Arena::allocate_oversized(const std::size_t bytes) {
+  // Exact-sized side chunk: keeps the active chunk's remaining slack and does
+  // not inflate next_chunk_ for later small allocations.
+  void* const memory = ::operator new(sizeof(Chunk) + bytes);
+  chunks_.reset(::new (memory) Chunk{.next = chunks_.release()});
+  return static_cast<char*>(memory) + sizeof(Chunk);
+}
+
 void Arena::add_chunk(const std::size_t bytes) {
   const std::size_t size = std::max(next_chunk_, bytes);
-  next_chunk_ = std::min(size * 2U, max_chunk);
+  constexpr std::size_t initial_local_limit = 1024;
+  constexpr std::size_t large_estimate = 4096;
+  if (chunks_ == nullptr && capacity_ <= initial_local_limit && size > large_estimate) {
+    // First heap chunk was sized for the whole document; spill conservatively.
+    next_chunk_ = std::clamp(size / 2U, large_estimate, max_chunk);
+  } else {
+    next_chunk_ = std::min(size * 2U, max_chunk);
+  }
   void* const memory = ::operator new(sizeof(Chunk) + size);
   chunks_.reset(::new (memory) Chunk{.next = chunks_.release()});
   base_ = static_cast<char*>(memory) + sizeof(Chunk);
@@ -110,9 +164,23 @@ namespace {
 // Placeholder value type for validation-only Reader<false>.
 struct Discard {};
 
-[[nodiscard]] bool is_whitespace(const char character) noexcept {
-  return character == ' ' || character == '\t' || character == '\n' ||
-         character == '\r';
+struct ObjectState {
+  std::size_t first{};
+  bool sorted{true};
+  bool child_dup{};
+};
+
+[[nodiscard]] constexpr bool is_whitespace_low(const unsigned char byte) noexcept {
+  constexpr std::uint64_t mask = (std::uint64_t{1} << static_cast<unsigned>(' ')) |
+                                 (std::uint64_t{1} << static_cast<unsigned>('\t')) |
+                                 (std::uint64_t{1} << static_cast<unsigned>('\n')) |
+                                 (std::uint64_t{1} << static_cast<unsigned>('\r'));
+  return ((std::uint64_t{1} << byte) & mask) != 0U;
+}
+
+[[nodiscard]] constexpr bool is_whitespace(const char character) noexcept {
+  const auto byte = static_cast<unsigned char>(character);
+  return byte <= 0x20U && is_whitespace_low(byte);
 }
 
 [[nodiscard]] bool is_digit(const char character) noexcept {
@@ -132,45 +200,68 @@ struct Discard {};
   return -1;
 }
 
-// SWAR 8-byte string scan; bytes_below/bytes_equal assume bound <= 0x80.
-constexpr std::size_t word_size = sizeof(std::uint64_t);
-constexpr std::uint64_t byte_ones = 0x0101010101010101U;
-constexpr std::uint64_t byte_highs = 0x8080808080808080U;
-
-[[nodiscard]] std::uint64_t load_word(const char* bytes) noexcept {
-  std::uint64_t word = 0;
-  std::memcpy(&word, bytes, word_size);
-  return word;
+[[nodiscard]] std::size_t first_non_whitespace(const std::string_view text) noexcept {
+  std::size_t index = 0;
+  while (index < text.size() && is_whitespace(text[index])) {
+    ++index;
+  }
+  return index;
 }
 
-[[nodiscard]] constexpr std::uint64_t bytes_below(const std::uint64_t word,
-                                                  const std::uint64_t bound) noexcept {
-  return (word - (byte_ones * bound)) & ~word & byte_highs;
+[[nodiscard]] bool is_value_start(const char character) noexcept {
+  return character == '{' || character == '[' || character == '"' || character == 't' ||
+         character == 'f' || character == 'n' || character == '-' ||
+         is_digit(character);
 }
 
-[[nodiscard]] constexpr std::uint64_t bytes_equal(const std::uint64_t word,
-                                                  const unsigned char byte) noexcept {
-  return bytes_below(word ^ (byte_ones * byte), 1U);
+// Sizing for owning parses (input copy + nodes + unescaped strings in one chunk).
+[[nodiscard]] std::size_t first_chunk_for_owned(const std::size_t size,
+                                                const bool container) noexcept {
+  constexpr std::size_t smallest = 128;
+  constexpr std::size_t scalar_slack = 32;
+  constexpr std::size_t small_limit = 256;
+  constexpr std::size_t medium_limit = std::size_t{512} << 10U;
+  constexpr std::size_t slack = std::size_t{64} << 10U;
+  if (!container) {
+    return size + scalar_slack;
+  }
+  if (size <= small_limit) {
+    return std::max(size * 5U, smallest);
+  }
+  if (size <= medium_limit) {
+    return ((size * 17U) / 4U) + 64U;
+  }
+  return size + slack;
 }
 
-[[nodiscard]] constexpr bool word_needs_escape(const std::uint64_t word) noexcept {
-  return (bytes_below(word, 0x20U) | bytes_equal(word, '"') |
-          bytes_equal(word, '\\')) != 0;
+[[nodiscard]] std::size_t next_chunk_for_owned(const std::size_t size,
+                                               const std::size_t first,
+                                               const bool container) noexcept {
+  constexpr std::size_t scalar_step = 256;
+  constexpr std::size_t medium_limit = std::size_t{512} << 10U;
+  constexpr std::size_t large_step = std::size_t{64} << 10U;
+  constexpr std::size_t max_step = std::size_t{256} << 10U;
+  if (!container) {
+    return scalar_step;
+  }
+  if (size > medium_limit) {
+    return large_step;
+  }
+  return std::clamp(first / 4U, scalar_step, max_step);
 }
 
-[[nodiscard]] constexpr bool word_is_plain(const std::uint64_t word) noexcept {
-  return (word & byte_highs) == 0 && !word_needs_escape(word);
-}
-
-// 3x input covers the input copy plus parsed values/unescaped strings in one chunk.
-[[nodiscard]] std::size_t first_chunk_for(const std::size_t size) noexcept {
-  constexpr std::size_t smallest = 256;
-  constexpr std::size_t largest = std::size_t{1} << 16U;
-  constexpr std::size_t scale = 3U;
-  if (size >= largest / scale) {
+// Sizing for borrowed parses (input is not copied; local stack handles small inputs).
+[[nodiscard]] std::size_t first_chunk_for_borrowed(const std::size_t size,
+                                                   const bool container) noexcept {
+  constexpr std::size_t smallest = 512;
+  constexpr std::size_t largest = std::size_t{1} << 20U;
+  if (!container) {
+    return smallest;
+  }
+  if (size >= (largest * 2U) / 7U) {
     return largest;
   }
-  return std::max(size * scale, smallest);
+  return std::max(((size * 7U) / 2U) + 64U, smallest);
 }
 
 [[nodiscard]] std::string_view stored_text(Arena& arena, const char* const first,
@@ -196,7 +287,7 @@ template <class T>
   return {stored, values.size()};
 }
 
-void append_utf8(std::string& output, const std::uint32_t code_point) {
+template <class Sink> void append_utf8(Sink& output, const std::uint32_t code_point) {
   const auto byte = [](const std::uint32_t value) { return static_cast<char>(value); };
   if (code_point < 0x80U) {
     output.push_back(byte(code_point));
@@ -236,11 +327,17 @@ void append_utf8(std::string& output, const std::uint32_t code_point) {
   }
 }
 
-[[nodiscard]] bool in_key_order(const std::span<const Member> members) noexcept {
-  return std::ranges::adjacent_find(members,
-                                    [](const Member& left, const Member& right) {
-                                      return !(left.key < right.key);
-                                    }) == members.end();
+[[nodiscard]] bool fast_less_key(const std::string_view left,
+                                 const std::string_view right) noexcept {
+  return fast_compare_key(left, right) < 0;
+}
+
+[[nodiscard]] bool fast_equal_key(const std::string_view left,
+                                  const std::string_view right) noexcept {
+  return left.size() == right.size() &&
+         (left.empty() || (left[0] == right[0] &&
+                           (left.size() == 1U ||
+                            std::memcmp(left.data(), right.data(), left.size()) == 0)));
 }
 
 // Between two values in source order, the first quote opens the latter key.
@@ -255,75 +352,151 @@ void append_utf8(std::string& output, const std::uint32_t code_point) {
   return diagnostic;
 }
 
-// Open containers use stacks of trivial items. Pop returns the tail slice
-// for copying to the document before another push can overwrite it. The sort
-// indices only need reserve(), as they are rebuilt from scratch for each object.
-template <typename T> class Buffer {
-public:
-  explicit Buffer(Arena& scratch) noexcept : scratch_{&scratch} {}
+// Stack-first scratch buffer for trivial items; frees old heap storage on growth
+// instead of leaking prior capacities into a bump arena.
+template <typename T, std::size_t InlineCapacity> class ScratchStack {
+  static_assert(std::is_trivially_copyable_v<T>);
+  static_assert(std::is_trivially_destructible_v<T>);
+  static_assert(alignof(T) <= alignof(std::max_align_t));
 
+public:
+  // User-provided so value-initialization never zero-fills `local_`.
+  ScratchStack() noexcept {} // NOLINT(modernize-use-equals-default)
+  ~ScratchStack() noexcept { ::operator delete(heap_); }
+  ScratchStack(const ScratchStack&) = delete;
+  ScratchStack& operator=(const ScratchStack&) = delete;
+
+  [[nodiscard]] const T* data() const noexcept { return data_; }
   [[nodiscard]] std::size_t size() const noexcept { return size_; }
 
+  void clear() noexcept { size_ = 0; }
+
   [[nodiscard]] std::span<T> reserve(const std::size_t count) {
-    if (count > slots_.size()) {
+    if (count > capacity_) [[unlikely]] {
       grow(count);
     }
-    return slots_.first(count);
+    return {data_, count};
   }
 
   void push(const T& value) {
-    const auto slots = reserve(size_ + 1);
-    std::construct_at(slots.data() + size_, value);
+    if (size_ == capacity_) [[unlikely]] {
+      grow(size_ + 1);
+    }
+    std::construct_at(data_ + size_, value);
     ++size_;
+  }
+
+  void push_back(const T value) { push(value); }
+
+  void append(const T* const first, const T* const last) {
+    const auto count = static_cast<std::size_t>(last - first);
+    if (count == 0) {
+      return;
+    }
+    const std::size_t next_size = size_ + count;
+    if (next_size > capacity_) [[unlikely]] {
+      grow(next_size);
+    }
+    std::uninitialized_copy_n(first, count, data_ + size_);
+    size_ = next_size;
   }
 
   [[nodiscard]] std::span<const T> pop(const std::size_t first) noexcept {
     const auto end = std::exchange(size_, first);
-    return slots_.subspan(first, end - first);
+    return {data_ + first, end - first};
   }
 
 private:
-  void grow(const std::size_t count) {
-    constexpr std::size_t initial = 16;
-    const auto capacity = std::max({count, initial, 2 * slots_.size()});
-    auto* next = scratch_->allocate<T>(capacity);
+  void grow(const std::size_t needed) {
+    const std::size_t scale = heap_ == nullptr ? 4U : 2U;
+    const std::size_t next_cap = std::max(needed, capacity_ * scale);
+    auto* const next = static_cast<T*>(::operator new(next_cap * sizeof(T)));
     if (size_ != 0) {
-      std::uninitialized_copy_n(slots_.data(), size_, next);
+      std::uninitialized_copy_n(data_, size_, next);
     }
-    slots_ = {next, capacity};
+    ::operator delete(heap_);
+    heap_ = next;
+    data_ = next;
+    capacity_ = next_cap;
   }
 
-  Arena* scratch_;
-  std::span<T> slots_{};
+  // Deliberately uninitialized so scalar-only parses do not memset scratch storage.
+  alignas(T) std::array<char, InlineCapacity * sizeof(T)> local_;
+  T* data_{reinterpret_cast<T*>(local_.data())};
+  T* heap_{};
   std::size_t size_{};
+  std::size_t capacity_{InlineCapacity};
 };
+
+void sort_member_indices(const std::span<std::uint32_t> order,
+                         const std::span<const Member> members) noexcept {
+  const auto before = [members](const std::uint32_t left, const std::uint32_t right) {
+    const int cmp = fast_compare_key(members[left].key, members[right].key);
+    return cmp == 0 ? left < right : cmp < 0;
+  };
+  if (order.size() <= 24U) {
+    for (std::size_t i = 1; i < order.size(); ++i) {
+      const std::uint32_t current = order[i];
+      std::size_t pos = i;
+      while (pos > 0 && before(current, order[pos - 1U])) {
+        order[pos] = order[pos - 1U];
+        --pos;
+      }
+      order[pos] = current;
+    }
+    return;
+  }
+  std::ranges::sort(order, before);
+}
+
+[[nodiscard]] Value store_pair_object(Arena& arena,
+                                      const std::span<const Member> members,
+                                      const char* const begin) {
+  auto* const stored = arena.allocate<Member>(2);
+  if (fast_equal_key(members[0].key, members[1].key)) {
+    std::construct_at(stored, members[1]);
+    std::construct_at(stored + 1, repeated_key(members, 1, begin));
+    return Builder::make(
+        Object{stored, 1},
+        {.self = true, .subtree = Builder::has_any_duplicate(members[1].value)});
+  }
+  std::construct_at(stored, members[1]);
+  std::construct_at(stored + 1, members[0]);
+  const bool subtree_dup = Builder::has_any_duplicate(members[0].value) ||
+                           Builder::has_any_duplicate(members[1].value);
+  return Builder::make(Object{stored, 2}, {.self = false, .subtree = subtree_dup});
+}
 
 // Copies members sorted by key (last occurrence wins for duplicates); sorts indices
 // to preserve document order stability without moving Member structs.
 [[nodiscard]] Value stored_object(Arena& arena, const std::span<const Member> members,
-                                  Buffer<std::size_t>& indices,
+                                  const ObjectState state,
+                                  ScratchStack<std::uint32_t, 32>& indices,
                                   const char* const begin) {
-  if (in_key_order(members)) {
-    return Builder::make(stored_contents(arena, members), false);
+  if (state.sorted) {
+    return Builder::make(stored_contents(arena, members),
+                         {.self = false, .subtree = state.child_dup});
+  }
+  if (members.size() == 2U) {
+    return store_pair_object(arena, members, begin);
   }
   const auto order = indices.reserve(members.size());
   for (std::size_t position = 0; position < order.size(); ++position) {
-    std::construct_at(order.data() + position, position);
+    std::construct_at(order.data() + position, static_cast<std::uint32_t>(position));
   }
-  std::ranges::sort(order, [members](const std::size_t left, const std::size_t right) {
-    const auto compared = members[left].key <=> members[right].key;
-    return std::is_eq(compared) ? left < right : std::is_lt(compared);
-  });
+  sort_member_indices(order, members);
   auto* const stored = arena.allocate<Member>(members.size());
   std::size_t kept = 0;
   std::size_t repeated = members.size();
+  bool surviving_dup = false;
   for (std::size_t index = 0; index < order.size(); ++index) {
     const Member& member = members[order[index]];
-    const bool replaced =
-        index + 1 < order.size() && members[order[index + 1]].key == member.key;
+    const bool replaced = index + 1 < order.size() &&
+                          fast_equal_key(members[order[index + 1]].key, member.key);
     if (replaced) {
-      repeated = std::min(repeated, order[index + 1]);
+      repeated = std::min(repeated, static_cast<std::size_t>(order[index + 1]));
     } else {
+      surviving_dup = surviving_dup || Builder::has_any_duplicate(member.value);
       std::construct_at(stored + kept, member);
       ++kept;
     }
@@ -333,23 +506,20 @@ private:
   if (kept < members.size()) {
     std::construct_at(stored + kept, repeated_key(members, repeated, begin));
   }
-  return Builder::make(Object{stored, kept}, kept < members.size());
+  return Builder::make(Object{stored, kept},
+                       {.self = kept < members.size(), .subtree = surviving_dup});
 }
 
 struct Workspace {
   explicit Workspace(Arena& document_arena) noexcept : arena{&document_arena} {}
 
   Arena* arena;
-  // Deliberately uninitialized, including on the scalar-only path. The
-  // buffers share scratch space that is freed as soon as parsing finishes.
-  alignas(std::max_align_t) std::array<char, 2048> local;
-  Arena scratch{2 * sizeof(local), local};
   // Stacks of open container items; finished containers pop their tail slice.
-  Buffer<Value> values{scratch};
-  Buffer<Member> members{scratch};
-  Buffer<std::size_t> order{scratch};
+  ScratchStack<Value, 16> values;
+  ScratchStack<Member, 16> members;
+  ScratchStack<std::uint32_t, 32> order;
   // Scratch buffer for unescaping a string.
-  std::string text{};
+  ScratchStack<char, 128> text;
 };
 
 // Shared recursive-descent grammar for parser (Build=true) and allocation-free
@@ -527,23 +697,26 @@ private:
     if (closed) {
       ++cursor_;
     }
+    [[maybe_unused]] bool child_dup = false;
     while (!closed) {
       Out element{};
       if (!value(element) || !separator(']', closed)) {
         return false;
       }
       if constexpr (Build) {
+        child_dup = child_dup || Builder::has_any_duplicate(element);
         work_->values.push(element);
       }
     }
     --depth_;
     if constexpr (Build) {
-      emit(out, stored_contents(*work_->arena, work_->values.pop(first)));
+      out = Builder::make(stored_contents(*work_->arena, work_->values.pop(first)),
+                          child_dup);
     }
     return true;
   }
 
-  [[nodiscard]] bool member() {
+  [[nodiscard]] bool member([[maybe_unused]] ObjectState& state) {
     skip_whitespace();
     Text key{};
     if (!next_is('"')) {
@@ -562,6 +735,14 @@ private:
       return false;
     }
     if constexpr (Build) {
+      if (state.sorted && work_->members.size() > state.first) {
+        const std::string_view previous =
+            work_->members.data()[work_->members.size() - 1U].key;
+        if (!fast_less_key(previous, key)) {
+          state.sorted = false;
+        }
+      }
+      state.child_dup = state.child_dup || Builder::has_any_duplicate(element);
       work_->members.push(Member{.key = key, .value = element});
     }
     return true;
@@ -571,21 +752,21 @@ private:
     if (!enter()) {
       return false;
     }
-    [[maybe_unused]] const std::size_t first = open_members();
+    ObjectState state{.first = open_members()};
     skip_whitespace();
     bool closed = next_is('}');
     if (closed) {
       ++cursor_;
     }
     while (!closed) {
-      if (!member() || !separator('}', closed)) {
+      if (!member(state) || !separator('}', closed)) {
         return false;
       }
     }
     --depth_;
     if constexpr (Build) {
-      out =
-          stored_object(*work_->arena, work_->members.pop(first), work_->order, begin_);
+      out = stored_object(*work_->arena, work_->members.pop(state.first), state,
+                          work_->order, begin_);
     }
     return true;
   }
@@ -606,9 +787,13 @@ private:
     const char* run = cursor_;
     bool escaped = false;
     while (cursor_ != end_) {
-      if (remaining() >= word_size && word_is_plain(load_word(cursor_))) {
-        cursor_ += word_size;
-        continue;
+      if (remaining() >= word_size) {
+        const std::uint64_t mask = non_plain_mask(load_word(cursor_));
+        if (mask == 0U) {
+          cursor_ += word_size;
+          continue;
+        }
+        cursor_ += first_marked_byte(mask);
       }
       const auto byte = static_cast<unsigned char>(*cursor_);
       if (byte == '"') {
@@ -771,63 +956,161 @@ private:
     return true;
   }
 
-  [[nodiscard]] bool digits() noexcept {
-    const char* start = cursor_;
-    while (cursor_ != end_ && is_digit(*cursor_)) {
-      ++cursor_;
-    }
-    return cursor_ != start;
-  }
+  // Exact IEEE-754 powers of 10 (10^0..10^22) for Clinger's fast double path.
+  static constexpr std::array<double, 23> exact_pow10{
+      1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11,
+      1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+  };
 
-  [[nodiscard]] bool required_digits() noexcept {
-    return digits() || fail_here(Fault::expected_digit);
-  }
+  struct ScannedNumber {
+    const char* start{};
+    std::uint64_t mantissa{};
+    std::size_t int_digits{};
+    std::size_t sig_digits{};
+    int frac_exp{};
+    int exp10{};
+    int top_before_exp{};
+    bool negative{};
+    bool nonzero{};
+    bool plain{true};
+    bool exact_mantissa{true};
+    bool capped{};
+  };
 
-  [[nodiscard]] bool exponent() noexcept {
-    ++cursor_;
-    if (next_is('+') || next_is('-')) {
-      ++cursor_;
-    }
-    return required_digits();
-  }
-
-  // Scans RFC 8259 number syntax; clears `plain` on fraction or exponent.
-  [[nodiscard]] bool scan_number(bool& plain) noexcept {
-    const bool negative = next_is('-');
-    if (negative) {
-      ++cursor_;
-    }
+  [[nodiscard]] bool scan_int_part(ScannedNumber& scanned) noexcept {
     if (next_is('0')) {
       ++cursor_;
-    } else if (!digits()) {
-      // Missing digit after '-', else value() routed an invalid starting byte here.
-      return negative ? fail_here(Fault::expected_digit)
-                      : fail(Fault::expected_value, cursor_);
+      scanned.int_digits = 1;
+      return true;
     }
-    if (next_is('.')) {
-      ++cursor_;
-      if (!required_digits()) {
-        return false;
+    const char* const digit_start = cursor_;
+    while (cursor_ != end_ && is_digit(*cursor_)) {
+      const auto d = static_cast<std::uint64_t>(*cursor_++ - '0');
+      const auto count = static_cast<std::size_t>(cursor_ - digit_start);
+      if (count <= 19U) {
+        scanned.mantissa = (scanned.mantissa * 10U) + d;
+        if (count <= 15U) {
+          scanned.sig_digits = count;
+        } else {
+          scanned.exact_mantissa = false;
+        }
+      } else {
+        scanned.exact_mantissa = false;
       }
-      plain = false;
     }
-    if (next_is('e') || next_is('E')) {
-      plain = false;
-      return exponent();
+    scanned.int_digits = static_cast<std::size_t>(cursor_ - digit_start);
+    if (scanned.int_digits == 0) {
+      return scanned.negative ? fail_here(Fault::expected_digit)
+                              : fail(Fault::expected_value, cursor_);
+    }
+    scanned.nonzero = true;
+    constexpr std::size_t cap = 1'000'000;
+    if (scanned.int_digits >= cap) {
+      scanned.capped = true;
+      scanned.top_before_exp = static_cast<int>(cap);
+    } else {
+      scanned.top_before_exp = static_cast<int>(scanned.int_digits);
     }
     return true;
   }
 
-  [[nodiscard]] bool number(Out& out) {
-    const char* start = cursor_;
-    bool plain = true;
-    if (!scan_number(plain)) {
-      return false;
+  [[nodiscard]] bool scan_frac_part(ScannedNumber& scanned) noexcept {
+    ++cursor_;
+    const char* const frac_start = cursor_;
+    int lead_zeros = 0;
+    while (cursor_ != end_ && is_digit(*cursor_)) {
+      const auto d = static_cast<std::uint64_t>(*cursor_++ - '0');
+      if (!scanned.nonzero) {
+        if (d == 0U) {
+          if (lead_zeros < 1'000'000) {
+            ++lead_zeros;
+          } else {
+            scanned.capped = true;
+          }
+          continue;
+        }
+        scanned.nonzero = true;
+        scanned.top_before_exp = -lead_zeros;
+      }
+      if (scanned.exact_mantissa) {
+        if (scanned.sig_digits < 15U) {
+          scanned.mantissa = (scanned.mantissa * 10U) + d;
+          ++scanned.sig_digits;
+          scanned.frac_exp = -static_cast<int>(cursor_ - frac_start);
+        } else {
+          scanned.exact_mantissa = false;
+        }
+      }
     }
-    const std::string_view token{start, cursor_};
-    if (plain && integer(token, out)) {
-      return true;
+    if (cursor_ == frac_start) {
+      return fail_here(Fault::expected_digit);
     }
+    scanned.plain = false;
+    return true;
+  }
+
+  [[nodiscard]] bool scan_exp_part(ScannedNumber& scanned) noexcept {
+    ++cursor_;
+    const bool neg_exp = next_is('-');
+    if (neg_exp || next_is('+')) {
+      ++cursor_;
+    }
+    const char* const exp_start = cursor_;
+    constexpr int limit = 1'000'000;
+    int exp_value = 0;
+    while (cursor_ != end_ && is_digit(*cursor_)) {
+      if (exp_value < limit) {
+        exp_value = (exp_value * 10) + (*cursor_ - '0');
+      } else {
+        scanned.capped = true;
+      }
+      ++cursor_;
+    }
+    if (cursor_ == exp_start) {
+      return fail_here(Fault::expected_digit);
+    }
+    if (exp_value >= limit) {
+      scanned.capped = true;
+    }
+    scanned.exp10 = neg_exp ? -exp_value : exp_value;
+    scanned.plain = false;
+    return true;
+  }
+
+  [[nodiscard]] bool finish_plain_integer(const ScannedNumber& scanned, Out& out) {
+    if (scanned.int_digits <= 19U) {
+      if (!scanned.negative) {
+        emit(out, scanned.mantissa);
+        return true;
+      }
+      if (scanned.mantissa == 0U) {
+        emit(out, -0.0);
+        return true;
+      }
+      constexpr auto min_magnitude = std::uint64_t{1} << 63U;
+      if (scanned.mantissa <= min_magnitude) {
+        emit(out, static_cast<std::int64_t>(~scanned.mantissa + 1U));
+        return true;
+      }
+      return finish_fallback_double(scanned.start, out);
+    }
+    if (scanned.int_digits == 20U && !scanned.negative) {
+      const auto last = static_cast<std::uint64_t>(*(cursor_ - 1) - '0');
+      constexpr auto max_u64 = std::numeric_limits<std::uint64_t>::max();
+      if (scanned.mantissa <= (max_u64 - last) / 10U) {
+        emit(out, (scanned.mantissa * 10U) + last);
+        return true;
+      }
+    }
+    if constexpr (!Build) {
+      if (scanned.int_digits <= 308U) {
+        return true;
+      }
+    }
+    return finish_fallback_double(scanned.start, out);
+  }
+
+  [[nodiscard]] bool finish_fallback_double(const char* const start, Out& out) {
     const auto converted = parse_double(start, cursor_);
     if (!converted) {
       return fail(Fault::number_out_of_range, start);
@@ -836,32 +1119,67 @@ private:
     return true;
   }
 
-  // Fast-path plain integer parsing; returns false to fall back to double.
-  [[nodiscard]] static bool integer(std::string_view token, Out& out) {
-    const bool negative = token.front() == '-';
-    if (negative) {
-      token.remove_prefix(1);
+  [[nodiscard]] static std::optional<double>
+  clinger_double(const ScannedNumber& scanned) noexcept {
+    if (!scanned.exact_mantissa || scanned.exp10 < -100 || scanned.exp10 > 100) {
+      return std::nullopt;
     }
-    constexpr auto max = std::numeric_limits<std::uint64_t>::max();
-    std::uint64_t magnitude = 0;
-    for (const char digit : token) {
-      const auto value = static_cast<std::uint64_t>(digit - '0');
-      if (magnitude > (max - value) / 10U) {
-        return false;
-      }
-      magnitude = (magnitude * 10U) + value;
+    const int total_exp = scanned.frac_exp + scanned.exp10;
+    if (total_exp < -22 || total_exp > 22 ||
+        (total_exp != 0 && std::fegetround() != FE_TONEAREST)) {
+      return std::nullopt;
     }
-    if (!negative) {
-      emit(out, magnitude);
+    auto value = static_cast<double>(scanned.mantissa);
+    if (total_exp > 0) {
+      value *= exact_pow10[static_cast<std::size_t>(total_exp)];
+    } else if (total_exp < 0) {
+      value /= exact_pow10[static_cast<std::size_t>(-total_exp)];
+    }
+    return scanned.negative ? -value : value;
+  }
+
+  [[nodiscard]] bool finish_float(const ScannedNumber& scanned, Out& out) {
+    if (!scanned.nonzero) {
+      emit(out, scanned.negative ? -0.0 : 0.0);
       return true;
     }
-    constexpr auto min_magnitude = std::uint64_t{1} << 63U;
-    if (magnitude == 0 || magnitude > min_magnitude) {
+    if constexpr (!Build) {
+      if (!scanned.capped) {
+        const int top = scanned.top_before_exp + scanned.exp10;
+        if (top > -322 && top <= 308) {
+          return true;
+        }
+        if (top > 309 || top < -323) {
+          return fail(Fault::number_out_of_range, scanned.start);
+        }
+      }
+      return finish_fallback_double(scanned.start, out);
+    } else {
+      if (const auto fast = clinger_double(scanned)) {
+        emit(out, *fast);
+        return true;
+      }
+      return finish_fallback_double(scanned.start, out);
+    }
+  }
+
+  [[nodiscard]] bool number(Out& out) {
+    ScannedNumber scanned{.start = cursor_};
+    scanned.negative = next_is('-');
+    if (scanned.negative) {
+      ++cursor_;
+    }
+    if (!scan_int_part(scanned)) {
       return false;
     }
-    // Two's complement negation; 2^63 becomes the minimum int64.
-    emit(out, static_cast<std::int64_t>(~magnitude + 1U));
-    return true;
+    if (next_is('.') && !scan_frac_part(scanned)) {
+      return false;
+    }
+    if ((next_is('e') || next_is('E')) && !scan_exp_part(scanned)) {
+      return false;
+    }
+    return scanned.plain ? finish_plain_integer(scanned, out)
+                         : finish_float(scanned, out);
   }
 
   const char* begin_{};
@@ -901,11 +1219,60 @@ static_assert(fault_kinds.size() == fault_reasons.size());
   return (static_cast<unsigned char>(byte) & 0xC0U) == 0x80U;
 }
 
-template <class Integer> void append_integer(std::string& output, const Integer value) {
-  std::array<char, 24> buffer{};
-  const auto written =
-      std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
-  output.append(buffer.data(), written.ptr);
+constexpr std::string_view digit_pairs =
+    "00010203040506070809101112131415161718192021222324252627282930313233343536373839"
+    "40414243444546474849505152535455565758596061626364656667686970717273747576777879"
+    "8081828384858687888990919293949596979899";
+
+void append_unsigned(std::string& output, std::uint64_t value, const bool negative) {
+  std::array<char, 24> buffer;
+  char* const end = buffer.data() + buffer.size();
+  char* cursor = end;
+  while (value >= 100U) {
+    const auto pair = static_cast<std::size_t>((value % 100U) * 2U);
+    value /= 100U;
+    cursor -= 2;
+    cursor[0] = digit_pairs[pair];
+    cursor[1] = digit_pairs[pair + 1U];
+  }
+  if (value >= 10U) {
+    const auto pair = static_cast<std::size_t>(value * 2U);
+    cursor -= 2;
+    cursor[0] = digit_pairs[pair];
+    cursor[1] = digit_pairs[pair + 1U];
+  } else {
+    *--cursor = static_cast<char>('0' + value);
+  }
+  if (negative) {
+    *--cursor = '-';
+  }
+  output.append(cursor, end);
+}
+
+void append_integer(std::string& output, const std::uint64_t value) {
+  append_unsigned(output, value, false);
+}
+
+void append_integer(std::string& output, const std::int64_t value) {
+  const bool negative = value < 0;
+  const std::uint64_t magnitude =
+      negative ? (std::uint64_t{0} - static_cast<std::uint64_t>(value))
+               : static_cast<std::uint64_t>(value);
+  append_unsigned(output, magnitude, negative);
+}
+
+void append_plain_quoted(std::string& output, const std::string_view text) {
+  const std::size_t old_size = output.size();
+  const std::size_t total = old_size + text.size() + 2U;
+  output.resize_and_overwrite(
+      total, [old_size, text](char* const buffer, const std::size_t) noexcept {
+        buffer[old_size] = '"';
+        if (!text.empty()) {
+          std::memcpy(buffer + old_size + 1U, text.data(), text.size());
+        }
+        buffer[old_size + 1U + text.size()] = '"';
+        return old_size + text.size() + 2U;
+      });
 }
 
 [[nodiscard]] const char* short_escape(const unsigned char byte) noexcept {
@@ -971,47 +1338,289 @@ void write_object(const Object members, std::string& output) {
   output.push_back('}');
 }
 
-void write_scalar(const Value& value, std::string& output) {
-  // Check integer kinds before number(), which accepts integers too.
-  if (const auto flag = value.boolean()) {
-    output.append(*flag ? "true" : "false");
-  } else if (const auto negative = value.signed_integer()) {
-    append_integer(output, *negative);
-  } else if (const auto natural = value.unsigned_integer()) {
-    append_integer(output, *natural);
-  } else if (const auto number = value.number()) {
-    append_double(output, *number);
-  } else if (const auto text = value.string()) {
-    append_quoted(output, *text);
-  } else {
-    output.append("null");
-  }
-}
-
 void write_value(const Value& value, std::string& output) {
   switch (value.kind()) {
+  case JsonKind::null:
+    output.append("null", 4);
+    break;
+  case JsonKind::boolean:
+    if (Builder::raw_boolean(value)) {
+      output.append("true", 4);
+    } else {
+      output.append("false", 5);
+    }
+    break;
+  case JsonKind::signed_integer:
+    append_integer(output, Builder::raw_signed(value));
+    break;
+  case JsonKind::unsigned_integer:
+    append_integer(output, Builder::raw_unsigned(value));
+    break;
+  case JsonKind::number:
+    append_double(output, Builder::raw_number(value));
+    break;
+  case JsonKind::string:
+    append_quoted(output, Builder::raw_string(value));
+    break;
   case JsonKind::array:
     write_array(value.elements(), output);
     break;
   case JsonKind::object:
     write_object(value.members(), output);
     break;
-  default:
-    write_scalar(value, output);
-    break;
   }
 }
+
+// Zero-allocation verifier for already-canonical JSON text. Any non-canonical
+// spelling (whitespace, unsorted/escaped keys, scientific/edge numbers, \u, \/)
+// returns false so append_canonical_json falls back to the DOM writer.
+class CanonicalChecker {
+public:
+  CanonicalChecker(const std::string_view text, const std::size_t depth) noexcept
+      : cursor_(text.data()), end_(text.data() + text.size()), depth_(depth) {}
+
+  [[nodiscard]] bool check() noexcept {
+    return cursor_ != end_ && read_value() && cursor_ == end_;
+  }
+
+private:
+  [[nodiscard]] bool read_literal(const std::string_view word) noexcept {
+    if (std::cmp_less(end_ - cursor_, word.size()) ||
+        std::memcmp(cursor_, word.data(), word.size()) != 0) {
+      return false;
+    }
+    cursor_ += word.size();
+    return true;
+  }
+
+  [[nodiscard]] static bool is_canonical_escape(const char character) noexcept {
+    return character == '"' || character == '\\' || character == 'b' ||
+           character == 'f' || character == 'n' || character == 'r' || character == 't';
+  }
+
+  template <bool AllowEscapes> [[nodiscard]] bool step_non_plain() noexcept {
+    const auto byte = static_cast<unsigned char>(*cursor_);
+    if (byte == '\\') {
+      ++cursor_;
+      if constexpr (!AllowEscapes) {
+        return false;
+      } else {
+        if (cursor_ == end_ || !is_canonical_escape(*cursor_)) {
+          return false;
+        }
+        ++cursor_;
+        return true;
+      }
+    }
+    if (byte < 0x20U) {
+      return false;
+    }
+    const auto length =
+        utf8_sequence_length({cursor_, static_cast<std::size_t>(end_ - cursor_)});
+    if (length == 0) {
+      return false;
+    }
+    cursor_ += length;
+    return true;
+  }
+
+  // Caller has already verified `*cursor_ == '"'`.
+  template <bool AllowEscapes> [[nodiscard]] bool scan_string_body() noexcept {
+    ++cursor_;
+    while (std::cmp_greater_equal(end_ - cursor_, word_size)) {
+      const std::uint64_t mask = non_plain_mask(load_word(cursor_));
+      if (mask == 0U) {
+        cursor_ += word_size;
+        continue;
+      }
+      cursor_ += first_marked_byte(mask);
+      if (*cursor_ == '"') [[likely]] {
+        ++cursor_;
+        return true;
+      }
+      if (!step_non_plain<AllowEscapes>()) {
+        return false;
+      }
+    }
+    while (cursor_ != end_) {
+      const auto byte = static_cast<unsigned char>(*cursor_);
+      if (byte == '"') {
+        ++cursor_;
+        return true;
+      }
+      if (byte >= 0x20U && byte < 0x80U && byte != '\\') [[likely]] {
+        ++cursor_;
+        continue;
+      }
+      if (!step_non_plain<AllowEscapes>()) {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  [[nodiscard]] bool read_plain_key(std::string_view& raw) noexcept {
+    if (*cursor_ != '"') {
+      return false;
+    }
+    const char* const start = cursor_ + 1;
+    if (!scan_string_body<false>()) {
+      return false;
+    }
+    raw = {start, static_cast<std::size_t>((cursor_ - 1) - start)};
+    return true;
+  }
+
+  [[nodiscard]] bool no_exponent() const noexcept {
+    return cursor_ == end_ || (*cursor_ != 'e' && *cursor_ != 'E');
+  }
+
+  [[nodiscard]] bool read_zero_fraction() noexcept {
+    ++cursor_;
+    int lead_zeros = 0;
+    while (cursor_ != end_ && *cursor_ == '0') {
+      if (++lead_zeros > 3) {
+        return false;
+      }
+      ++cursor_;
+    }
+    const char* const sig_start = cursor_;
+    while (cursor_ != end_ && is_digit(*cursor_)) {
+      ++cursor_;
+    }
+    const auto sig = static_cast<std::size_t>(cursor_ - sig_start);
+    return sig != 0 && sig <= 15U && *(cursor_ - 1) != '0' && no_exponent();
+  }
+
+  [[nodiscard]] bool read_nonzero_fraction(const std::size_t int_len) noexcept {
+    ++cursor_;
+    const char* const frac_start = cursor_;
+    while (cursor_ != end_ && is_digit(*cursor_)) {
+      ++cursor_;
+    }
+    const auto frac_len = static_cast<std::size_t>(cursor_ - frac_start);
+    return frac_len != 0 && int_len + frac_len <= 15U && *(cursor_ - 1) != '0' &&
+           no_exponent();
+  }
+
+  [[nodiscard]] bool read_number() noexcept {
+    if (*cursor_ == '-') {
+      ++cursor_;
+      if (cursor_ == end_) {
+        return false;
+      }
+    }
+    if (*cursor_ == '0') {
+      ++cursor_;
+      if (cursor_ != end_ && *cursor_ == '.') {
+        return read_zero_fraction();
+      }
+      return no_exponent();
+    }
+    const char* const int_start = cursor_;
+    while (cursor_ != end_ && is_digit(*cursor_)) {
+      ++cursor_;
+    }
+    const auto int_len = static_cast<std::size_t>(cursor_ - int_start);
+    if (int_len == 0) {
+      return false;
+    }
+    if (cursor_ != end_ && *cursor_ == '.') {
+      return read_nonzero_fraction(int_len);
+    }
+    return int_len <= 18U && no_exponent();
+  }
+
+  [[nodiscard]] bool read_array() noexcept {
+    if (++depth_ > max_depth) {
+      return false;
+    }
+    ++cursor_;
+    if (cursor_ != end_ && *cursor_ == ']') {
+      ++cursor_;
+      --depth_;
+      return true;
+    }
+    while (cursor_ != end_) {
+      if (!read_value() || cursor_ == end_) {
+        return false;
+      }
+      if (*cursor_ == ']') {
+        ++cursor_;
+        --depth_;
+        return true;
+      }
+      if (*cursor_++ != ',') {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  [[nodiscard]] bool read_object() noexcept {
+    if (++depth_ > max_depth) {
+      return false;
+    }
+    ++cursor_;
+    if (cursor_ != end_ && *cursor_ == '}') {
+      ++cursor_;
+      --depth_;
+      return true;
+    }
+    std::string_view prev_key{};
+    while (cursor_ != end_) {
+      std::string_view key{};
+      if (!read_plain_key(key) || cursor_ == end_ || *cursor_ != ':') {
+        return false;
+      }
+      ++cursor_;
+      if (prev_key.data() != nullptr && !fast_less_key(prev_key, key)) {
+        return false;
+      }
+      prev_key = key;
+      if (!read_value() || cursor_ == end_) {
+        return false;
+      }
+      if (*cursor_ == '}') {
+        ++cursor_;
+        --depth_;
+        return true;
+      }
+      if (*cursor_++ != ',') {
+        return false;
+      }
+    }
+    return false;
+  }
+
+  [[nodiscard]] bool read_value() noexcept {
+    if (cursor_ == end_) {
+      return false;
+    }
+    switch (*cursor_) {
+    case '{':
+      return read_object();
+    case '[':
+      return read_array();
+    case '"':
+      return scan_string_body<true>();
+    case 't':
+      return read_literal("true");
+    case 'f':
+      return read_literal("false");
+    case 'n':
+      return read_literal("null");
+    default:
+      return read_number();
+    }
+  }
+
+  const char* cursor_{};
+  const char* end_{};
+  std::size_t depth_{};
+};
 
 } // namespace
-
-const Value* Value::find(const std::string_view key) const noexcept {
-  const Object all = members();
-  const auto found = std::ranges::lower_bound(all, key, {}, &Member::key);
-  if (found == all.end() || found->key != key) {
-    return nullptr;
-  }
-  return &found->value;
-}
 
 bool parse_scalar(const std::string_view text, Value& out) {
   if (text.empty() || is_whitespace(text.back())) {
@@ -1027,10 +1636,16 @@ bool parse_scalar(const std::string_view text, Value& out) {
 }
 
 std::expected<Document, Rejection> parse(const std::string_view text) {
-  if (text.empty()) {
-    return std::unexpected(Rejection{.fault = Fault::empty_input, .offset = 0});
+  const std::size_t first = first_non_whitespace(text);
+  if (first == text.size()) {
+    return std::unexpected(Rejection{.fault = Fault::empty_input, .offset = first});
   }
-  Arena arena{first_chunk_for(text.size())};
+  const char lead = text[first];
+  if (!is_value_start(lead)) {
+    return std::unexpected(Rejection{.fault = Fault::expected_value, .offset = first});
+  }
+  const bool container = lead == '{' || lead == '[';
+  Arena arena{first_chunk_for_owned(text.size(), container)};
   // Copy input once into the arena so source spans and unescaped strings borrow it.
   const std::string_view owned =
       stored_text(arena, text.data(), text.data() + text.size());
@@ -1065,6 +1680,10 @@ Validity check(const std::string_view text, const std::size_t depth) noexcept {
   return rejection->fault == Fault::too_deep ? Validity::too_deep : Validity::invalid;
 }
 
+bool is_canonical(const std::string_view text, const std::size_t depth) noexcept {
+  return CanonicalChecker{text, depth}.check();
+}
+
 std::size_t nesting(const Value& value) noexcept {
   std::size_t deepest = 0;
   switch (value.kind()) {
@@ -1088,13 +1707,25 @@ std::string_view reason(const Fault fault) noexcept {
 }
 
 JsonLocation locate(const std::string_view text, const std::size_t offset) noexcept {
-  const auto before = text.substr(0, offset);
-  const auto line_feed = before.rfind('\n');
-  const auto line =
-      line_feed == std::string_view::npos ? before : before.substr(line_feed + 1);
+  const char* const start = text.data();
+  const char* const stop = start + offset;
+  std::size_t lines = 1;
+  const char* line_start = start;
+  const char* scan = start;
+  while (scan < stop) {
+    const void* const nl =
+        std::memchr(scan, '\n', static_cast<std::size_t>(stop - scan));
+    if (nl == nullptr) {
+      break;
+    }
+    ++lines;
+    scan = static_cast<const char*>(nl) + 1;
+    line_start = scan;
+  }
+  const std::string_view line{line_start, static_cast<std::size_t>(stop - line_start)};
   return {
       .offset = offset,
-      .line = 1U + static_cast<std::size_t>(std::ranges::count(before, '\n')),
+      .line = lines,
       .column = 1U + static_cast<std::size_t>(std::ranges::count_if(
                          line, [](const char byte) { return !is_continuation(byte); })),
   };
@@ -1106,9 +1737,9 @@ namespace {
                                         const JsonLocation position,
                                         const JsonErrorKind kind) {
   description.append(" at line ");
-  description.append(std::to_string(position.line));
+  append_integer(description, static_cast<std::uint64_t>(position.line));
   description.append(", column ");
-  description.append(std::to_string(position.column));
+  append_integer(description, static_cast<std::uint64_t>(position.column));
   return {.description = std::move(description), .location = position, .kind = kind};
 }
 
@@ -1120,18 +1751,21 @@ json_parse_error describe(const std::string_view text, const Rejection rejection
 }
 
 const Member* Value::repeated_key() const noexcept {
-  if ((meta_ & duplicate_bit) != 0) {
+  if ((meta_ & duplicate_bit) != 0U) {
     return payload_.members + extent();
   }
+  if ((meta_ & subtree_duplicate_bit) == 0U) {
+    return nullptr;
+  }
   for (const auto& member : members()) {
-    if (member.value.size() != 0) {
+    if ((member.value.meta_ & any_duplicate_mask) != 0U) {
       if (const auto* repeated = member.value.repeated_key()) {
         return repeated;
       }
     }
   }
   for (const auto& element : elements()) {
-    if (element.size() != 0) {
+    if ((element.meta_ & any_duplicate_mask) != 0U) {
       if (const auto* repeated = element.repeated_key()) {
         return repeated;
       }
@@ -1154,42 +1788,92 @@ void write(const Value& value, std::string& output) { write_value(value, output)
 
 std::string write(const Value& value) {
   std::string output{};
+  const JsonKind kind = value.kind();
+  if (kind == JsonKind::array || kind == JsonKind::object) {
+    output.reserve(value.source().size());
+  } else if (kind == JsonKind::string) {
+    output.reserve(Builder::raw_string(value).size() + 2U);
+  }
   write_value(value, output);
   return output;
 }
 
-void append_quoted(std::string& output, const std::string_view text) {
-  output.push_back('"');
-  const auto* run = text.data();
-  const auto* const end = text.data() + text.size();
-  for (const auto* cursor = run; cursor != end;) {
-    if (std::cmp_greater_equal(end - cursor, word_size) &&
-        !word_needs_escape(load_word(cursor))) {
-      cursor += word_size;
-      continue;
+namespace {
+
+[[nodiscard]] const char* find_first_escape(const char* cursor,
+                                            const char* const end) noexcept {
+  while (cursor != end) {
+    if (std::cmp_greater_equal(end - cursor, word_size)) {
+      const std::uint64_t mask = escape_mask(load_word(cursor));
+      if (mask == 0U) {
+        cursor += word_size;
+        continue;
+      }
+      return cursor + first_marked_byte(mask);
     }
     if (needs_escape(*cursor)) {
-      output.append(run, cursor);
-      append_escape(output, static_cast<unsigned char>(*cursor));
-      run = cursor + 1;
+      return cursor;
     }
     ++cursor;
+  }
+  return end;
+}
+
+[[nodiscard]] const char* find_first_non_plain(const char* cursor,
+                                               const char* const end) noexcept {
+  while (cursor != end) {
+    if (std::cmp_greater_equal(end - cursor, word_size)) {
+      const std::uint64_t mask = non_plain_mask(load_word(cursor));
+      if (mask == 0U) {
+        cursor += word_size;
+        continue;
+      }
+      return cursor + first_marked_byte(mask);
+    }
+    const auto byte = static_cast<unsigned char>(*cursor);
+    if (byte >= 0x80U || needs_escape(*cursor)) {
+      return cursor;
+    }
+    ++cursor;
+  }
+  return end;
+}
+
+} // namespace
+
+void append_quoted(std::string& output, const std::string_view text) {
+  const auto* const begin = text.data();
+  const auto* const end = begin + text.size();
+  const auto* cursor = find_first_escape(begin, end);
+  if (cursor == end) [[likely]] {
+    append_plain_quoted(output, text);
+    return;
+  }
+  output.reserve(output.size() + text.size() + 3U);
+  output.push_back('"');
+  const auto* run = begin;
+  while (cursor != end) {
+    output.append(run, cursor);
+    append_escape(output, static_cast<unsigned char>(*cursor));
+    run = cursor + 1;
+    cursor = find_first_escape(run, end);
   }
   output.append(run, end);
   output.push_back('"');
 }
 
 bool append_quoted_utf8(std::string& output, const std::string_view text) {
+  const auto* const begin = text.data();
+  const auto* const end = begin + text.size();
+  const auto* cursor = find_first_non_plain(begin, end);
+  if (cursor == end) [[likely]] {
+    append_plain_quoted(output, text);
+    return true;
+  }
   const auto size = output.size();
   output.push_back('"');
-  const auto* run = text.data();
-  const auto* const end = text.data() + text.size();
-  for (const auto* cursor = run; cursor != end;) {
-    if (std::cmp_greater_equal(end - cursor, word_size) &&
-        word_is_plain(load_word(cursor))) {
-      cursor += word_size;
-      continue;
-    }
+  const auto* run = begin;
+  while (cursor != end) {
     const auto byte = static_cast<unsigned char>(*cursor);
     if (byte >= 0x80U) {
       const auto length = utf8_sequence_length({cursor, end});
@@ -1198,14 +1882,13 @@ bool append_quoted_utf8(std::string& output, const std::string_view text) {
         return false;
       }
       cursor += length;
-      continue;
-    }
-    if (needs_escape(*cursor)) {
+    } else {
       output.append(run, cursor);
       append_escape(output, byte);
       run = cursor + 1;
+      cursor = run;
     }
-    ++cursor;
+    cursor = find_first_non_plain(cursor, end);
   }
   output.append(run, end);
   output.push_back('"');
@@ -1223,9 +1906,75 @@ std::string quote(const std::string_view text) {
 
 namespace schemacpp::detail {
 
+// Single-allocation owner for JsonView: header + root Value + inline initial chunk.
+struct alignas(std::max_align_t) json_document_header {
+  std::atomic<std::size_t> refs{1};
+  json::Chunks chunks{};
+  json::Value root{};
+};
+
+void retain_json_document(json_document_header* const owner) noexcept {
+  owner->refs.fetch_add(1U, std::memory_order_relaxed);
+}
+
+void release_json_document(json_document_header* const owner) noexcept {
+  if (owner->refs.fetch_sub(1U, std::memory_order_acq_rel) == 1U) {
+    owner->~json_document_header();
+    ::operator delete(owner);
+  }
+}
+
+namespace json {
+
+namespace {
+
+struct DestroyHeader {
+  void operator()(json_document_header* const header) const noexcept {
+    header->~json_document_header();
+    ::operator delete(header);
+  }
+};
+
+} // namespace
+
+std::expected<std::pair<const Value*, json_document_header*>, Rejection>
+parse_shared(const std::string_view text) {
+  const std::size_t first = first_non_whitespace(text);
+  if (first == text.size()) {
+    return std::unexpected(Rejection{.fault = Fault::empty_input, .offset = first});
+  }
+  const char lead = text[first];
+  if (!is_value_start(lead)) {
+    return std::unexpected(Rejection{.fault = Fault::expected_value, .offset = first});
+  }
+  const bool container = lead == '{' || lead == '[';
+  const std::size_t first_cap = first_chunk_for_owned(text.size(), container);
+  const std::size_t next_cap = next_chunk_for_owned(text.size(), first_cap, container);
+  void* const raw = ::operator new(sizeof(json_document_header) + first_cap);
+  std::unique_ptr<json_document_header, DestroyHeader> header{
+      ::new (raw) json_document_header{}};
+  auto* const inline_base = static_cast<char*>(raw) + sizeof(json_document_header);
+  Arena arena{next_cap, {inline_base, first_cap}};
+  const std::string_view owned =
+      stored_text(arena, text.data(), text.data() + text.size());
+  Workspace workspace{arena};
+  Reader<true> reader{owned, &workspace};
+  if (!reader.document(header->root)) {
+    return std::unexpected(reader.rejection());
+  }
+  header->chunks = std::move(arena).take_chunks();
+  auto* const owned_header = header.release();
+  return std::pair{&owned_header->root, owned_header};
+}
+
+} // namespace json
+
 std::expected<json_node, json_parse_error>
 json_input::parse(const std::string_view text) & {
-  json::Arena arena{json::first_chunk_for(text.size()), local_};
+  const std::size_t first = json::first_non_whitespace(text);
+  const bool container =
+      first < text.size() && (text[first] == '{' || text[first] == '[');
+  json::Arena arena{json::first_chunk_for_borrowed(text.size(), container), local_};
   json::Workspace workspace{arena};
   json::Reader<true> reader{text, &workspace};
   if (!reader.document(root_)) {

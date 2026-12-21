@@ -10,8 +10,11 @@
 
 #include <array>
 #include <catch2/catch_test_macros.hpp>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
+#include <schemacpp/detail/json_scanner.hpp>
 #include <schemacpp/detail/json_text.hpp>
 #include <schemacpp/error.hpp>
 #include <schemacpp/json.hpp>
@@ -39,6 +42,10 @@ namespace core = schemacpp::detail;
   REQUIRE(compacted.has_value() == document.has_value());
   REQUIRE((core::check_json(input) == core::json_validity::valid) ==
           document.has_value());
+  core::json_scanner scanner{input};
+  std::string_view scanned_raw{};
+  const bool scanned = scanner.consume_raw_value(scanned_raw) && scanner.finish();
+  REQUIRE(scanned == document.has_value());
   REQUIRE(viewed.has_value() == document.has_value());
   REQUIRE(canonicalized == document.has_value());
   if (!document) {
@@ -660,4 +667,187 @@ TEST_CASE("a borrowed node outlives the view it came from while another view liv
   }();
   CHECK((node && node.kind() == schemacpp::JsonKind::array && node.size() == 1 &&
          node.at(0).string() == "kept"));
+}
+
+TEST_CASE("json_node wraps JsonRef and exposes contiguous element/member spans") {
+  const auto document = JsonView::parse(R"({"a":[10,20],"b":{"k":"v"}})");
+  REQUIRE(document);
+  const core::json_node root{*document};
+  const auto root_members = root.members();
+  REQUIRE(root_members.size() == 2);
+  CHECK(root_members[0].key == "a");
+  CHECK(root_members[1].key == "b");
+
+  const auto members = document->members();
+  const auto [first_key, first_ref] = *members.begin();
+  CHECK(first_key == "a");
+  const core::json_node from_ref{first_ref};
+  const auto elems = from_ref.elements();
+  REQUIRE(elems.size() == 2);
+  CHECK(elems[0].unsigned_integer() == 10U);
+  CHECK(elems[1].unsigned_integer() == 20U);
+}
+
+TEST_CASE("json_scanner parses scalars and rejects out-of-range or malformed inputs") {
+  {
+    core::json_scanner s{" \t\r\n null \n"};
+    CHECK(s.peek() == 'n');
+    CHECK(s.consume_null());
+    CHECK(s.finish());
+  }
+  {
+    core::json_scanner s{" true false "};
+    bool b = false;
+    REQUIRE(s.consume_bool(b));
+    CHECK(b);
+    REQUIRE(s.consume_bool(b));
+    CHECK_FALSE(b);
+    CHECK(s.finish());
+  }
+  {
+    std::int64_t v = 0;
+    core::json_scanner s1{"-9223372036854775808"};
+    REQUIRE(s1.consume_int64(v));
+    CHECK(v == std::numeric_limits<std::int64_t>::min());
+    CHECK(s1.finish());
+
+    core::json_scanner s2{"9223372036854775807"};
+    REQUIRE(s2.consume_int64(v));
+    CHECK(v == std::numeric_limits<std::int64_t>::max());
+    CHECK(s2.finish());
+
+    for (const std::string_view bad : {"-0", "01", "1.0", "1e2", "9223372036854775808",
+                                       "-9223372036854775809", "\"1\""}) {
+      core::json_scanner s{bad};
+      CHECK_FALSE(s.consume_int64(v));
+    }
+  }
+  {
+    std::uint64_t u = 0;
+    core::json_scanner s1{"18446744073709551615"};
+    REQUIRE(s1.consume_uint64(u));
+    CHECK(u == std::numeric_limits<std::uint64_t>::max());
+    CHECK(s1.finish());
+
+    for (const std::string_view bad :
+         {"-1", "-0", "01", "1.5", "18446744073709551616"}) {
+      core::json_scanner s{bad};
+      CHECK_FALSE(s.consume_uint64(u));
+    }
+  }
+}
+
+TEST_CASE("json_scanner parses doubles with Clinger fast path and exact fallback") {
+  double d = 0.0;
+  {
+    core::json_scanner s{"-0"};
+    REQUIRE(s.consume_double(d));
+    CHECK(d == 0.0);
+    CHECK(std::signbit(d));
+    CHECK(s.finish());
+  }
+  {
+    core::json_scanner s{"-0.0e-999999"};
+    REQUIRE(s.consume_double(d));
+    CHECK(d == 0.0);
+    CHECK(std::signbit(d));
+    CHECK(s.finish());
+  }
+  {
+    core::json_scanner s{"3.14159265358979323846"};
+    REQUIRE(s.consume_double(d));
+    CHECK(d == 3.141592653589793);
+    CHECK(s.finish());
+  }
+  {
+    core::json_scanner s{"5e-324"};
+    REQUIRE(s.consume_double(d));
+    CHECK(d == std::numeric_limits<double>::denorm_min());
+    CHECK(s.finish());
+  }
+  const std::string huge_cancel = "0." + std::string(1'000'000U, '0') + "1e1000310";
+  for (const std::string_view bad :
+       {std::string_view{"1e309"}, std::string_view{"1e-400"}, std::string_view{"01"},
+        std::string_view{".5"}, std::string_view{"1."}, std::string_view{"1e"},
+        std::string_view{"+1"}, std::string_view{"-"}, std::string_view{huge_cancel}}) {
+    core::json_scanner s{bad};
+    CHECK_FALSE((s.consume_double(d) && s.finish()));
+  }
+}
+
+TEST_CASE("json_scanner scans zero-copy plain strings and unescapes strictly") {
+  const std::string plain = R"("abcdefghijklmnopqrstuvwxyz0123456789 caf)"
+                            "\xc3\xa9\"";
+  core::json_scanner s1{plain};
+  std::string scratch{};
+  std::string_view sv{};
+  REQUIRE(s1.consume_string_view(sv, scratch));
+  CHECK(sv == "abcdefghijklmnopqrstuvwxyz0123456789 caf\xc3\xa9");
+  CHECK(sv.data() == plain.data() + 1);
+  CHECK(scratch.empty());
+  CHECK(s1.finish());
+
+  const std::string escaped = R"("hi\n\t\"\\\/\b\f\r\u0041\u00e9\uD83D\uDE00!")";
+  std::string decoded{};
+  core::json_scanner s2{escaped};
+  REQUIRE(s2.consume_string(decoded));
+  CHECK(decoded == "hi\n\t\"\\/\b\f\rA\xc3\xa9\xf0\x9f\x98\x80!");
+  CHECK(s2.finish());
+
+  for (const std::string_view bad :
+       {R"("\a")", R"("\u123")", R"("\u123G")", R"("\uD800")", R"("\uDC00")",
+        R"("\uDC00\uD800")", "\"\t\"", "\"\xff\"", "\"\xc0\x80\"", "\"\xed\xa0\x80\"",
+        "\"unterminated"}) {
+    core::json_scanner s{bad};
+    CHECK_FALSE(s.consume_string(decoded));
+  }
+}
+
+TEST_CASE("json_scanner iterates containers, saves state, and enforces max depth") {
+  const std::string doc =
+      R"( { "arr" : [ 1 , 2 ] , "raw" : { "k" : [ true , null ] } , "skip" : "x\ny" } )";
+  core::json_scanner s{doc};
+  bool empty = true;
+  REQUIRE(s.begin_object(empty));
+  CHECK_FALSE(empty);
+  std::string scratch{};
+  std::string_view key{};
+
+  REQUIRE(s.next_key(key, scratch));
+  CHECK(key == "arr");
+  const auto saved = s.save();
+  bool arr_empty = true;
+  REQUIRE(s.begin_array(arr_empty));
+  CHECK_FALSE(arr_empty);
+  std::int64_t elem = 0;
+  bool done = false;
+  REQUIRE((s.consume_int64(elem) && elem == 1 && s.after_array_element(done) && !done));
+  REQUIRE((s.consume_int64(elem) && elem == 2 && s.after_array_element(done) && done));
+
+  // Verify save/restore rewinds cleanly for variant/lookahead callers.
+  s.restore(saved);
+  std::string_view raw_arr{};
+  REQUIRE(s.consume_raw_value(raw_arr));
+  CHECK(raw_arr == "[ 1 , 2 ]");
+  REQUIRE((s.after_object_value(done) && !done));
+
+  REQUIRE((s.next_key(key, scratch) && key == "raw"));
+  std::string_view raw_obj{};
+  REQUIRE(s.consume_raw_value(raw_obj));
+  CHECK(raw_obj == R"({ "k" : [ true , null ] })");
+  REQUIRE((s.after_object_value(done) && !done));
+
+  REQUIRE((s.next_key(key, scratch) && key == "skip"));
+  REQUIRE(s.skip_value());
+  REQUIRE((s.after_object_value(done) && done));
+  CHECK(s.finish());
+
+  const std::string ok_depth = std::string(schemacpp::max_json_depth, '[') +
+                               std::string(schemacpp::max_json_depth, ']');
+  const std::string too_deep = std::string(schemacpp::max_json_depth + 1U, '[') +
+                               std::string(schemacpp::max_json_depth + 1U, ']');
+  core::json_scanner s_ok{ok_depth};
+  CHECK((s_ok.skip_value() && s_ok.finish()));
+  core::json_scanner s_bad{too_deep};
+  CHECK_FALSE(s_bad.skip_value());
 }

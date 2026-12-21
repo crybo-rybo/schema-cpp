@@ -3,6 +3,8 @@
 #include "json/document.hpp"
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cstddef>
 #include <schemacpp/error.hpp>
 #include <span>
@@ -27,6 +29,13 @@ namespace {
          std::ranges::all_of(key, continues_word);
 }
 
+void append_index(std::string& text, const std::size_t index) {
+  std::array<char, 24> buffer;
+  const auto written =
+      std::to_chars(buffer.data(), buffer.data() + buffer.size(), index);
+  text.append(buffer.data(), written.ptr);
+}
+
 struct segment_writer {
   std::string& text;
 
@@ -43,7 +52,7 @@ struct segment_writer {
 
   void operator()(const std::size_t index) const {
     text.push_back('[');
-    text.append(std::to_string(index));
+    append_index(text, index);
     text.push_back(']');
   }
 };
@@ -74,7 +83,7 @@ std::string json_pointer(const std::span<const PathSegment> path) {
   for (const auto& segment : path) {
     text.push_back('/');
     if (const auto* index = std::get_if<std::size_t>(&segment)) {
-      text.append(std::to_string(*index));
+      append_index(text, *index);
       continue;
     }
     for (const char byte : std::get<std::string>(segment)) {

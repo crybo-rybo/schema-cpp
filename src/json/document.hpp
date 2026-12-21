@@ -63,6 +63,7 @@ private:
   static constexpr std::size_t chunk_alignment = alignof(std::max_align_t);
 
   [[nodiscard]] void* take(std::size_t bytes, std::align_val_t alignment);
+  [[nodiscard]] void* allocate_oversized(std::size_t bytes);
   void add_chunk(std::size_t bytes);
 
   Chunks chunks_{};
@@ -119,6 +120,11 @@ struct Rejection {
 
 [[nodiscard]] std::expected<Document, Rejection> parse(std::string_view text);
 
+// Parses into a single reference-counted allocation (header + initial chunk).
+// Returns (root Value pointer, refcount header with count == 1).
+[[nodiscard]] std::expected<std::pair<const Value*, json_document_header*>, Rejection>
+parse_shared(std::string_view text);
+
 // Allocation-free check matching parse(text).has_value().
 [[nodiscard]] bool validate(std::string_view text) noexcept;
 
@@ -130,6 +136,10 @@ using Validity = json_validity;
 
 // Like diagnose(text, depth), distinguishing too_deep from other rejections.
 [[nodiscard]] Validity check(std::string_view text, std::size_t depth = 0) noexcept;
+
+// Zero-allocation check: true only when `text` is valid JSON under `depth` open
+// containers whose canonical spelling is byte-for-byte identical to `text`.
+[[nodiscard]] bool is_canonical(std::string_view text, std::size_t depth = 0) noexcept;
 
 // Max container nesting depth of `value` (0 for scalars, <= max_depth).
 [[nodiscard]] std::size_t nesting(const Value& value) noexcept;
