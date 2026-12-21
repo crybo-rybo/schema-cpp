@@ -1,4 +1,4 @@
-# schemacpp: C++26 reflection to JSON Schema, a strict JSON codec, and
+# schema-cpp: C++26 reflection to JSON Schema, a strict JSON codec, and
 # reflected tools. It builds on its own or as a subdirectory of another project.
 # The library depends on nothing but the C++ standard library; scripts/lint.sh
 # holds every header and source to that boundary. Only the tests fetch a
@@ -29,13 +29,14 @@ foreach(SCHEMACPP_COMPONENT IN ITEMS MAJOR MINOR PATCH)
 endforeach()
 
 project(
-  schemacpp
+  schema-cpp
   VERSION "${SCHEMACPP_VERSION_MAJOR}.${SCHEMACPP_VERSION_MINOR}.${SCHEMACPP_VERSION_PATCH}"
+  HOMEPAGE_URL "https://github.com/crybo-rybo/schema-cpp"
   DESCRIPTION "Pydantic-style JSON serialization, strict data validation, compile-time JSON Schema, and LLM/MCP tool calling for C++26 (P2996 reflection)"
   LANGUAGES CXX
 )
 
-# schemacpp uses no C++ modules, so dependency scanning stays off, and its own
+# schema-cpp uses no C++ modules, so dependency scanning stays off, and its own
 # targets compile as standard C++ (-std=c++26, not -std=gnu++26).
 set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -43,15 +44,15 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 include(CMakePackageConfigHelpers)
 include(GNUInstallDirs)
 
-option(SCHEMACPP_BUILD_TESTS "Build schemacpp's tests" ${PROJECT_IS_TOP_LEVEL})
+option(SCHEMACPP_BUILD_TESTS "Build schema-cpp's tests" ${PROJECT_IS_TOP_LEVEL})
 option(
   SCHEMACPP_BUILD_EXAMPLES
-  "Compile schemacpp's examples"
+  "Compile schema-cpp's examples"
   ${PROJECT_IS_TOP_LEVEL}
 )
 option(
   SCHEMACPP_BUILD_BENCHMARKS
-  "Build schemacpp's benchmarks (needs SCHEMACPP_BUILD_TESTS)"
+  "Build schema-cpp's benchmarks (needs SCHEMACPP_BUILD_TESTS)"
   OFF
 )
 option(
@@ -66,10 +67,10 @@ option(
 )
 option(
   SCHEMACPP_COVERAGE
-  "Instrument schemacpp's own targets for gcov (scripts/coverage.sh)"
+  "Instrument schema-cpp's own targets for gcov (scripts/coverage.sh)"
   OFF
 )
-option(SCHEMACPP_INSTALL "Generate schemacpp's install rules" ON)
+option(SCHEMACPP_INSTALL "Generate schema-cpp's install rules" ON)
 if(SCHEMACPP_BUILD_BENCHMARKS AND NOT SCHEMACPP_BUILD_TESTS)
   message(WARNING "SCHEMACPP_BUILD_BENCHMARKS needs SCHEMACPP_BUILD_TESTS; no benchmarks will be built")
 endif()
@@ -93,7 +94,7 @@ if(
 )
   message(
     FATAL_ERROR
-    "schemacpp requires GCC 16.2 or newer (C++26 reflection), but the C++ "
+    "schema-cpp requires GCC 16.2 or newer (C++26 reflection), but the C++ "
     "compiler is ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} "
     "(${CMAKE_CXX_COMPILER}). Configure a fresh build directory with CXX set "
     "to GCC 16.2 or newer, or with "
@@ -116,6 +117,7 @@ add_library(
     src/json/text.cpp
     src/json/view.cpp
 )
+add_library(schema-cpp::json ALIAS schemacpp_json)
 add_library(schemacpp::json ALIAS schemacpp_json)
 target_compile_features(schemacpp_json PUBLIC cxx_std_23)
 # In C++23 mode GCC rejects a reflection operator outright but accepts a P3394
@@ -169,6 +171,7 @@ target_sources(
 # with reflection on top of the JSON core, so its consumers compile as C++26 with
 # -freflection too.
 add_library(schemacpp INTERFACE)
+add_library(schema-cpp::schema-cpp ALIAS schemacpp)
 add_library(schemacpp::schemacpp ALIAS schemacpp)
 set_target_properties(schemacpp PROPERTIES EXPORT_NAME schemacpp)
 target_compile_features(schemacpp INTERFACE cxx_std_26)
@@ -211,8 +214,8 @@ target_sources(
     FILES ${SCHEMACPP_PUBLIC_HEADERS}
 )
 
-# CTest is enabled here when schemacpp is the top-level project; a parent
-# project that builds schemacpp's tests enables CTest itself.
+# CTest is enabled here when schema-cpp is the top-level project; a parent
+# project that builds schema-cpp's tests enables CTest itself.
 if(SCHEMACPP_BUILD_TESTS)
   if(PROJECT_IS_TOP_LEVEL)
     include(CTest)
@@ -227,18 +230,6 @@ endif()
 if(NOT SCHEMACPP_INSTALL)
   return()
 endif()
-
-configure_package_config_file(
-  cmake/schemacppConfig.cmake.in
-  "${PROJECT_BINARY_DIR}/schemacppConfig.cmake"
-  INSTALL_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/schemacpp"
-)
-# Before 1.0, a minor release may break the API.
-write_basic_package_version_file(
-  "${PROJECT_BINARY_DIR}/schemacppConfigVersion.cmake"
-  VERSION "${PROJECT_VERSION}"
-  COMPATIBILITY SameMinorVersion
-)
 
 install(
   TARGETS schemacpp_json
@@ -258,14 +249,31 @@ install(
   NAMESPACE schemacpp::
   DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/schemacpp"
 )
-install(
-  FILES
-    "${PROJECT_BINARY_DIR}/schemacppConfig.cmake"
-    "${PROJECT_BINARY_DIR}/schemacppConfigVersion.cmake"
-  DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/schemacpp"
-)
+
+# Both package names share one export so consumers can use either spelling
+# in the same build, including dependencies that still use schemacpp.
+foreach(package_name IN ITEMS schema-cpp schemacpp)
+  set(package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/${package_name}")
+  configure_package_config_file(
+    cmake/schema-cppConfig.cmake.in
+    "${PROJECT_BINARY_DIR}/${package_name}Config.cmake"
+    INSTALL_DESTINATION "${package_dir}"
+  )
+  # Before 1.0, a minor release may break the API.
+  write_basic_package_version_file(
+    "${PROJECT_BINARY_DIR}/${package_name}ConfigVersion.cmake"
+    VERSION "${PROJECT_VERSION}"
+    COMPATIBILITY SameMinorVersion
+  )
+  install(
+    FILES
+      "${PROJECT_BINARY_DIR}/${package_name}Config.cmake"
+      "${PROJECT_BINARY_DIR}/${package_name}ConfigVersion.cmake"
+    DESTINATION "${package_dir}"
+  )
+endforeach()
 
 install(
   FILES LICENSE
-  DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/schemacpp"
+  DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/doc/schema-cpp"
 )

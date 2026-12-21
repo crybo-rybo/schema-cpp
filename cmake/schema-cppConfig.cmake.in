@@ -1,0 +1,22 @@
+@PACKAGE_INIT@
+
+include("${CMAKE_CURRENT_LIST_DIR}/../schemacpp/schemacppTargets.cmake")
+if(NOT TARGET schema-cpp::schema-cpp)
+  add_library(schema-cpp::schema-cpp ALIAS schemacpp::schemacpp)
+  add_library(schema-cpp::json ALIAS schemacpp::json)
+endif()
+
+# schema-cpp::schema-cpp's public headers are C++26 and use P2996 reflection,
+# so a consumer on any other toolchain cannot compile against this package.
+if(
+  NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
+  OR CMAKE_CXX_COMPILER_VERSION VERSION_LESS 16.2
+)
+  set(@package_name@_FOUND FALSE)
+  set(
+    @package_name@_NOT_FOUND_MESSAGE
+    "schema-cpp requires GCC 16.2 or newer (C++26 reflection)"
+  )
+endif()
+
+check_required_components(@package_name@)

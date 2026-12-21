@@ -31,7 +31,7 @@ jobs:
       - run: ./scripts/format.sh --check
       - run: ./scripts/lint.sh
 
-  # The jobs that compile schemacpp run in the official GCC image, pinned by
+  # The jobs that compile schema-cpp run in the official GCC image, pinned by
   # digest, so CI builds with the released compiler that users have. Ubuntu
   # and its toolchain PPA package only development snapshots of GCC 16. To
   # update GCC, change the tag and the digest here; the other jobs reuse it.

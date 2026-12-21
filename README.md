@@ -1,14 +1,14 @@
-# ![schemacpp](docs/schemacpp.webp)
+# ![schema-cpp](docs/schema-cpp.webp)
 
 <p align="center">
-  <a href="https://github.com/crybo-rybo/schemacpp/actions/workflows/ci.yml"><img src="https://github.com/crybo-rybo/schemacpp/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI on main"></a>
-  <a href="https://github.com/crybo-rybo/schemacpp/releases/latest"><img src="https://img.shields.io/github/v/release/crybo-rybo/schemacpp?color=ff914d" alt="Latest release"></a>
+  <a href="https://github.com/crybo-rybo/schema-cpp/actions/workflows/ci.yml"><img src="https://github.com/crybo-rybo/schema-cpp/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI on main"></a>
+  <a href="https://github.com/crybo-rybo/schema-cpp/releases/latest"><img src="https://img.shields.io/github/v/release/crybo-rybo/schema-cpp?color=ff914d" alt="Latest release"></a>
 </p>
 
 Pydantic-style JSON serialization, strict data validation, compile-time JSON
 Schema generation, and LLM / MCP (Model Context Protocol) tool calling for
 C++26. Built on static reflection (`P2996`) and annotations (`P3394`,
-`[[= ...]]`), schemacpp turns plain structs into compile-time schemas, strict
+`[[= ...]]`), schema-cpp turns plain structs into compile-time schemas, strict
 decoders with multi-error JSONPath diagnostics, and canonical encoders — and
 turns annotated functions into callable tools.
 
@@ -196,7 +196,7 @@ auto err = registry->invoke("search_docs", invalid_args);
   `field_members_v`, `declaration_order_v`, `enumerators_v`, `enumerator_name`,
   `enumerator_named`, `for_each_field`, `for_each_key_value`,
   `for_each_change`) with concise single `static_assert` diagnostics.
-- Standalone C++23 JSON core (`schemacpp::json`, `<schemacpp/json.hpp>`) with a
+- Standalone C++23 JSON core (`schema-cpp::json`, `<schemacpp/json.hpp>`) with a
   strict parser, `JsonView` and `JsonRef` (`key_at`, `value_at`,
   `to_json_into`, random-access `elements()`/`members()`, `JsonView == JsonRef`,
   `to_string(JsonKind)`), RFC 6901 JSON Pointers, `constexpr` `compact_json`,
@@ -217,26 +217,36 @@ for a complete multi-tool host.
 
 ## Add it to your project
 
-With FetchContent:
+Fetch the latest release with CMake FetchContent.
 
 ```cmake
 include(FetchContent)
 FetchContent_Declare(
-  schemacpp
-  GIT_REPOSITORY https://github.com/crybo-rybo/schemacpp.git
+  schema-cpp
+  GIT_REPOSITORY https://github.com/crybo-rybo/schema-cpp.git
   GIT_TAG v0.11.0
 )
-FetchContent_MakeAvailable(schemacpp)
+FetchContent_MakeAvailable(schema-cpp)
 target_link_libraries(my_app PRIVATE schemacpp::schemacpp)
 ```
 
-Or install it (`cmake --install build/dev --prefix <prefix>`) and use
-`find_package(schemacpp 0.11 CONFIG REQUIRED)`.
+The `v0.11.0` release uses `schemacpp::schemacpp` for C++26 with reflection
+and `schemacpp::json` for the C++23 JSON core. Both require GCC 16.2 or newer.
 
-The `schemacpp::schemacpp` target turns on C++26 and `-freflection` for you.
-For a C++23 target that only needs JSON, link `schemacpp::json` instead. It
-still needs GCC 16.2 or newer, like the rest of the package.
-schemacpp is pre-1.0, so minor releases may change the API.
+On `main`, you can also link `schema-cpp::schema-cpp` or `schema-cpp::json`.
+After installing this checkout with `cmake --install build/dev --prefix <prefix>`,
+use the package like this.
+
+```cmake
+find_package(schema-cpp 0.11 CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE schema-cpp::schema-cpp)
+```
+
+Existing projects can keep using `find_package(schemacpp 0.11 CONFIG REQUIRED)`
+and the original targets. The C++ namespace and include paths remain
+`schemacpp` and `<schemacpp/...>`.
+
+schema-cpp is pre-1.0, so minor releases may change the API.
 
 **Upgrading from v0.10.x.** The installed package requires a matching minor
 version. Update your CMake version request to `0.11` and rebuild consumers
@@ -245,8 +255,8 @@ with the matching JSON library. Existing qualified annotations such as
 `using namespace schemacpp::annotations;`.
 
 For earlier releases, see the
-[v0.10.0 upgrade notes](https://github.com/crybo-rybo/schemacpp/releases/tag/v0.10.0)
-and the [v0.9.0 migration table](https://github.com/crybo-rybo/schemacpp/releases/tag/v0.9.0).
+[v0.10.0 upgrade notes](https://github.com/crybo-rybo/schema-cpp/releases/tag/v0.10.0)
+and the [v0.9.0 migration table](https://github.com/crybo-rybo/schema-cpp/releases/tag/v0.9.0).
 
 ## Build and test
 
