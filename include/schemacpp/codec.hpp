@@ -244,11 +244,17 @@ template <typename Type> [[nodiscard]] Status validate(const Type& value) {
 template <typename Type>
 [[nodiscard]] Status encode_pretty_into(const Type& value, std::string& output,
                                         const std::size_t indent = 2) {
-  auto encoded = schemacpp::encode_pretty(value, indent);
+  auto encoded = schemacpp::encode(value);
   if (!encoded) {
     return std::unexpected(std::move(encoded).error());
   }
-  output.append(encoded->text);
+  const auto start = output.size();
+  try {
+    detail::append_pretty_json(output, encoded->text, indent);
+  } catch (...) {
+    output.resize(start);
+    throw;
+  }
   return {};
 }
 

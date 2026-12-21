@@ -243,9 +243,6 @@ inline constexpr bool has_any_default_v = [] consteval {
   return false;
 }();
 
-template <typename Type>
-concept constant_value = requires { typename std::bool_constant<(Type(), true)>; };
-
 template <typename Owner> consteval bool spells_defaults() {
   static_cast<void>(spelled_defaults<Owner>());
   return true;

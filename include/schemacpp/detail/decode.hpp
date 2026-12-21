@@ -878,6 +878,10 @@ template <typename Type>
   constexpr std::meta::info member = transparent_member_of(^^Type);
   using Inner = std::remove_cv_t<typename[:value_type_of(member):]>;
   if constexpr (std::is_default_constructible_v<Inner>) {
+    if constexpr (std::meta::has_default_member_initializer(member) &&
+                  needs_fresh_target<Inner>()) {
+      target.[:member:] = Inner();
+    }
     if (!read_field_into<member>(target.[:member:], view, here)) {
       return false;
     }
@@ -1182,7 +1186,7 @@ template <typename Sequence>
       if (!read_into(item, element, here)) {
         return false;
       }
-      values.push_back(item);
+      values.push_back(std::move(item));
       return true;
     } else {
       if (!read_into(values.emplace_back(), element, here)) {
@@ -1840,6 +1844,11 @@ consteval bool has_user_validators_in(const std::meta::info reflected,
   return has_aggregate_validators(type, visited);
 }
 
+// Fallback constructs a second result. Keep runtime initializers (including
+// skipped fields and nested elements) on the single-construction DOM path.
+template <typename T>
+inline constexpr bool constant_initialization_v = constant_value<T>;
+
 consteval stream_info composite_stream_info(const value_kind kind,
                                             const std::meta::info type,
                                             std::vector<std::meta::info>& visited) {
@@ -1873,6 +1882,10 @@ consteval stream_info composite_stream_info(const value_kind kind,
     }
     return info;
   }
+  if (!std::meta::extract<bool>(
+          std::meta::substitute((^^constant_initialization_v), {type}))) {
+    return {.streamable = false};
+  }
   return kind == value_kind::transparent ? transparent_stream_info(type, visited)
                                          : aggregate_stream_info(type, visited);
 }
@@ -1885,7 +1898,9 @@ consteval stream_info stream_info_of(const std::meta::info reflected,
   }
   const auto kind = kind_of(type);
   if (kind <= value_kind::enumeration) {
-    return {.streamable = kind != value_kind::string_view};
+    return {.streamable = kind != value_kind::string_view &&
+                          kind != value_kind::bytes && kind != value_kind::bytes_view &&
+                          !is_typed_json(kind)};
   }
   if (kind == value_kind::optional || kind == value_kind::indirect) {
     return stream_info_of(element_of(type), visited);
@@ -2158,17 +2173,16 @@ template <bool ValidateAfter, typename Vector>
                                               std::string& scratch,
                                               const std::size_t max_items) {
   using Element = typename Vector::value_type;
-  if (scanner.depth() == 1U) {
-    const std::size_t est = scanner.remaining() / stream_element_stride<Element>();
-    const std::size_t cap = std::min(std::min(est, max_items), std::size_t{8192});
-    if (cap > 0U) {
-      values.reserve(cap);
-    }
-  } else {
-    const std::size_t cap = std::min(std::size_t{4}, max_items);
-    if (cap > 0U) {
-      values.reserve(cap);
-    }
+  // Input bytes alone badly overestimate the number of large inline rows.
+  // Limit speculative storage, leaving growth after actual inserts unrestricted.
+  constexpr std::size_t max_rows =
+      std::min<std::size_t>(8192, (128U * 1024U) / sizeof(Element));
+  const std::size_t estimate =
+      scanner.depth() == 1U ? scanner.remaining() / stream_element_stride<Element>()
+                            : std::min<std::size_t>(4, 4096U / sizeof(Element));
+  const std::size_t cap = std::min(std::min(estimate, max_items), max_rows);
+  if (cap > 0U) {
+    values.reserve(cap);
   }
   bool done = false;
   while (!done) {
@@ -2187,7 +2201,7 @@ template <bool ValidateAfter, typename Vector>
       if (!stream_read_value<ValidateAfter>(item, scanner, scratch)) {
         return false;
       }
-      values.push_back(item);
+      values.push_back(std::move(item));
     } else {
       if (!stream_read_value<ValidateAfter>(values.emplace_back(), scanner, scratch)) {
         return false;
@@ -3070,6 +3084,11 @@ bool stream_read_value(Type& target, json_scanner& scanner, std::string& scratch
     return stream_read_variant<ValidateAfter>(target, scanner, scratch);
   } else if constexpr (kind == value_kind::transparent) {
     constexpr std::meta::info member = transparent_member_of(^^Type);
+    using Inner = std::remove_cv_t<typename[:value_type_of(member):]>;
+    if constexpr (std::meta::has_default_member_initializer(member) &&
+                  needs_fresh_target<Inner>()) {
+      target.[:member:] = Inner();
+    }
     return stream_read_member_value<ValidateAfter, member>(target.[:member:], scanner,
                                                                             scratch);
   } else {

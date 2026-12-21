@@ -134,6 +134,7 @@ private:
 };
 
 // Add whitespace to canonical JSON produced by either writer.
+void append_pretty_json(std::string& output, std::string_view text, std::size_t indent);
 [[nodiscard]] Json pretty_json(Json compact, std::size_t indent);
 
 // Canonical double format: positional for decimal exponents -4..15, else `1E-7`;

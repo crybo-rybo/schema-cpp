@@ -315,7 +315,7 @@ consteval std::size_t minimum_field_value_size(const std::meta::info type) {
     return 8U;
   }
   if (kind == value_kind::string || kind == value_kind::string_view ||
-      kind == value_kind::json) {
+      is_raw_json(kind)) {
     return 2U;
   }
   return 4U;
@@ -712,6 +712,19 @@ template <std::size_t Depth = 0, typename Type>
 
 inline constexpr std::size_t max_hint_depth = 4U;
 
+// Limit the contribution from sampled values. One large first item should
+// not reserve its full length for every other item in the collection.
+constexpr std::size_t sampled_hint(std::size_t count, std::size_t stride,
+                                   std::size_t minimum) {
+  constexpr std::size_t limit = 1U << 28;
+  constexpr std::size_t allowance = 128U * 1024U;
+  if (count > limit / minimum) {
+    return 0;
+  }
+  const auto budget = std::min(limit, count * minimum + allowance);
+  return stride <= budget / count ? count * stride + 2U : budget;
+}
+
 consteval bool has_variable_size_hint(const value_kind kind) {
   return kind != value_kind::boolean && kind != value_kind::integer &&
          kind != value_kind::floating && kind != value_kind::enumeration &&
@@ -749,8 +762,7 @@ template <std::size_t Depth, typename Sequence>
     elem = std::max(elem, sample);
   }
   const std::size_t stride = elem + 1U;
-  constexpr std::size_t max_hint = std::size_t{1} << 28;
-  return n <= max_hint / stride ? n * stride + 2U : 0U;
+  return sampled_hint(n, stride, minimum_value_size<Item>() + 1U);
 }
 
 template <std::size_t Depth, bool OmitNull, std::size_t KeySize, typename Member>
@@ -758,7 +770,7 @@ template <std::size_t Depth, bool OmitNull, std::size_t KeySize, typename Member
   constexpr auto mkind = kind_of(^^Member);
   if constexpr (mkind == value_kind::string || mkind == value_kind::string_view) {
     return member.size();
-  } else if constexpr (mkind == value_kind::json) {
+  } else if constexpr (is_raw_json(mkind)) {
     return member.text.size();
   } else if constexpr (Depth < max_hint_depth) {
     if constexpr (mkind == value_kind::optional) {
@@ -800,8 +812,7 @@ template <std::size_t Depth, typename Map>
     const std::size_t sample = key.size() + 4U + size_hint<Depth + 1>(mapped);
     elem = std::max(elem, sample + (sample >> 3U));
   }
-  constexpr std::size_t max_hint = std::size_t{1} << 28;
-  return n <= max_hint / elem ? n * elem + 2U : 0U;
+  return sampled_hint(n, elem, minimum_value_size<typename Map::mapped_type>() + 8U);
 }
 
 template <std::size_t Depth, typename Variant>
@@ -853,7 +864,7 @@ template <std::size_t Depth, typename Type>
     return map_size_hint<Depth>(value);
   } else if constexpr (kind == value_kind::string || kind == value_kind::string_view) {
     return value.size() + 2U;
-  } else if constexpr (kind == value_kind::json) {
+  } else if constexpr (is_raw_json(kind)) {
     return value.text.size();
   } else if constexpr (kind == value_kind::transparent ||
                        kind == value_kind::optional || kind == value_kind::indirect) {
@@ -969,6 +980,9 @@ consteval alias_kind composite_alias_kind(const value_kind kind,
   if (kind == value_kind::tuple) {
     alias_kind result = alias_kind::none;
     for (const auto item : std::meta::template_arguments_of(type)) {
+      if (std::meta::is_reference_type(item)) {
+        return alias_kind::indirect_or_view;
+      }
       result = combine_alias(result, alias_kind_of(item, visited));
     }
     return result;
@@ -992,11 +1006,11 @@ consteval alias_kind alias_kind_of(const std::meta::info reflected,
                                    std::vector<std::meta::info>& visited) {
   const auto type = plain_type(reflected);
   const auto kind = kind_of(type);
+  if (is_raw_json(kind)) {
+    return alias_kind::inline_only;
+  }
   switch (kind) {
   case value_kind::string:
-  case value_kind::json:
-  case value_kind::json_object:
-  case value_kind::json_array:
     return alias_kind::inline_only;
   case value_kind::string_view:
   case value_kind::bytes_view:

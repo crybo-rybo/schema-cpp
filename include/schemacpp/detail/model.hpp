@@ -42,6 +42,10 @@ template <typename Type> struct adapter;
 // Shared consteval type model for family checks, codec, and schema generation.
 namespace schemacpp::detail {
 
+template <typename Type>
+concept constant_value =
+    requires { typename std::bool_constant<(static_cast<void>(Type()), true)>; };
+
 // Leaf kinds precede composite kinds for single-comparison partitioning.
 enum class value_kind : std::uint8_t {
   unsupported,
@@ -1147,10 +1151,16 @@ find_enumerator(const std::string_view name) noexcept {
 
 consteval std::string_view quoted(std::string_view text);
 
+// bool is a valid enum base but has no make_unsigned specialization.
+template <typename Enum>
+using enum_index_t = std::make_unsigned_t<
+    std::conditional_t<std::same_as<std::underlying_type_t<Enum>, bool>, unsigned char,
+                       std::underlying_type_t<Enum>>>;
+
 // Dense contiguous enum lookup table when values span a small range.
 template <typename Enum> struct enum_range {
   using underlying = std::underlying_type_t<Enum>;
-  using unsigned_t = std::make_unsigned_t<underlying>;
+  using unsigned_t = enum_index_t<Enum>;
   underlying min_value{};
   std::size_t span{};
   bool dense{};
@@ -1159,7 +1169,7 @@ template <typename Enum> struct enum_range {
 template <typename Enum>
 inline constexpr enum_range<Enum> enum_range_v = [] consteval {
   using underlying = std::underlying_type_t<Enum>;
-  using unsigned_t = std::make_unsigned_t<underlying>;
+  using unsigned_t = enum_index_t<Enum>;
   if constexpr (declared_enumerators_v<Enum>.empty()) {
     return enum_range<Enum>{};
   } else {
@@ -1187,7 +1197,7 @@ inline constexpr enum_range<Enum> enum_range_v = [] consteval {
 
 template <typename Enum, bool Quoted>
 inline constexpr auto dense_enum_names_v = [] consteval {
-  using unsigned_t = std::make_unsigned_t<std::underlying_type_t<Enum>>;
+  using unsigned_t = enum_index_t<Enum>;
   constexpr auto info = enum_range_v<Enum>;
   std::array<std::string_view, info.span> table{};
   template for (constexpr std::meta::info enumerator : declared_enumerators_v<Enum>) {
@@ -1209,7 +1219,7 @@ template <typename Enum, bool Quoted = false>
 lookup_enumerator_name(const Enum value) noexcept {
   constexpr auto info = enum_range_v<Enum>;
   if constexpr (info.dense) {
-    using unsigned_t = std::make_unsigned_t<std::underlying_type_t<Enum>>;
+    using unsigned_t = enum_index_t<Enum>;
     const auto offset = static_cast<std::size_t>(
         static_cast<unsigned_t>(static_cast<unsigned_t>(std::to_underlying(value)) -
                                 static_cast<unsigned_t>(info.min_value)));
