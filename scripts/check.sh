@@ -7,8 +7,8 @@
 #   scripts/check.sh         formatting, static checks, and the dev tests
 #   scripts/check.sh --all   the same, then the release, asan, and tsan tests
 #
-# CI also installs the package and builds a consumer of it; see
-# .github/workflows/ci.yml.
+# CI also fuzzes the JSON core (scripts/fuzz.sh --check), installs the package and
+# builds a consumer of it; see .github/workflows/ci.yml.
 
 set -euo pipefail
 

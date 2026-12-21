@@ -31,6 +31,17 @@ jobs:
       - run: ./scripts/format.sh --check
       - run: ./scripts/lint.sh
 
+  # A short run of libFuzzer, which is clang's, over the JSON core: the same inputs
+  # for the same code (scripts/fuzz.sh says why). A failure ends the log with the
+  # commands that repeat it. The runner's own clang 18 cannot compile the
+  # <expected> of g++-14's libstdc++.
+  fuzz:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y clang-19 libclang-rt-19-dev g++-14
+      - run: ./scripts/fuzz.sh --check
+
   # The jobs that compile schema-cpp run in the official GCC image, pinned by
   # digest, so CI builds with the released compiler that users have. Ubuntu
   # and its toolchain PPA package only development snapshots of GCC 16. To
