@@ -151,6 +151,7 @@ add_executable(
   codec/default_on_error_tests.cpp
   codec/enumerator_name_tests.cpp
   codec/enumerator_title_tests.cpp
+  codec/fast_path_tests.cpp
   codec/field_metadata_tests.cpp
   codec/flatten_tests.cpp
   codec/json_kind_tests.cpp

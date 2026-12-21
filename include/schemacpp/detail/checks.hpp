@@ -22,9 +22,13 @@
 namespace schemacpp::detail {
 
 [[nodiscard]] constexpr std::size_t code_points(const std::string_view text) noexcept {
-  return static_cast<std::size_t>(std::ranges::count_if(text, [](const char byte) {
-    return (static_cast<unsigned char>(byte) & 0xC0U) != 0x80U;
-  }));
+  std::size_t count = 0;
+  for (const char byte : text) {
+    // UTF-8 continuation bytes 0x80..0xBF are signed [-128, -65];
+    // all leading/ASCII bytes are >= -64 (auto-vectorizes to pcmpgtb).
+    count += static_cast<std::size_t>(static_cast<signed char>(byte) >= -64);
+  }
+  return count;
 }
 
 // Exact comparison without rounding `integer` to double.
@@ -58,52 +62,85 @@ compare_exactly(const Integer integer, const double number) noexcept {
   return *view.number() <=> bound;
 }
 
-[[nodiscard]] constexpr bool within(const std::partial_ordering order,
-                                    const checked_end& end) noexcept {
-  if (end.lower) {
-    return end.exclusive ? order > 0 : order >= 0;
+template <bool Lower, bool Exclusive>
+[[nodiscard]] constexpr bool within_order(const std::partial_ordering order) noexcept {
+  if constexpr (Lower) {
+    return Exclusive ? order > 0 : order >= 0;
+  } else {
+    return Exclusive ? order < 0 : order <= 0;
   }
-  return end.exclusive ? order < 0 : order <= 0;
+}
+
+template <bool Lower, bool Exclusive, typename Number>
+[[nodiscard]] constexpr bool within_value(const Number value,
+                                          const Number limit) noexcept {
+  if constexpr (Lower) {
+    return Exclusive ? value > limit : value >= limit;
+  } else {
+    return Exclusive ? value < limit : value <= limit;
+  }
 }
 
 // Tag passed in place of json_node when validate() checks program-built values.
 struct no_json {};
 
+template <bool Lower, bool Exclusive, typename Float>
+[[gnu::noinline]] [[nodiscard]] bool
+meets_end_parsed(const Float value, const Float limit, const checked_end& end,
+                 const json_node view, const decode_cursor& here) {
+  if (!within_order<Lower, Exclusive>(
+          compare_parsed(view, static_cast<double>(limit)))) {
+    here.report(IssueKind::violated_constraint, end.reason);
+    return false;
+  }
+  if constexpr (Exclusive) {
+    if (!within_value<Lower, Exclusive>(value, limit)) {
+      here.report(IssueKind::violated_constraint, end.rounded_reason);
+      return false;
+    }
+  }
+  return true;
+}
+
 // Floats from json_node check parsed value (schema parity) then converted value
 // (rounding); `[[maybe_unused]]` Source splits decode/validate specializations.
-template <typename Number, typename Source>
+template <bool Lower, bool Exclusive, typename Number, typename Source>
 [[nodiscard]] constexpr bool
 meets_end(const Number value, const Number limit, const checked_end& end,
           [[maybe_unused]] const Source view, const auto& here) {
   if constexpr (std::floating_point<Number> && std::same_as<Source, json_node>) {
-    if (!within(compare_parsed(view, static_cast<double>(limit)), end)) {
+    if constexpr (std::same_as<Number, double>) {
+      if (view.kind() == JsonKind::number) [[likely]] {
+        if (!within_value<Lower, Exclusive>(value, limit)) [[unlikely]] {
+          here.report(IssueKind::violated_constraint, end.reason);
+          return false;
+        }
+        return true;
+      }
+    }
+    return meets_end_parsed<Lower, Exclusive>(value, limit, end, view, here);
+  } else {
+    if (!within_value<Lower, Exclusive>(value, limit)) [[unlikely]] {
       here.report(IssueKind::violated_constraint, end.reason);
       return false;
     }
-    if (end.exclusive && !within(value <=> limit, end)) {
-      here.report(IssueKind::violated_constraint, end.rounded_reason);
-      return false;
-    }
-  } else if (!within(value <=> limit, end)) {
-    here.report(IssueKind::violated_constraint, end.reason);
-    return false;
+    return true;
   }
-  return true;
 }
 
 template <std::meta::info Constraint, typename Number, typename Source>
 [[nodiscard]] constexpr bool meets_range(const Number value, const Source view,
                                          const auto& here) {
-  constexpr checked_range limits = checked_range_of(Constraint, ^^Number);
+  static constexpr checked_range limits = checked_range_of(Constraint, ^^Number);
   if constexpr (limits.lower.present) {
-    if (!meets_end(value, bound_value<Number>(limits.lower.value), limits.lower, view,
-                   here)) {
+    if (!meets_end<true, limits.lower.exclusive>(
+            value, bound_value<Number>(limits.lower.value), limits.lower, view, here)) {
       return false;
     }
   }
   if constexpr (limits.upper.present) {
-    return meets_end(value, bound_value<Number>(limits.upper.value), limits.upper, view,
-                     here);
+    return meets_end<false, limits.upper.exclusive>(
+        value, bound_value<Number>(limits.upper.value), limits.upper, view, here);
   }
   return true;
 }
@@ -137,29 +174,48 @@ template <std::meta::info Constraint, typename Number, typename Source>
   return std::fmod(*view.number(), factor) == 0.0;
 }
 
+template <typename Float>
+[[gnu::noinline]] [[nodiscard]] bool
+meets_multiple_parsed(const Float value, const Float factor,
+                      const checked_multiple& multiple, const json_node view,
+                      const decode_cursor& here) {
+  if (!is_parsed_multiple(view, multiple, static_cast<double>(factor))) {
+    here.report(IssueKind::violated_constraint, multiple.reason);
+    return false;
+  }
+  if (std::fmod(value, factor) != Float{0}) {
+    here.report(IssueKind::violated_constraint, multiple.rounded_reason);
+    return false;
+  }
+  return true;
+}
+
 // Floats from json_node check parsed then converted; `[[maybe_unused]]` Source splits
 // decode/validate specializations (see meets_size).
 template <std::meta::info Constraint, typename Number, typename Source>
 [[nodiscard]] constexpr bool meets_multiple(const Number value,
                                             [[maybe_unused]] const Source view,
                                             const auto& here) {
-  constexpr checked_multiple multiple = checked_multiple_of(Constraint, ^^Number);
+  static constexpr checked_multiple multiple =
+      checked_multiple_of(Constraint, ^^Number);
   constexpr auto factor = bound_value<Number>(multiple.value);
   if constexpr (std::floating_point<Number> && std::same_as<Source, json_node>) {
-    if (!is_parsed_multiple(view, multiple, static_cast<double>(factor))) {
-      here.report(IssueKind::violated_constraint, multiple.reason);
-      return false;
+    if constexpr (std::same_as<Number, double>) {
+      if (view.kind() == JsonKind::number) [[likely]] {
+        if (std::fmod(value, factor) != 0.0) [[unlikely]] {
+          here.report(IssueKind::violated_constraint, multiple.reason);
+          return false;
+        }
+        return true;
+      }
     }
-    if (std::fmod(value, factor) != Number{0}) {
-      here.report(IssueKind::violated_constraint, multiple.rounded_reason);
-      return false;
-    }
+    return meets_multiple_parsed(value, factor, multiple, view, here);
   } else if constexpr (std::floating_point<Number>) {
-    if (std::fmod(value, factor) != Number{0}) {
+    if (std::fmod(value, factor) != Number{0}) [[unlikely]] {
       here.report(IssueKind::violated_constraint, multiple.reason);
       return false;
     }
-  } else if (value % factor != 0) {
+  } else if (value % factor != 0) [[unlikely]] {
     here.report(IssueKind::violated_constraint, multiple.reason);
     return false;
   }
@@ -187,6 +243,36 @@ template <std::meta::info Constraint, typename Source>
   return true;
 }
 
+template <std::meta::info Constraint, typename Source>
+[[nodiscard]] constexpr bool meets_length(const std::string_view value,
+                                          const auto& here) {
+  constexpr checked_size limits = checked_size_of(Constraint);
+  const std::size_t bytes = value.size();
+  if constexpr (limits.min != 0U) {
+    if (bytes < limits.min) {
+      here.report(IssueKind::violated_constraint, limits.min_reason);
+      return false;
+    }
+  }
+  constexpr bool max_unbounded = limits.max == std::numeric_limits<std::size_t>::max();
+  if (max_unbounded || bytes <= limits.max) {
+    if constexpr (limits.min == 0U) {
+      return true;
+    } else if constexpr (limits.min == 1U) {
+      if (std::same_as<Source, json_node> ||
+          static_cast<signed char>(value[0]) >= -64) {
+        return true;
+      }
+    } else if constexpr (std::same_as<Source, json_node> &&
+                         limits.min <= std::numeric_limits<std::size_t>::max() / 4U) {
+      if (bytes >= limits.min * 4U) {
+        return true;
+      }
+    }
+  }
+  return meets_size<Constraint, Source>(code_points(value), here);
+}
+
 template <std::meta::info Constraint, typename Value, typename Source>
 [[nodiscard]] constexpr bool meets(const Value& value, const Source view,
                                    const auto& here) {
@@ -195,7 +281,7 @@ template <std::meta::info Constraint, typename Value, typename Source>
   } else if constexpr (annotation_matches(Constraint, ^^multiple_of)) {
     return meets_multiple<Constraint>(value, view, here);
   } else if constexpr (annotation_matches(Constraint, ^^length)) {
-    return meets_size<Constraint, Source>(code_points(value), here);
+    return meets_length<Constraint, Source>(value, here);
   } else {
     return meets_size<Constraint, Source>(value.size(), here);
   }

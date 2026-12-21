@@ -102,8 +102,18 @@ Json pretty_json(Json compact, const std::size_t indent) {
     return compact;
   }
   std::string output;
-  output.reserve(indent == 0 ? text.size() + (text.size() / 4U)
-                             : (text.size() * 2U) + 16U);
+  append_pretty_json(output, text, indent);
+  return Json{.text = std::move(output)};
+}
+
+void append_pretty_json(std::string& output, const std::string_view text,
+                        const std::size_t indent) {
+  if (text.size() <= 2 || (text.front() != '[' && text.front() != '{')) {
+    output.append(text);
+    return;
+  }
+  output.reserve(output.size() + (indent == 0 ? text.size() + (text.size() / 4U)
+                                              : (text.size() * 2U) + 16U));
   std::string line{"\n"};
   std::size_t first = 0;
   const auto copy_to = [&](const std::size_t end) {
@@ -144,7 +154,6 @@ Json pretty_json(Json compact, const std::size_t indent) {
     }
   }
   copy_to(text.size());
-  return Json{.text = std::move(output)};
 }
 
 } // namespace schemacpp::detail
