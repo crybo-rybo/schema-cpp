@@ -3828,6 +3828,43 @@ struct AdaptedHolder {
   int other{};
 };
 
+struct[[= schemacpp::transparent]] Port {
+  [[= schemacpp::range{.min = 1}]] std::uint16_t value{};
+};
+
+[[nodiscard]] inline schemacpp::Status check_non_bad(const std::string& text) {
+  if (text != "bad") {
+    return {};
+  }
+  return std::unexpected(schemacpp::rejection("rejected value"));
+}
+
+struct AliasedValidated {
+  [[ = schemacpp::alias{"owner_name"},
+     = schemacpp::check<&check_non_bad> ]] std::string owner{};
+};
+
+struct RecursiveSetNode {
+  std::set<RecursiveSetNode> children{};
+  [[= schemacpp::check<&check_positive>]] int x{1};
+  [[nodiscard]] bool operator<(const RecursiveSetNode& other) const {
+    return x < other.x || (x == other.x && children < other.children);
+  }
+};
+
+struct[[ = schemacpp::tag{"plain"}, = schemacpp::default_tag ]] DefaultPlain {
+  std::string label{"empty"};
+  int count{0};
+  [[nodiscard]] bool operator==(const DefaultPlain&) const = default;
+};
+
+struct[[= schemacpp::tag{"other"}]] TaggedOther {
+  std::string other_only{};
+  [[nodiscard]] bool operator==(const TaggedOther&) const = default;
+};
+
+using DefaultTaggedVariant = std::variant<DefaultPlain, TaggedOther>;
+
 } // namespace streaming_parity
 
 template <> struct schemacpp::adapter<streaming_parity::AdaptedCode> {
@@ -3958,4 +3995,61 @@ TEST_CASE("streaming decode never invokes user callbacks twice on fallback") {
   adapter_calls = 0;
   CHECK_FALSE(schemacpp::decode<AdaptedHolder>(R"({"code":4,"other":"bad"})"));
   CHECK(adapter_calls <= 1);
+}
+
+TEST_CASE("streaming decode edge cases match DOM decode exactly") {
+  using namespace streaming_parity;
+
+  // 1. Constrained transparent integer alternative in numeric variant must not silently
+  //    fall through to double when the integer fits the underlying type.
+  using PortOrDouble = std::variant<Port, double>;
+  const auto zero_port = schemacpp::decode<PortOrDouble>("0");
+  const auto zero_port_view =
+      schemacpp::decode<PortOrDouble>(*schemacpp::JsonView::parse("0"));
+  REQUIRE_FALSE(zero_port);
+  REQUIRE_FALSE(zero_port_view);
+  CHECK(zero_port.error() == zero_port_view.error());
+  const auto ok_port = schemacpp::decode<PortOrDouble>("8080");
+  REQUIRE(ok_port);
+  REQUIRE(std::holds_alternative<Port>(*ok_port));
+  CHECK(std::get<Port>(*ok_port).value == 8080U);
+  const auto big_double = schemacpp::decode<PortOrDouble>("70000");
+  REQUIRE(big_double);
+  REQUIRE(std::holds_alternative<double>(*big_double));
+  CHECK(std::get<double>(*big_double) == 70000.0);
+
+  // 2. Aliased member failing a user validator must report the supplied alias path.
+  const auto alias_err = schemacpp::decode<AliasedValidated>(R"({"owner_name":"bad"})");
+  const auto alias_err_view = schemacpp::decode<AliasedValidated>(
+      *schemacpp::JsonView::parse(R"({"owner_name":"bad"})"));
+  REQUIRE_FALSE(alias_err);
+  REQUIRE_FALSE(alias_err_view);
+  CHECK(alias_err.error() == alias_err_view.error());
+  CHECK(alias_err.error().message == "$.owner_name rejected value");
+
+  // 3. Recursive std::set<Node> with validator must bypass streaming so error ordering
+  //    matches JSON array order identically to DOM.
+  static_assert(!schemacpp::detail::can_stream_decode_v<RecursiveSetNode>);
+  const std::string rec_json =
+      R"({"children":[{"children":[],"x":-2},{"children":[],"x":-1}],"x":1})";
+  const auto rec_text = schemacpp::decode<RecursiveSetNode>(rec_json);
+  const auto rec_view =
+      schemacpp::decode<RecursiveSetNode>(*schemacpp::JsonView::parse(rec_json));
+  REQUIRE_FALSE(rec_text);
+  REQUIRE_FALSE(rec_view);
+  CHECK(rec_text.error() == rec_view.error());
+
+  // 4. default_tag omitted (empty object, unique first key, and shared/reordered keys).
+  for (const std::string_view input :
+       {std::string_view{R"({})"}, std::string_view{R"({"label":"hi"})"},
+        std::string_view{R"({"count":4,"label":"hi"})"},
+        std::string_view{R"({"count":4,"label":"hi","type":"plain"})"},
+        std::string_view{R"({"other_only":"ok","type":"other"})"}}) {
+    const auto dt_text = schemacpp::decode<DefaultTaggedVariant>(input);
+    const auto dt_view =
+        schemacpp::decode<DefaultTaggedVariant>(*schemacpp::JsonView::parse(input));
+    REQUIRE(dt_text);
+    REQUIRE(dt_view);
+    CHECK(*dt_text == *dt_view);
+  }
 }

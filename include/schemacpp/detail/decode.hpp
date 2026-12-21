@@ -1786,13 +1786,70 @@ consteval stream_info transparent_stream_info(const std::meta::info type,
   return info;
 }
 
+consteval bool has_user_validators_in(std::meta::info reflected,
+                                      std::vector<std::meta::info>& visited);
+
+consteval bool has_aggregate_validators(const std::meta::info type,
+                                        std::vector<std::meta::info>& visited) {
+  if (!validators_of(std::meta::annotations_of(type)).empty() ||
+      !member_validators_of(type).empty()) {
+    return true;
+  }
+  visited.push_back(type);
+  bool found = false;
+  for (const auto member : data_members_of(type)) {
+    if (!validators_of(std::meta::annotations_of(member)).empty() ||
+        has_user_validators_in(value_type_of(member), visited)) {
+      found = true;
+      break;
+    }
+  }
+  visited.pop_back();
+  return found;
+}
+
+consteval bool has_user_validators_in(const std::meta::info reflected,
+                                      std::vector<std::meta::info>& visited) {
+  const auto type = plain_type(reflected);
+  if (std::ranges::contains(visited, type)) {
+    return false;
+  }
+  const auto kind = kind_of(type);
+  if (kind <= value_kind::enumeration || kind == value_kind::adapted ||
+      kind == value_kind::unsupported) {
+    return false;
+  }
+  if (kind == value_kind::optional || kind == value_kind::indirect ||
+      kind == value_kind::sequence) {
+    return has_user_validators_in(element_of(type), visited);
+  }
+  if (kind == value_kind::map) {
+    return has_user_validators_in(mapped_of(type), visited);
+  }
+  if (kind == value_kind::tuple) {
+    return std::ranges::any_of(
+        std::meta::template_arguments_of(type),
+        [&](const auto item) { return has_user_validators_in(item, visited); });
+  }
+  if (kind == value_kind::variant) {
+    return std::ranges::any_of(alternatives_of(type), [&](const auto alt) {
+      return alternative_kind_of(alt) != alternative_kind::null &&
+             has_user_validators_in(alt, visited);
+    });
+  }
+  return has_aggregate_validators(type, visited);
+}
+
 consteval stream_info composite_stream_info(const value_kind kind,
                                             const std::meta::info type,
                                             std::vector<std::meta::info>& visited) {
   if (kind == value_kind::sequence) {
     auto elem = stream_info_of(element_of(type), visited);
-    if (sequence_kind_of(type) == sequence_kind::set && elem.has_validators) {
-      elem.streamable = false;
+    if (sequence_kind_of(type) == sequence_kind::set) {
+      std::vector<std::meta::info> fresh{};
+      if (has_user_validators_in(element_of(type), fresh)) {
+        elem.streamable = false;
+      }
     }
     return elem;
   }
@@ -2593,11 +2650,17 @@ stream_read_object_entry(Type& object, json_scanner& scanner, std::string& scrat
     }
     return scanner.skip_value();
   }
+  if constexpr (ValidateAfter && alias_count_v<Type> != 0U) {
+    // Fall back when an alias spelling is used so validator diagnostics report it.
+    if (key != field_keys_v<Type>[slot]) {
+      return false;
+    }
+  }
   return seen.mark(slot) &&
          stream_dispatch_slot<ValidateAfter>(object, slot, scanner, scratch);
 }
 
-template <bool ValidateAfter, typename Type, bool Tagged>
+template <bool ValidateAfter, typename Type, bool Tagged, bool RequireTag = Tagged>
 [[nodiscard]] bool
 stream_read_object_tail(Type& object, json_scanner& scanner, std::string& scratch,
                         stream_seen<field_layouts_v<Type>.size()>& seen,
@@ -2610,7 +2673,7 @@ stream_read_object_tail(Type& object, json_scanner& scanner, std::string& scratc
       return false;
     }
   }
-  if constexpr (Tagged) {
+  if constexpr (RequireTag) {
     if (!tag_seen) {
       return false;
     }
@@ -2674,6 +2737,7 @@ template <bool ValidateAfter, typename Variant, std::meta::info Alternative>
                                                 json_scanner& scanner,
                                                 std::string& scratch) {
   using Type = typename[:Alternative:];
+  constexpr bool require_tag = Alternative != default_alternative_of(^^Variant);
   auto& object = target.template emplace<Type>();
   stream_seen<field_layouts_v<Type>.size()> seen{};
   bool done = false;
@@ -2683,10 +2747,14 @@ template <bool ValidateAfter, typename Variant, std::meta::info Alternative>
     return false;
   }
   if (done) {
-    return false; // Missing tag_key in a tagged alternative.
+    if constexpr (require_tag) {
+      return false;
+    } else {
+      return stream_finish_object<ValidateAfter>(object, seen);
+    }
   }
-  return stream_read_object_tail<ValidateAfter, Type, true>(object, scanner, scratch,
-                                                            seen, slot + 1U, false);
+  return stream_read_object_tail<ValidateAfter, Type, true, require_tag>(
+      object, scanner, scratch, seen, slot + 1U, false);
 }
 
 template <bool ValidateAfter, typename Variant>
@@ -2837,9 +2905,10 @@ stream_read_tagged_scan_rest(Variant& target, const json_scanner::state saved,
   }
   if (!found_tag) {
     if constexpr (without_tag != std::meta::info{}) {
+      using DefaultType = typename[:without_tag:];
       scanner.restore(saved);
-      return stream_read_alternative<ValidateAfter, Variant, without_tag>(
-          target, scanner, scratch);
+      return stream_read_object<ValidateAfter, DefaultType, false>(
+          target.template emplace<DefaultType>(), scanner, scratch);
     }
     return false;
   }
@@ -2865,9 +2934,10 @@ template <bool ValidateAfter, typename Variant>
   constexpr std::meta::info without_tag = default_alternative_of(^^Variant);
   if (empty) {
     if constexpr (without_tag != std::meta::info{}) {
+      using DefaultType = typename[:without_tag:];
       scanner.restore(saved);
-      return stream_read_alternative<ValidateAfter, Variant, without_tag>(
-          target, scanner, scratch);
+      return stream_read_object<ValidateAfter, DefaultType, false>(
+          target.template emplace<DefaultType>(), scanner, scratch);
     }
     return false;
   }
@@ -2883,7 +2953,7 @@ template <bool ValidateAfter, typename Variant>
       return false;
     }
     std::string owned_tag{};
-    if (tag.data() == scratch.data()) [[unlikely]] {
+    if (!tag.empty() && tag.data() == scratch.data()) [[unlikely]] {
       owned_tag.assign(tag);
       tag = owned_tag;
     }
@@ -2913,16 +2983,30 @@ template <bool ValidateAfter, typename Variant, alternative_kind Kind>
   }
 }
 
+template <typename Integer>
+[[nodiscard]] bool stream_token_fits_integer(json_scanner& scanner) noexcept {
+  if (scanner.peek() == '-') {
+    std::int64_t parsed = 0;
+    return scanner.consume_int64(parsed) && holds_integer_value<Integer>(parsed);
+  }
+  std::uint64_t parsed = 0;
+  return scanner.consume_uint64(parsed) && holds_integer_value<Integer>(parsed);
+}
+
 template <bool ValidateAfter, typename Variant>
 [[nodiscard]] bool stream_read_numeric_variant(Variant& target, json_scanner& scanner,
                                                std::string& scratch) {
   using enum alternative_kind;
   if constexpr (has_kind_v<Variant, integer> && has_kind_v<Variant, number>) {
+    using Integer =
+        typename[:unwrap_transparent(kind_alternative_v<Variant, integer>):];
     const auto saved = scanner.save();
-    if (stream_read_kind<ValidateAfter, Variant, integer>(target, scanner, scratch)) {
-      return true;
-    }
+    const bool fits = stream_token_fits_integer<Integer>(scanner);
     scanner.restore(saved);
+    if (fits) {
+      return stream_read_kind<ValidateAfter, Variant, integer>(target, scanner,
+                                                               scratch);
+    }
     return stream_read_kind<ValidateAfter, Variant, number>(target, scanner, scratch);
   } else if constexpr (has_kind_v<Variant, integer>) {
     return stream_read_kind<ValidateAfter, Variant, integer>(target, scanner, scratch);
