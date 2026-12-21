@@ -1,5 +1,5 @@
 # schemacpp_project_options: the warning, hardening, sanitizer, and coverage
-# flags of schema-cpp's own targets (the JSON core, tests, examples, and
+# flags of schemacpp's own targets (the JSON core, tests, examples, and
 # benchmarks). It is never installed or exported, so no consumer sees them.
 
 add_library(schemacpp_project_options INTERFACE)

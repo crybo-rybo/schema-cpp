@@ -1,4 +1,4 @@
-// EXPECT: schemacpp::apply_patch requires a copy-constructible model
+// EXPECT: schemacpp::apply_patch checks a copy of the model before committing it
 #include <memory>
 #include <schemacpp/codec.hpp>
 #include <utility>

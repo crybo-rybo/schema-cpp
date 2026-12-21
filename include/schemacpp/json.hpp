@@ -1,9 +1,9 @@
 #pragma once
 
-#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <schemacpp/detail/json_bytes.hpp>
 #include <schemacpp/detail/json_compact.hpp>
@@ -20,9 +20,6 @@ namespace schemacpp {
 
 namespace detail {
 class json_node;
-struct json_document_header;
-void retain_json_document(json_document_header* owner) noexcept;
-void release_json_document(json_document_header* owner) noexcept;
 } // namespace detail
 
 /// Unvalidated serialized JSON boundary value (validated by consuming operations).
@@ -67,29 +64,6 @@ enum class JsonKind : std::uint8_t {
 /// Maximum array/object nesting depth accepted on parse or encode.
 inline constexpr std::size_t max_json_depth = 256;
 
-/// Human-readable enumerator name for a JsonKind.
-[[nodiscard]] constexpr std::string_view to_string(const JsonKind kind) noexcept {
-  switch (kind) {
-  case JsonKind::null:
-    return "null";
-  case JsonKind::boolean:
-    return "boolean";
-  case JsonKind::signed_integer:
-    return "signed_integer";
-  case JsonKind::unsigned_integer:
-    return "unsigned_integer";
-  case JsonKind::number:
-    return "number";
-  case JsonKind::string:
-    return "string";
-  case JsonKind::array:
-    return "array";
-  case JsonKind::object:
-    return "object";
-  }
-  return {};
-}
-
 /// A borrowed JSON value yielded by elements() or members(). Keep a JsonView
 /// of the document or a range obtained from one alive. Nested ranges obtained
 /// from a JsonRef also borrow the document.
@@ -120,9 +94,6 @@ public:
   [[nodiscard]] std::optional<std::string_view> string() const noexcept;
   [[nodiscard]] std::size_t size() const noexcept;
   [[nodiscard]] std::optional<JsonRef> at(std::size_t index) const noexcept;
-  [[nodiscard]] std::optional<std::string_view>
-  key_at(std::size_t index) const noexcept;
-  [[nodiscard]] std::optional<JsonRef> value_at(std::size_t index) const noexcept;
   [[nodiscard]] std::optional<JsonRef> find(std::string_view name) const noexcept;
   [[nodiscard]] std::optional<JsonRef> at_pointer(std::string_view pointer) const;
   [[nodiscard]] auto elements() const;
@@ -130,12 +101,10 @@ public:
   [[nodiscard]] std::size_t depth() const noexcept;
   [[nodiscard]] std::string_view source() const noexcept;
   [[nodiscard]] Json to_json() const;
-  void to_json_into(std::string& output) const;
   [[nodiscard]] Json to_pretty_json(std::size_t indent = 2) const;
   [[nodiscard]] bool operator==(const JsonRef& other) const noexcept;
 
 private:
-  friend class detail::json_node;
   friend class JsonView;
   explicit JsonRef(const void* value) noexcept : value_{value} {}
   [[nodiscard]] JsonRef ref() const noexcept { return *this; }
@@ -156,8 +125,7 @@ template <JsonKind Kind, typename Handle> class JsonRef::children {
     using value_type = std::conditional_t<Kind == JsonKind::array, JsonRef,
                                           std::pair<std::string_view, JsonRef>>;
     using difference_type = std::ptrdiff_t;
-    using iterator_category = std::input_iterator_tag;
-    using iterator_concept = std::random_access_iterator_tag;
+    using iterator_concept = std::forward_iterator_tag;
 
     cursor() = default;
     cursor(JsonRef parent, std::size_t index) noexcept
@@ -171,10 +139,6 @@ template <JsonKind Kind, typename Handle> class JsonRef::children {
       }
     }
 
-    [[nodiscard]] value_type operator[](const difference_type offset) const noexcept {
-      return *(*this + offset);
-    }
-
     cursor& operator++() noexcept {
       ++index_;
       return *this;
@@ -184,48 +148,8 @@ template <JsonKind Kind, typename Handle> class JsonRef::children {
       ++*this;
       return old;
     }
-    cursor& operator--() noexcept {
-      --index_;
-      return *this;
-    }
-    cursor operator--(int) noexcept {
-      const auto old = *this;
-      --*this;
-      return old;
-    }
-    cursor& operator+=(const difference_type offset) noexcept {
-      index_ = static_cast<std::size_t>(static_cast<difference_type>(index_) + offset);
-      return *this;
-    }
-    cursor& operator-=(const difference_type offset) noexcept {
-      index_ = static_cast<std::size_t>(static_cast<difference_type>(index_) - offset);
-      return *this;
-    }
-    [[nodiscard]] friend cursor operator+(cursor it,
-                                          const difference_type offset) noexcept {
-      it += offset;
-      return it;
-    }
-    [[nodiscard]] friend cursor operator+(const difference_type offset,
-                                          cursor it) noexcept {
-      it += offset;
-      return it;
-    }
-    [[nodiscard]] friend cursor operator-(cursor it,
-                                          const difference_type offset) noexcept {
-      it -= offset;
-      return it;
-    }
-    [[nodiscard]] friend difference_type operator-(const cursor& left,
-                                                   const cursor& right) noexcept {
-      return static_cast<difference_type>(left.index_) -
-             static_cast<difference_type>(right.index_);
-    }
-    [[nodiscard]] bool operator==(const cursor& other) const noexcept {
+    bool operator==(const cursor& other) const noexcept {
       return index_ == other.index_ && parent_.value_ == other.parent_.value_;
-    }
-    [[nodiscard]] std::strong_ordering operator<=>(const cursor& other) const noexcept {
-      return index_ <=> other.index_;
     }
 
   private:
@@ -260,44 +184,7 @@ inline auto JsonRef::members() const {
 /// lexicographic order).
 class JsonView final {
 public:
-  JsonView() noexcept = default;
-  JsonView(const JsonView& other) noexcept
-      : value_{other.value_}, owner_{other.owner_} {
-    if (owner_ != nullptr) {
-      detail::retain_json_document(owner_);
-    }
-  }
-  JsonView(JsonView&& other) noexcept
-      : value_{std::exchange(other.value_, nullptr)},
-        owner_{std::exchange(other.owner_, nullptr)} {}
-  JsonView& operator=(const JsonView& other) noexcept {
-    if (this != &other) {
-      if (other.owner_ != nullptr) {
-        detail::retain_json_document(other.owner_);
-      }
-      if (owner_ != nullptr) {
-        detail::release_json_document(owner_);
-      }
-      value_ = other.value_;
-      owner_ = other.owner_;
-    }
-    return *this;
-  }
-  JsonView& operator=(JsonView&& other) noexcept {
-    if (this != &other) {
-      if (owner_ != nullptr) {
-        detail::release_json_document(owner_);
-      }
-      value_ = std::exchange(other.value_, nullptr);
-      owner_ = std::exchange(other.owner_, nullptr);
-    }
-    return *this;
-  }
-  ~JsonView() {
-    if (owner_ != nullptr) {
-      detail::release_json_document(owner_);
-    }
-  }
+  JsonView() = default;
 
   /// Parses JSON text; on failure returns an Error with 1-based line/code-point column
   /// and empty `issues` (see docs/guide.md for reason strings).
@@ -362,8 +249,6 @@ public:
   [[nodiscard]] std::string_view source() const noexcept { return ref().source(); }
   /// Canonical JSON with sorted keys.
   [[nodiscard]] Json to_json() const { return ref().to_json(); }
-  /// Appends canonical JSON with sorted keys directly into `output`.
-  void to_json_into(std::string& output) const { ref().to_json_into(output); }
   /// Canonical spelling with line breaks and indent spaces per level.
   [[nodiscard]] Json to_pretty_json(std::size_t indent = 2) const {
     return ref().to_pretty_json(indent);
@@ -371,22 +256,17 @@ public:
   [[nodiscard]] bool operator==(const JsonView& other) const noexcept {
     return ref() == other.ref();
   }
-  [[nodiscard]] bool operator==(const JsonRef& other) const noexcept {
-    return ref() == other;
-  }
 
 private:
   friend class detail::json_node;
   friend class JsonRef;
 
-  JsonView(const void* value, detail::json_document_header* owner) noexcept
-      : value_{value}, owner_{owner} {}
-  [[nodiscard]] JsonRef ref() const noexcept { return JsonRef{value_}; }
+  explicit JsonView(std::shared_ptr<const void> value) noexcept;
+  [[nodiscard]] JsonRef ref() const noexcept { return JsonRef{value_.get()}; }
   [[nodiscard]] std::optional<JsonView>
   own(std::optional<JsonRef> child) const noexcept;
 
-  const void* value_{};
-  detail::json_document_header* owner_{};
+  std::shared_ptr<const void> value_{};
 };
 
 /// Quotes and escapes UTF-8 text as a JSON string literal.

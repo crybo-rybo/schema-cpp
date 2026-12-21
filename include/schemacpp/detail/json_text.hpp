@@ -34,8 +34,6 @@ enum class json_validity : std::uint8_t {
 // Appends `text` as a canonical JSON string; returns false (unchanged) if not UTF-8.
 [[nodiscard]] bool append_utf8_json_string(std::string& output, std::string_view text);
 
-inline constexpr json::Value null_json_value{};
-
 // Borrowed handle to a parsed Value; avoids JsonView's two atomic ref-count ops per
 // node. A pointer to a stack value is valid for the lifetime of that value.
 // A document node needs a live owner. A default-constructed handle is empty.
@@ -52,14 +50,8 @@ public:
     return value_->duplicate_error();
   }
 
-  // Default-constructed view or empty ref yields null.
-  explicit json_node(const JsonView& view) noexcept
-      : value_{view.value_ == nullptr ? &null_json_value
-                                      : static_cast<const json::Value*>(view.value_)} {}
-
-  explicit json_node(const JsonRef ref) noexcept
-      : value_{ref.value_ == nullptr ? &null_json_value
-                                     : static_cast<const json::Value*>(ref.value_)} {}
+  // Default-constructed view yields null.
+  explicit json_node(const JsonView& view) noexcept;
 
   [[nodiscard]] explicit operator bool() const noexcept { return value_ != nullptr; }
 
@@ -87,9 +79,6 @@ public:
   [[nodiscard]] Json to_json() const;
   [[nodiscard]] json_validity append_canonical(std::string& output,
                                                std::size_t depth) const;
-
-  [[nodiscard]] json::Array elements() const noexcept { return value_->elements(); }
-  [[nodiscard]] json::Object members() const noexcept { return value_->members(); }
 
   [[nodiscard]] json_node at(const std::size_t index) const noexcept {
     return json_node{&value_->elements()[index]};
@@ -119,8 +108,7 @@ using Chunks = std::unique_ptr<Chunk, ReleaseChunks>;
 // input text and this nonmoving storage. It can never become a public JsonView.
 class json_input {
 public:
-  // User-provided so value-initialization never zero-fills `local_`.
-  json_input() noexcept {} // NOLINT(modernize-use-equals-default)
+  json_input() noexcept = default;
   json_input(const json_input&) = delete;
   json_input& operator=(const json_input&) = delete;
 
@@ -134,15 +122,10 @@ private:
 };
 
 // Add whitespace to canonical JSON produced by either writer.
-void append_pretty_json(std::string& output, std::string_view text, std::size_t indent);
 [[nodiscard]] Json pretty_json(Json compact, std::size_t indent);
 
 // Canonical double format: positional for decimal exponents -4..15, else `1E-7`;
 // non-finite writes null.
 void append_canonical_json_number(std::string& output, double value);
-
-// Shortest round-trip double matching std::to_chars(first, last, value);
-// non-finite writes null.
-void append_shortest_json_number(std::string& output, double value);
 
 } // namespace schemacpp::detail

@@ -9,7 +9,6 @@
 #include <schemacpp/detail/validate.hpp>
 #include <schemacpp/error.hpp>
 #include <schemacpp/json.hpp>
-#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -35,53 +34,24 @@ consteval std::meta::info patch_member(const std::meta::info member) {
       std::meta::substitute(wrapper, {std::meta::type_of(member)}), options);
 }
 
-consteval std::string_view patch_target_problem(const std::meta::info type) {
-  if (is_qualified(type) || kind_of(type) != value_kind::aggregate) {
-    return static_string(
-        "schemacpp::patch_t requires an unqualified plain aggregate, got " +
-        display(type));
-  }
-  if (patch_model_of(type) != std::meta::info{}) {
-    return "schemacpp::patch_t cannot update another patch";
-  }
-  for (const auto member : data_members_of(type)) {
-    if (is_defaulted_argument(member)) {
-      return "schemacpp::patch_t cannot update defaulted function arguments "
-             "independently";
-    }
-  }
-  return {};
-}
-
-consteval std::string_view flattened_patch_problem(const std::meta::info type) {
-  for (const auto member : data_members_of(type)) {
-    if (!is_flattened(member)) {
-      continue;
-    }
-    const auto member_type = std::meta::type_of(member);
-    if (const auto problem = patch_target_problem(member_type); !problem.empty()) {
-      return problem;
-    }
-    if (const auto nested = flattened_patch_problem(member_type); !nested.empty()) {
-      return nested;
-    }
-  }
-  return {};
-}
-
-template <typename Type> consteval std::string_view patch_problem() {
-  if constexpr (constexpr auto target = patch_target_problem(^^Type); !target.empty()) {
-    return target;
-  } else if constexpr (constexpr auto supported = supported_diagnostic<Type>();
-                       !supported.empty()) {
-    return supported;
-  } else {
-    return flattened_patch_problem(^^Type);
-  }
-}
-
 template <typename Model> struct synthesized_patch {
-  static constexpr auto problem = patch_problem<Model>();
+  static constexpr auto problem = [] consteval -> std::string_view {
+    if constexpr (is_qualified(^^Model) || kind_of(^^Model) != value_kind::aggregate) {
+      return static_string(
+          "schemacpp::patch_t requires an unqualified plain aggregate, got " +
+          display(^^Model));
+    } else if constexpr (patch_model_of(^^Model) != std::meta::info{}) {
+      return "schemacpp::patch_t cannot update another patch";
+    } else {
+      for (const auto member : data_members_of(^^Model)) {
+        if (is_defaulted_argument(member)) {
+          return "schemacpp::patch_t cannot update defaulted function arguments "
+                 "independently";
+        }
+      }
+    }
+    return supported_diagnostic<Model>();
+  }();
   static_assert(problem.empty(), problem);
   struct type;
 
@@ -146,119 +116,22 @@ constexpr void replace_members(Model& candidate, Patch&& changes) {
   }
 }
 
-// A noexcept swap can still require equal allocators. Restrict rollback
-// to known storage types, including through optional and flattened fields.
-template <typename T> consteval bool safe_patch_storage() {
-  if constexpr (is_specialization_of(^^T, ^^std::optional)) {
-    return safe_patch_storage<typename T::value_type>();
-  } else if constexpr (is_specialization_of(^^T, ^^std::vector)) {
-    return std::same_as<T, std::vector<typename T::value_type>> && !has_checks_v<T>;
-  } else {
-    return std::is_arithmetic_v<T> || std::is_enum_v<T> ||
-           std::same_as<T, std::string> || is_raw_json(kind_of(^^T));
-  }
-}
-
-// A validator can update mutable state even through a const reference.
-// Validate a separate candidate whenever user code can observe the edit.
-template <typename Model> consteval bool can_rollback_patch() {
-  if (!validators_of(^^Model).empty() || !member_validators_of(^^Model).empty() ||
-      has_extra_v<Model>) {
-    return false;
-  }
-  template for (constexpr std::meta::info member : declared_members_v<Model>) {
-    using Value = typename[:plain_type(std::meta::type_of(member)):];
-    if (!validators_of(member).empty()) {
-      return false;
-    }
-    if constexpr (is_flattened(member)) {
-      if (!can_rollback_patch<Value>()) {
-        return false;
-      }
-    } else if constexpr (!safe_patch_storage<Value>() ||
-                         !std::is_nothrow_swappable_v<Value>) {
-      return false;
-    }
-  }
-  return true;
-}
-
-template <typename Model>
-constexpr void swap_members(Model& value, patch_type<Model>& changes) noexcept {
-  template for (constexpr std::meta::info member :
-                declared_members_v<patch_type<Model>>) {
-    constexpr auto original = patch_source(member);
-    auto& change = changes.[:member:];
-    if constexpr (is_flattened(member)) {
-      detail::swap_members(value.[:original:], change);
-    } else if (change) {
-      using std::swap;
-      swap(value.[:original:], *change);
-    }
-  }
-}
-
-template <typename Patch>
-constexpr void stage_members(const Patch& changes, Patch& staged) {
-  template for (constexpr std::meta::info member : declared_members_v<Patch>) {
-    const auto& change = changes.[:member:];
-    auto& slot = staged.[:member:];
-    if constexpr (is_flattened(member)) {
-      detail::stage_members(change, slot);
-    } else if (change) {
-      slot.emplace(*change);
-    }
-  }
-}
-
-template <typename Model>
-[[nodiscard]] constexpr Status swap_and_validate(Model& value,
-                                                 patch_type<Model>& changes) {
-  struct rollback_guard {
-    Model& target;
-    patch_type<Model>& backup;
-    bool committed{};
-
-    constexpr ~rollback_guard() noexcept {
-      if (!committed) {
-        detail::swap_members(target, backup);
-      }
-    }
-  };
-  detail::swap_members(value, changes);
-  rollback_guard guard{.target = value, .backup = changes};
-  if (auto status = detail::validate_root(value); !status) {
-    return status;
-  }
-  guard.committed = true;
-  return {};
-}
-
 template <typename Model, typename Patch>
 [[nodiscard]] constexpr Status apply_changes(Model& value, Patch&& changes) {
   if constexpr (has_checks_v<Model>) {
     // An adapter's conversion can reject a value, so an adapted field makes a
     // model checked even when it declares no constraints.
     static_assert(std::is_copy_constructible_v<Model>,
-                  "schemacpp::apply_patch requires a copy-constructible model "
-                  "for checked updates, including models with adapted fields");
+                  "schemacpp::apply_patch checks a copy of the model before "
+                  "committing it, so applying a patch to a model with checks, "
+                  "including any adapted field, requires copy construction");
     if constexpr (std::is_copy_constructible_v<Model>) {
-      if constexpr (can_rollback_patch<Model>()) {
-        if constexpr (std::is_rvalue_reference_v<Patch&&>) {
-          return detail::swap_and_validate(value, changes);
-        } else {
-          patch_type<Model> staged{};
-          detail::stage_members(changes, staged);
-          return detail::swap_and_validate(value, staged);
-        }
-      } else {
-        Model candidate = value;
-        detail::replace_members(candidate, std::forward<Patch>(changes));
-        if (auto status = detail::validate_root(candidate); !status) {
-          return status;
-        }
-        value = std::move(candidate);
+      Model candidate = value;
+      detail::replace_members(candidate, std::forward<Patch>(changes));
+      if (auto status = detail::validate_root(candidate); !status) {
+        return status;
       }
+      value = std::move(candidate);
     }
   } else {
     detail::replace_members(value, std::forward<Patch>(changes));

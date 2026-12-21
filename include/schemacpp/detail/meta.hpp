@@ -1083,42 +1083,18 @@ private:
     return {};
   }
 
-  struct alt_summary {
-    std::meta::info type{};
-    alternative_kind kind{};
-    bool tagged{};
-    bool default_tagged{};
-    bool aggregate{};
-    std::string_view tag{};
-    std::string_view tag_key{};
-  };
-
   consteval std::string check_variant(const std::meta::info type,
                                       const std::string& path) {
     const auto alternatives = alternatives_of(type);
-    std::vector<alt_summary> summaries{};
-    summaries.reserve(alternatives.size());
     for (const auto alternative : alternatives) {
       if (auto text = check_alternative(type, alternative, path); !text.empty()) {
         return text;
       }
-      const auto kind = alternative_kind_of(alternative);
-      const bool aggregate = kind_of(alternative) == value_kind::aggregate;
-      const auto tag_val = aggregate ? tag_of(alternative) : std::nullopt;
-      const bool tagged = tag_val.has_value();
-      summaries.push_back({
-          .type = alternative,
-          .kind = kind,
-          .tagged = tagged,
-          .default_tagged = tagged && is_default_tagged(alternative),
-          .aggregate = aggregate,
-          .tag = tag_val.value_or(std::string_view{}),
-          .tag_key = tagged ? tag_key_of(alternative) : std::string_view{},
-      });
     }
-    for (std::size_t left = 0; left < summaries.size(); ++left) {
-      for (std::size_t right = left + 1; right < summaries.size(); ++right) {
-        if (const auto reason = shared_value_problem(summaries[left], summaries[right]);
+    for (std::size_t left = 0; left < alternatives.size(); ++left) {
+      for (std::size_t right = left + 1; right < alternatives.size(); ++right) {
+        if (const auto reason =
+                shared_value_problem(alternatives[left], alternatives[right]);
             !reason.empty()) {
           return problem(path, type, reason);
         }
@@ -1127,39 +1103,42 @@ private:
     return {};
   }
 
-  static consteval std::string shared_value_problem(const alt_summary& left,
-                                                    const alt_summary& right) {
-    if (left.kind != right.kind) {
+  static consteval std::string shared_value_problem(const std::meta::info left,
+                                                    const std::meta::info right) {
+    const auto kind = alternative_kind_of(left);
+    if (kind != alternative_kind_of(right)) {
       return {};
     }
-    const auto both = display(left.type) + " and " + display(right.type);
-    if (left.tagged && right.tagged) {
-      if (left.tag_key != right.tag_key) {
+    const auto both = display(left) + " and " + display(right);
+    if (is_tagged_alternative(left) && is_tagged_alternative(right)) {
+      if (tag_key_of(left) != tag_key_of(right)) {
         return "has alternatives " + both + " that carry their tags under the keys \"" +
-               owned_text(left.tag_key) + "\" and \"" + owned_text(right.tag_key) +
+               owned_text(tag_key_of(left)) + "\" and \"" +
+               owned_text(tag_key_of(right)) +
                "\"; the tagged alternatives of one variant name one "
                "schemacpp::tag_key";
       }
-      if (left.default_tagged && right.default_tagged) {
+      if (is_default_tagged(left) && is_default_tagged(right)) {
         return "has alternatives " + both +
                " that both carry schemacpp::default_tag; an object without the "
                "tag is one alternative";
       }
-      return left.tag == right.tag
+      return *tag_of(left) == *tag_of(right)
                  ? "has alternatives " + both + " that share the tag \"" +
-                       owned_text(left.tag) + "\""
+                       owned_text(*tag_of(left)) + "\""
                  : std::string{};
     }
-    if (left.kind == alternative_kind::object && left.aggregate && right.aggregate) {
-      const bool untagged_left = !left.tagged;
-      return "has the alternative " + display(untagged_left ? left.type : right.type) +
+    if (kind == alternative_kind::object && kind_of(left) == value_kind::aggregate &&
+        kind_of(right) == value_kind::aggregate) {
+      const bool untagged_left = !is_tagged_alternative(left);
+      return "has the alternative " + display(untagged_left ? left : right) +
              " without a schemacpp::tag annotation beside " +
-             display(untagged_left ? right.type : left.type) +
+             display(untagged_left ? right : left) +
              ", another JSON object; alternatives that are objects are told apart "
              "by their tags";
     }
     return "has alternatives " + both + " that share the JSON kind " +
-           owned_text(words_of(left.kind).name) +
+           owned_text(words_of(kind).name) +
            "; the kind of a JSON value selects its alternative, and only "
            "aggregates that each carry a schemacpp::tag can share one";
   }

@@ -8,10 +8,8 @@
 #include <schemacpp/json.hpp>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <type_traits>
 #include <utility>
-#include <vector>
 
 namespace {
 
@@ -88,8 +86,6 @@ TEST_CASE("ranges keep a document alive and lend one pointer per value") {
   static_assert(sizeof(schemacpp::JsonRef) == sizeof(void*));
   const auto items = parsed_view(R"([{"b":[2],"a":[0],"a":[1]},{}])").elements();
   static_assert(std::ranges::forward_range<decltype(items)>);
-  static_assert(std::ranges::random_access_range<decltype(items)>);
-  static_assert(std::ranges::sized_range<decltype(items)>);
   static_assert(!TemporaryIterator<decltype(items)>);
   REQUIRE(items.size() == 2);
   std::string keys;
@@ -117,8 +113,6 @@ TEST_CASE("ranges keep a document alive and lend one pointer per value") {
   const auto members = parsed_view(R"({"key":"a sufficiently long string"})").members();
   REQUIRE(members.size() == 1);
   static_assert(std::ranges::forward_range<decltype(members)>);
-  static_assert(std::ranges::random_access_range<decltype(members)>);
-  static_assert(std::ranges::sized_range<decltype(members)>);
   static_assert(!TemporaryIterator<decltype(members)>);
   CHECK((*members.begin()).second.source() == R"("a sufficiently long string")");
   CHECK((*members.begin()).second.string() == "a sufficiently long string");
@@ -647,71 +641,4 @@ TEST_CASE("escape_json_string passes non-ASCII UTF-8 bytes through unescaped") {
   const std::string value = "caf\xc3\xa9 \xe2\x9c\x93";
 
   CHECK(schemacpp::escape_json_string(value) == "\"" + value + "\"");
-}
-
-TEST_CASE("JsonRef supports indexed member access, random-access iteration, view "
-          "equality, to_json_into, and to_string(JsonKind)") {
-  static_assert(schemacpp::to_string(JsonKind::null) == "null");
-  static_assert(schemacpp::to_string(JsonKind::boolean) == "boolean");
-  static_assert(schemacpp::to_string(JsonKind::signed_integer) == "signed_integer");
-  static_assert(schemacpp::to_string(JsonKind::unsigned_integer) == "unsigned_integer");
-  static_assert(schemacpp::to_string(JsonKind::number) == "number");
-  static_assert(schemacpp::to_string(JsonKind::string) == "string");
-  static_assert(schemacpp::to_string(JsonKind::array) == "array");
-  static_assert(schemacpp::to_string(JsonKind::object) == "object");
-  static_assert(schemacpp::to_string(static_cast<JsonKind>(255)).empty());
-
-  const auto doc = parsed_view(R"([{"b":2,"a":1},{"c":3}])");
-  const auto elems = doc.elements();
-  auto it = elems.begin();
-  CHECK(elems.end() - it == 2);
-  CHECK(it < elems.end());
-  CHECK((it + 1)[0] == *doc.at(1));
-  CHECK((1 + it) - 1 == it);
-  auto last = elems.end();
-  --last;
-  CHECK((*last).key_at(0) == "c");
-  CHECK((*last).value_at(0)->integer() == 3);
-  CHECK_FALSE((*last).key_at(1));
-  CHECK_FALSE((*last).value_at(1));
-  CHECK_FALSE(it[0].key_at(2));
-
-  const auto first_view = doc.at(0).value();
-  const auto first_ref = it[0];
-  CHECK(first_view == first_ref);
-  CHECK(first_ref == first_view);
-  CHECK(first_view != it[1]);
-  CHECK(it[1] != first_view);
-
-  std::string buffer{"prefix:"};
-  first_ref.to_json_into(buffer);
-  CHECK(buffer == R"(prefix:{"a":1,"b":2})");
-  buffer.clear();
-  doc.to_json_into(buffer);
-  CHECK(buffer == R"([{"a":1,"b":2},{"c":3}])");
-}
-
-TEST_CASE("JsonView shared ownership is thread-safe across concurrent copies") {
-  auto root = parsed_view(R"({"items":[1,2,3],"nested":{"k":"value"}})");
-  std::vector<std::thread> workers;
-  workers.reserve(4);
-  for (int t = 0; t < 4; ++t) {
-    workers.emplace_back([root] {
-      for (int i = 0; i < 200; ++i) {
-        JsonView copy = root;
-        const auto items = copy.find("items");
-        REQUIRE(items);
-        CHECK(items->size() == 3);
-        const auto nested = copy.find("nested");
-        REQUIRE(nested);
-        CHECK(nested->find("k")->string() == "value");
-        JsonView moved = std::move(copy);
-        CHECK(moved.size() == 2);
-      }
-    });
-  }
-  root = JsonView{};
-  for (auto& worker : workers) {
-    worker.join();
-  }
 }

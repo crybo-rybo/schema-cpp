@@ -1,7 +1,9 @@
 #include "json/core.hpp" // IWYU pragma: keep
 
 #include "json/document.hpp"
+#include "json/number.hpp"
 
+#include <cmath>
 #include <cstddef>
 #include <functional>
 #include <schemacpp/detail/json_text.hpp>
@@ -31,12 +33,8 @@ json_validity check_json(const std::string_view input,
   return json::check(input, depth);
 }
 
-namespace {
-
-// Out-of-line slow path keeps json_input's stack buffer off the canonical fast path.
-[[gnu::noinline]] json_validity append_canonical_json_slow(std::string& output,
-                                                           const std::string_view text,
-                                                           const std::size_t depth) {
+json_validity append_canonical_json(std::string& output, const std::string_view text,
+                                    const std::size_t depth) {
   // Unescaped strings and keys borrow text until the writer finishes.
   json_input input;
   const auto document = input.parse(text);
@@ -54,17 +52,6 @@ namespace {
   return document->append_canonical(output, depth);
 }
 
-} // namespace
-
-json_validity append_canonical_json(std::string& output, const std::string_view text,
-                                    const std::size_t depth) {
-  if (json::is_canonical(text, depth)) [[likely]] {
-    output.append(text);
-    return json_validity::valid;
-  }
-  return append_canonical_json_slow(output, text, depth);
-}
-
 json_validity json_node::append_canonical(std::string& output,
                                           const std::size_t depth) const {
   // Only the surviving members contribute to the output depth. Duplicates
@@ -78,6 +65,14 @@ json_validity json_node::append_canonical(std::string& output,
 
 bool append_utf8_json_string(std::string& output, const std::string_view text) {
   return json::append_quoted_utf8(output, text);
+}
+
+void append_canonical_json_number(std::string& output, const double value) {
+  if (!std::isfinite(value)) {
+    output.append("null");
+    return;
+  }
+  json::append_double(output, value);
 }
 
 namespace {
@@ -102,18 +97,7 @@ Json pretty_json(Json compact, const std::size_t indent) {
     return compact;
   }
   std::string output;
-  append_pretty_json(output, text, indent);
-  return Json{.text = std::move(output)};
-}
-
-void append_pretty_json(std::string& output, const std::string_view text,
-                        const std::size_t indent) {
-  if (text.size() <= 2 || (text.front() != '[' && text.front() != '{')) {
-    output.append(text);
-    return;
-  }
-  output.reserve(output.size() + (indent == 0 ? text.size() + (text.size() / 4U)
-                                              : (text.size() * 2U) + 16U));
+  output.reserve(text.size());
   std::string line{"\n"};
   std::size_t first = 0;
   const auto copy_to = [&](const std::size_t end) {
@@ -154,6 +138,7 @@ void append_pretty_json(std::string& output, const std::string_view text,
     }
   }
   copy_to(text.size());
+  return Json{.text = std::move(output)};
 }
 
 } // namespace schemacpp::detail

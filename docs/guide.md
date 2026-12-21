@@ -1,19 +1,11 @@
-# schema-cpp guide
+# schemacpp guide
 
 Everything is in `<schemacpp/schemacpp.hpp>`, in the `schemacpp` namespace
-(or `<schemacpp/json.hpp>` for the C++23 JSON core alone, and
-`<schemacpp/bound_tool.hpp>` for `BoundTool`, `ToolDescriptor`, and
-`ToolFunction` without pulling in reflection headers). All annotations also
+(or `<schemacpp/json.hpp>` for the C++23 JSON core alone). All annotations also
 live in `inline namespace annotations`, so you can write either
 `schemacpp::range{...}` or `using namespace schemacpp::annotations;` to use
 unqualified annotations without pulling the rest of `schemacpp` into scope.
 Examples below use qualified names so each snippet stands on its own.
-
-A C++26 host that only consumes bound tools can include
-`<schemacpp/bound_tool.hpp>` and link `schema-cpp::json` without enabling
-reflection. Creating typed bindings still requires `schema-cpp::schema-cpp`.
-The layout of owning JSON views has changed since v0.11.0. Rebuild the
-compiled JSON library and all consumers together with matching headers.
 
 - [Models](#models)
 - [Adapting a domain type](#adapting-a-domain-type)
@@ -344,7 +336,7 @@ auto encoded = schemacpp::encode(profile);
 
 **Internal state.** Use `skip` for a cache, resource handle or other local
 state. Its type need not support JSON. Give the member an initializer and
-keep other schema-cpp annotations off that member.
+keep other schemacpp annotations off that member.
 
 ```cpp
 struct Session {
@@ -399,7 +391,7 @@ original spelling of each captured value. With a typed model, decoding and
 Decoding fails if the map treats two distinct property names as equal.
 
 An object can have one `extra` map across all flattened members. Keep other
-schema-cpp annotations off the map and omit `ignore_unknown` on the object.
+schemacpp annotations off the map and omit `ignore_unknown` on the object.
 Encoding combines the declared and dynamic keys in sorted order. A dynamic key
 that matches a declared name, input alias or active variant tag fails encoding,
 even if `skip_null` would omit that field. Field visitors and descriptors
@@ -584,11 +576,11 @@ The `"const"` string is the enumerator's JSON name (`name` or `rename_all`
 still apply), and encoding, decoding, defaults, `enumerators_v`,
 `enumerator_name`, and `enumerator_named` are unchanged. Two enumerators of one
 enum cannot end with the same name, an enumerator may have at most one `name`
-and at most one `title`, and `name` and `title` are the only schema-cpp
+and at most one `title`, and `name` and `title` are the only schemacpp
 annotations an enumerator takes; any other mistake is a compile-time error. The
 enum itself takes `rename_all` and the annotations that describe its schema
 (`description`, `title`, `format`, `deprecated`, `keyword`, `keyword_string`).
-Any other schema-cpp annotation on an enum, such as `transparent` or `tag`, is
+Any other schemacpp annotation on an enum, such as `transparent` or `tag`, is
 a compile-time error too.
 
 **Variants.** A `std::variant` is one of several types, and the JSON value
@@ -783,7 +775,7 @@ optional.
 
 The member must be an aggregate itself, not a `std::optional` or a
 `std::indirect` of one. It has no key, value or schema node of its own, so it
-cannot carry other schema-cpp annotations such as `name`, `title`, a keyword,
+cannot carry other schemacpp annotations such as `name`, `title`, a keyword,
 `check` or `default_on_error`; annotate the flattened class or its fields.
 Two fields of one object cannot share a key.
 
@@ -947,7 +939,7 @@ member's own sits beside the `$ref`.
 
 **Titles.** `title{"..."}` gives a member's schema, a class's, an enum's, or an
 enumerator's entry a `title`: a label that a form or generated documentation
-shows. schema-cpp never makes one up from an identifier. On an enumerator it
+shows. schemacpp never makes one up from an identifier. On an enumerator it
 switches the enum's schema from `"enum"` to `"oneOf"` for a single value or
 `"anyOf"` under `"items"` for a sequence; see **Enumerators** under
 [Annotations](#annotations).
@@ -1002,7 +994,7 @@ the same key, on one member, class, or enum, is a compile error. So is an empty
 
 **Custom keywords.** `keyword{"key", "json"}` adds any other keyword to a
 member's schema, a class's, or an enum's: `examples`, a vendor extension under
-`x-`, or any keyword schema-cpp has no annotation for. Its value is JSON text.
+`x-`, or any keyword schemacpp has no annotation for. Its value is JSON text.
 `keyword_string{"key", "text"}` is the same for a value that is a string, and
 takes the text as it is:
 
@@ -1033,7 +1025,7 @@ value in canonical form if the whole schema must be canonical. The keyword
 itself is sorted among the schema's other keywords.
 
 A member, a class, or an enum can carry several keywords, each with a key of
-its own. A key that schema-cpp writes itself is a compile error on any of them:
+its own. A key that schemacpp writes itself is a compile error on any of them:
 `type`, `enum`, `const`, `oneOf`, `anyOf`, `items`, `properties`, `required`,
 `additionalProperties`, `$ref`, `$defs`, `description`, `title`, `default`, and
 the constraint keywords other than the property counts. A set also reserves
@@ -1171,13 +1163,10 @@ round-trip spelling and copies validated `Json` members byte for byte. Tool
 results are encoded this way.
 
 To reuse an output buffer across calls, pass a `std::string&` to
-`encode_into(value, output, options)`, `encode_verbatim_into(value, output)`,
-or `encode_pretty_into(value, output, indent)`.
-All append one value, return `Status`, and restore the buffer's prior contents
+`encode_into(value, output, options)` or `encode_verbatim_into(value, output)`.
+Both append one value, return `Status`, and restore the buffer's prior contents
 on failure. Clear the buffer between calls to reuse capacity. Inputs that alias
 the output buffer are handled safely via temporary storage when needed.
-`encode_pretty_into` builds one compact JSON temporary, then writes the
-indented result directly into the destination.
 
 Since v0.10.0, `encode`, `encode_into`, and `encode_checked` have overloads
 that accept `EncodeOptions`. When passing an encoder as a callback, use a
@@ -1192,8 +1181,7 @@ constexpr Writer write_reading = &schemacpp::encode<Reading>;
 
 `decode<T>(text)` parses JSON text and returns a `Result<T>`. The text can be
 a string literal, a `std::string`, a `std::string_view`, or a `Json`. It also
-accepts a `JsonView` that you have already parsed, or a borrowed `JsonRef`
-yielded by `elements()` / `members()` without re-parsing or copying a view.
+accepts a `JsonView` that you have already parsed.
 
 Text decoding borrows the input until the call returns. Keep the storage
 alive and unchanged, including during normalization, validation and recovery
@@ -1254,10 +1242,7 @@ path.emplace_back(*issues[0].unknown_key);
 schemacpp::json_pointer(path);            // /extra
 ```
 
-Both formatters are available from `<schemacpp/error.hpp>` in C++23, along with
-`Error::operator==`, `std::string_view` overloads for `fail()`, `rejection()`,
-and `tool_error()`, and `constexpr` `to_string()` helpers for `IssueKind`,
-`ErrorStage`, and `JsonErrorKind`.
+Both formatters are available from `<schemacpp/error.hpp>` in C++23.
 `json_pointer` produces the RFC 6901 string form. The root is `""`, an empty
 key gives `/`, and `a/b~c` followed by index 2 gives `/a~1b~0c/2`. URI
 fragment prefixes and percent encoding are separate steps.
@@ -1614,12 +1599,11 @@ schema-only keywords such as `pattern`. Encoding handles JSON representation
 checks such as undeclared enum values and invalid UTF-8. For a type without
 constraints, validators or adapters, the validation call compiles to nothing.
 
-**Checked encoding.** `encode_checked(value, options)`,
-`encode_verbatim_checked(value)`, `encode_checked_into(value, output, options)`,
-and `encode_verbatim_checked_into(value, output)` run `validate` before
-encoding, returning the validation error (with `issues` and `model_message`) if
-invalid or an encoding error if the value cannot be serialized. Ordinary
-`encode` and `encode_verbatim` skip validators.
+**Checked encoding.** `encode_checked(value, options)` and
+`encode_verbatim_checked(value)` run `validate` before encoding, returning the
+validation error (with `issues` and `model_message`) if invalid or an encoding
+error if the value cannot be serialized. Ordinary `encode` and
+`encode_verbatim` skip validators.
 
 ## Partial updates
 
@@ -1690,24 +1674,18 @@ patch, so its fields can change independently under their usual keys.
 `patch_t<T>` rejects another patch and argument objects with defaulted
 parameters, whose positional dependencies prevent independent updates.
 
-`apply_patch` returns a `Status`. Models without checks update only the
-supplied fields in place and can be patched at compile time. Checked models
-must be copy-constructible, including skipped state and extension properties.
-Application validates the updated model, including unchanged fields. Supplied
-members are checked during both decoding and application.
-
-For built-in checks on fields with safe, nonthrowing swaps, such as numbers,
-strings and ordinary vectors of unchecked values, the library swaps in
-supplied replacements and reverses those swaps if validation fails or throws.
-An edit to a number can therefore leave a large string in place. Models with
-user validators, extension properties or other storage such as custom
-allocator vectors use a separate copy and commit it only after validation
-succeeds. A failed validation leaves the original untouched.
+`apply_patch` returns a `Status`. For models with checks, it runs `validate`
+on an updated copy, including unchanged fields and class validators.
+This requires a copy-constructible model, including skipped state and
+extension properties. A validation failure leaves the original untouched. Supplied members are
+checked during both decoding and application. Models without checks update
+only the supplied fields in place and can be patched at compile time.
 
 Pass an lvalue patch to copy its supplied values and reuse it. With
 `apply_patch(user, std::move(change))`, replacements move into the model
 or its validation copy. Treat the patch as moved from even on validation
-failure. Assignment exceptions propagate. If an assignment throws during an
+failure. A checked model still pays for copying the original on a small
+edit. Assignment exceptions propagate. If an assignment throws during an
 in-place update or the final move into the original, earlier assignments
 may already have taken effect. Because both overloads exist,
 `&schemacpp::apply_patch<Model>` is ambiguous; name the reusable one with
@@ -1883,7 +1861,7 @@ take an aggregate and give its members initializers.
 All of this applies to a parameter that becomes a member. A lone aggregate
 parameter is the whole argument object instead. Annotate its members, not the
 parameter. Its default argument is never used, because the object is always
-given. A schema-cpp annotation on such a parameter, on a call context or a
+given. A schemacpp annotation on such a parameter, on a call context or a
 parameter that the context supplies, or on an explicit object parameter is a
 compile-time error, and so are `flatten` and `emit_null` on any parameter.
 
@@ -2017,7 +1995,7 @@ A tool may throw a type that does not derive from `std::exception`. A host that
 runs tools it did not write adds `catch (...)`.
 
 A custom raw handler that accepts a `JsonView` directly owns its failure
-policy. schema-cpp can identify a text parse failure before calling it.
+policy. schemacpp can identify a text parse failure before calling it.
 Once called, the handler chooses its own stage or leaves it `unspecified`.
 `bind` and `bind_handler` assign the stages for their typed calls.
 
@@ -2138,7 +2116,7 @@ decoded, and none runs after one has refused. A `Result` cannot hold a
 reference. To fill a reference parameter, a supplier that can refuse returns a
 `Result` of a `std::reference_wrapper`.
 
-A supplied parameter is not an argument, so three things follow. A schema-cpp
+A supplied parameter is not an argument, so three things follow. A schemacpp
 annotation on it is a compile-time error. Its own default argument is never
 used. It cannot follow a parameter that has a default argument and that the
 model supplies, because a call that leaves that argument out can pass nothing
@@ -2174,8 +2152,6 @@ auto missing = set->invoke("fly", "{}");
 
 const auto* forecast = set->find("forecast");
 // forecast->description == "Get the forecast for a city"
-bool has_forecast = set->contains("forecast"); // true (O(1) lookup)
-std::size_t count = set->size();               // 1 (!set->empty())
 
 const auto& all = set->tools(); // every tool, in the order given, to list
 ```
@@ -2208,18 +2184,9 @@ callable. A custom handler taking a `JsonView` can keep a copy of that view,
 even when the caller supplied temporary text.
 
 A view goes wherever `invoke` takes a `Json`: after the context if there is
-one, in a `ToolSet`, and in a `bind_handler` handler. Typed handlers reuse
-the parsed nodes of both `JsonView` and borrowed `JsonRef` arguments. A
-`const Json&` holds text, so typed handlers borrow its bytes and parse them
-on every call. For repeated calls, parse once and pass a view or a ref.
-
-A custom handler taking an owning `JsonView` reparses a `JsonRef`'s source
-to give the handler a document it can retain. A handler taking `Json` by
-value gets a copy of the text from a view, ref, or lvalue `Json`. Pass an
-rvalue `Json` to transfer its storage to that handler.
-
-Invalid argument text can fail with `tool arguments are not valid JSON`.
-A view of something that is
+one, in a `ToolSet`, and in a `bind_handler` handler. Both calls return the same
+result for the same arguments. Only a text call can fail with `tool arguments
+are not valid JSON`, because a view is JSON already. A view of something that is
 not an object fails as its text does:
 
 ```cpp
@@ -2298,8 +2265,7 @@ result, see [For library authors](#for-library-authors).
   copy of the parsed text. `source()` returns the original slice of the input
   without surrounding whitespace. `to_json()` writes canonical JSON.
   `depth()` counts nested arrays and objects, up to `max_json_depth`.
-- `kind()` tells you which representation the parser chose (and
-  `to_string(kind)` gives its enumerator name). You can also ask
+- `kind()` tells you which representation the parser chose. You can also ask
   `is_null()`, `is_bool()`, `is_integer()`, `is_number()`, `is_string()`,
   `is_array()`, or `is_object()`. `empty()` is true for null, an empty string,
   an empty array or an empty object. Both `0` and `false` are nonempty.
@@ -2308,13 +2274,11 @@ result, see [For library authors](#for-library-authors).
   negative whole numbers (`signed_integer()`) and non-negative whole numbers
   (`unsigned_integer()`). `integer()` reads either kind if it fits in
   `std::int64_t`. The spellings `-0`, `1.0` and `1e2` parse as doubles.
-- `==` compares values recursively, including between `JsonView` and `JsonRef`.
-  Array order matters. Objects compare by
+- `==` compares values recursively. Array order matters. Objects compare by
   their decoded keys and final values. Numerically equal values like `-0` and
   `0`, or `1` and `1.0`, compare equal without rounding large integers to doubles.
 - `elements()` visits array elements in order. `members()` visits object
-  members in sorted key order. Both are random-access ranges and give an empty
-  range on the wrong kind.
+  members in sorted key order. Both give an empty range on the wrong kind.
 
   ```cpp
   auto view = schemacpp::JsonView::parse(R"({"b":[-2],"a":[5]})");
@@ -2332,10 +2296,6 @@ result, see [For library authors](#for-library-authors).
 - To keep a child independently, call `at(index)`, `find(key)`, `value_at(index)`
   or `at_pointer(pointer)` on a `JsonView`. Each returns an optional `JsonView`.
   `key_at(index)` reads the key at the same sorted index as `value_at(index)`.
-  `JsonRef` provides the same `at`, `find`, `key_at`, `value_at`, and
-  `at_pointer` queries returning borrowed `JsonRef` values, plus
-  `to_json_into(output)` (also on `JsonView`) to append canonical JSON directly
-  into an existing `std::string`.
   `at_pointer` accepts the RFC 6901 strings produced by `json_pointer`.
   The empty string selects the root, `/` selects an empty key, and `/a~1b/~0/0`
   selects the first element under keys `a/b` and `~`. Malformed pointers,
@@ -2458,7 +2418,7 @@ such as one with a `std::string_view` member, has fields with an empty `schema`.
 
 ## Compile-time errors
 
-A type that schema-cpp cannot handle fails with one `static_assert` that names
+A type that schemacpp cannot handle fails with one `static_assert` that names
 the member and the reason, rather than pages of template errors. For example,
 encoding an `int*` says:
 
@@ -2468,13 +2428,13 @@ int* does not satisfy schemacpp::Encodable: int* is not a supported reflected va
 
 The concepts `SupportedValue`, `Encodable`, `Decodable`, `ToolArguments`,
 `ToolHandlerFor`, and `Toolbox` test the same rules without failing. If you
-write a library on top of schema-cpp, `<schemacpp/diagnostics.hpp>` gives you
-the reason as text, such as `encodable_diagnostic<T>()` or
-`patch_diagnostic<T>()`, so that your own functions can fail the same way.
+write a library on top of schemacpp, `<schemacpp/diagnostics.hpp>` gives you
+the reason as text, such as `encodable_diagnostic<T>()`, so that your own
+functions can fail the same way.
 
 ## For library authors
 
-A library on top of schema-cpp may call functions with JSON arguments by rules
+A library on top of schemacpp may call functions with JSON arguments by rules
 of its own. A command, a route, or a remote procedure is not a tool with a
 description for a model, and what it returns may not become JSON at all. The
 steps that `bind` is made of are public for this, and none of them needs a
@@ -2494,7 +2454,7 @@ steps that `bind` is made of are public for this, and none of them needs a
   order.
 - `apply<^^fn>(std::move(arguments))` calls the function with that object and
   returns exactly what the function returns: any type, including `void`, a
-  reference, a `Result`, and a type that schema-cpp cannot encode. Nothing
+  reference, a `Result`, and a type that schemacpp cannot encode. Nothing
   checks that value. If your library publishes a schema for it, `validate`
   holds it to that schema's constraints before you encode it. `apply` leaves
   out the arguments from the first empty optional member on, so the function's
@@ -2596,8 +2556,7 @@ context supplies, as **Call context** describes, and `apply` fills them in.
 `apply` returns exactly what the function returns, so it cannot report a
 supplier that refuses. It does not compile for a function with a parameter
 whose supplier returns a `Result`. Call `try_apply` for such a function, or for
-every function (including with `Context = void` when no context is passed). It
-takes what `apply` takes and returns a `Result`. The
+every function. It takes what `apply` takes and returns a `Result`. The
 `Result` holds what the function returned, or it failed with the supplier's
 `Error` and the function did not run:
 

@@ -822,30 +822,4 @@ TEST_CASE("a tool's argument aggregate may flatten a member") {
   CHECK(refused.error().model_message == "$.limit must be at least 1");
 }
 
-struct OverrideLeaf {
-  int a = 10;
-  int b = 20;
-};
-
-struct OverrideFlat {
-  OverrideLeaf leaf;
-};
-
-struct OverrideOuter {
-  [[= flatten]] OverrideFlat flat{.leaf = OverrideLeaf{.a = 99, .b = 88}};
-};
-
-TEST_CASE(
-    "a flattened member initializer does not leak into a supplied nested object") {
-  const auto omitted = decode_text<OverrideOuter>("{}");
-  REQUIRE(omitted);
-  CHECK(omitted->flat.leaf.a == 99);
-  CHECK(omitted->flat.leaf.b == 88);
-
-  const auto supplied = decode_text<OverrideOuter>(R"({"leaf":{"a":1}})");
-  REQUIRE(supplied);
-  CHECK(supplied->flat.leaf.a == 1);
-  CHECK(supplied->flat.leaf.b == 20);
-}
-
 } // namespace flat

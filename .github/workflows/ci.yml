@@ -31,7 +31,7 @@ jobs:
       - run: ./scripts/format.sh --check
       - run: ./scripts/lint.sh
 
-  # The jobs that compile schema-cpp run in the official GCC image, pinned by
+  # The jobs that compile schemacpp run in the official GCC image, pinned by
   # digest, so CI builds with the released compiler that users have. Ubuntu
   # and its toolchain PPA package only development snapshots of GCC 16. To
   # update GCC, change the tag and the digest here; the other jobs reuse it.
@@ -106,10 +106,9 @@ jobs:
       - name: Use the source tree
         if: matrix.mode == 'subdirectory'
         run: echo "CONSUMER_ARGS=-DSCHEMACPP_SOURCE_DIR=${GITHUB_WORKSPACE}" >> "${GITHUB_ENV}"
-      - name: Build and run package consumers
+      - name: Build and run both consumers
         run: |
           cmake -S tests/package -B build/consumer -G Ninja "${CONSUMER_ARGS}"
           cmake --build build/consumer
           build/consumer/schemacpp_package_consumer
           build/consumer/schemacpp_json_consumer
-          build/consumer/schemacpp_host_consumer

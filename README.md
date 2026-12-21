@@ -1,14 +1,14 @@
-# ![schema-cpp](docs/schema-cpp.webp)
+# ![schemacpp](docs/schemacpp.webp)
 
 <p align="center">
-  <a href="https://github.com/crybo-rybo/schema-cpp/actions/workflows/ci.yml"><img src="https://github.com/crybo-rybo/schema-cpp/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI on main"></a>
-  <a href="https://github.com/crybo-rybo/schema-cpp/releases/latest"><img src="https://img.shields.io/github/v/release/crybo-rybo/schema-cpp?color=ff914d" alt="Latest release"></a>
+  <a href="https://github.com/crybo-rybo/schemacpp/actions/workflows/ci.yml"><img src="https://github.com/crybo-rybo/schemacpp/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI on main"></a>
+  <a href="https://github.com/crybo-rybo/schemacpp/releases/latest"><img src="https://img.shields.io/github/v/release/crybo-rybo/schemacpp?color=ff914d" alt="Latest release"></a>
 </p>
 
 Pydantic-style JSON serialization, strict data validation, compile-time JSON
 Schema generation, and LLM / MCP (Model Context Protocol) tool calling for
 C++26. Built on static reflection (`P2996`) and annotations (`P3394`,
-`[[= ...]]`), schema-cpp turns plain structs into compile-time schemas, strict
+`[[= ...]]`), schemacpp turns plain structs into compile-time schemas, strict
 decoders with multi-error JSONPath diagnostics, and canonical encoders — and
 turns annotated functions into callable tools.
 
@@ -145,23 +145,17 @@ auto err = registry->invoke("search_docs", invalid_args);
   `properties`, decode-time `normalize<&fn>`, custom validators (`check<&fn>`,
   `[[= validator]]`), and standalone `validate()`.
 - **Decoding & diagnostics:** Multi-error JSONPath and RFC 6901 JSON Pointer
-  diagnostics, `Error` equality, `std::string_view` error builders (`fail`,
-  `rejection`, `tool_error`), and `constexpr` `to_string` helpers for
-  `IssueKind`, `ErrorStage`, and `JsonErrorKind`. Decode from text or `Json`,
-  or reuse parsed data with `JsonView` or a borrowed `JsonRef`. Use
-  [`DecodeOptions`](docs/guide.md#decoding-and-errors) to
+  diagnostics. Use [`DecodeOptions`](docs/guide.md#decoding-and-errors) to
   coerce stringified values (`coerce_scalars`, `coerce_structures`), reject
   duplicate keys (`reject_duplicate_keys`), check defaults
   (`validate_defaults`), require explicit keys even for defaulted members
   (`require_all_members`), or store embedded `Json` in canonical form
   (`canonicalize_json`).
 - **Encoding:** Pass [`EncodeOptions`](docs/guide.md#encoding) to `encode`,
-  `encode_into`, `encode_checked`, or `encode_checked_into` for canonical
-  floating-point numbers while optionally preserving embedded `Json` byte for
-  byte; use `encode_pretty` / `encode_pretty_into` for indented output or
-  `encode_verbatim` / `encode_verbatim_into` / `encode_verbatim_checked` /
-  `encode_verbatim_checked_into` for shortest round-trip numbers and verbatim
-  payloads.
+  `encode_into`, or `encode_checked` for canonical floating-point numbers while
+  optionally preserving embedded `Json` byte for byte; use `encode_pretty` for
+  indented output or `encode_verbatim` for shortest round-trip numbers and
+  verbatim payloads.
 
 ### Compile-time JSON Schema
 - `schema_v<T>` and `input_schema_v<Args>` as `constexpr std::string_view`,
@@ -176,34 +170,27 @@ auto err = registry->invoke("search_docs", invalid_args);
 ### LLM & MCP tool calling
 - Bind free functions, namespaces, plain callables (`make_tool`), or stateful
   class toolboxes (`std::shared_ptr<T>`) with `[[= tool{...}]]`.
-- Auto-generated `input_schema` and `output_schema`, `O(1)` `ToolSet` name
-  dispatch (`find`, `contains`, `size`, `empty`), dependency-injected call
-  contexts, refusable `supplier<Param, Context>` extractors (auth, DB handles,
-  `std::stop_token`), and automatic result validation.
-- Typed tools reuse parsed `JsonView` and `JsonRef` arguments. They borrow and
-  parse the text of a `const Json&` on each call. C++26 hosts can use
-  `<schemacpp/bound_tool.hpp>` without enabling reflection.
+- Auto-generated `input_schema` and `output_schema`, `ToolSet` name dispatch,
+  dependency-injected call contexts, refusable `supplier<Param, Context>`
+  extractors (auth, DB handles, `std::stop_token`), automatic result
+  validation, and parsed `JsonView` invocation without re-parsing.
 - Separate host `message` vs. model-safe `model_message` errors for agent retry
-  loops, plus library-author primitives (`arguments_t`, `apply`, `try_apply`
-  with or without context, `describe`, `annotated_functions_of`) for building
-  MCP servers, JSON-RPC handlers, HTTP routes, or CLIs.
+  loops, plus library-author primitives (`arguments_t`, `apply`, `try_apply`,
+  `describe`, `annotated_functions_of`) for building MCP servers, JSON-RPC
+  handlers, HTTP routes, or CLIs.
 
 ### Partial updates, introspection & JSON core
-- Auto-generated `patch_t<T>`, `diff`, `apply_patch`, and compile-time
-  `patch_diagnostic<T>()` for HTTP `PATCH` / partial updates with
-  absent/null/value semantics and transactional validation.
+- Auto-generated `patch_t<T>`, `diff`, and `apply_patch` for HTTP `PATCH` /
+  partial updates with absent/null/value semantics and transactional validation.
 - Compile-time metadata and visitation (`fields_v`, `keys_v`, `tags_v`,
   `field_members_v`, `declaration_order_v`, `enumerators_v`, `enumerator_name`,
   `enumerator_named`, `for_each_field`, `for_each_key_value`,
   `for_each_change`) with concise single `static_assert` diagnostics.
-- Standalone C++23 JSON core (`schema-cpp::json`, `<schemacpp/json.hpp>`) with a
-  strict parser, `JsonView` and `JsonRef` (`key_at`, `value_at`,
-  `to_json_into`, random-access `elements()`/`members()`, `JsonView == JsonRef`,
-  `to_string(JsonKind)`), RFC 6901 JSON Pointers, `constexpr` `compact_json`,
-  `is_valid_json`, `is_valid_utf8`, `encode_base64`, and `decode_base64`,
-  structured `Error::json_error`
-  (`JsonErrorKind` such as `invalid_utf8` or `duplicate_key`), and canonical or
-  pretty formatting.
+- Standalone C++23 JSON core (`schemacpp::json`, `<schemacpp/json.hpp>`) with a
+  strict parser, `JsonView`, RFC 6901 JSON Pointers, `constexpr`
+  `compact_json`, `is_valid_json`, `is_valid_utf8`, `encode_base64`, and
+  `decode_base64`, structured `Error::json_error` (`JsonErrorKind` such as
+  `invalid_utf8` or `duplicate_key`), and canonical or pretty formatting.
 
 **[Read the guide](docs/guide.md)** for full documentation. See
 [`examples/configuration.cpp`](examples/configuration.cpp) for a model and
@@ -217,36 +204,26 @@ for a complete multi-tool host.
 
 ## Add it to your project
 
-Fetch the latest release with CMake FetchContent.
+With FetchContent:
 
 ```cmake
 include(FetchContent)
 FetchContent_Declare(
-  schema-cpp
-  GIT_REPOSITORY https://github.com/crybo-rybo/schema-cpp.git
+  schemacpp
+  GIT_REPOSITORY https://github.com/crybo-rybo/schemacpp.git
   GIT_TAG v0.11.0
 )
-FetchContent_MakeAvailable(schema-cpp)
+FetchContent_MakeAvailable(schemacpp)
 target_link_libraries(my_app PRIVATE schemacpp::schemacpp)
 ```
 
-The `v0.11.0` release uses `schemacpp::schemacpp` for C++26 with reflection
-and `schemacpp::json` for the C++23 JSON core. Both require GCC 16.2 or newer.
+Or install it (`cmake --install build/dev --prefix <prefix>`) and use
+`find_package(schemacpp 0.11 CONFIG REQUIRED)`.
 
-On `main`, you can also link `schema-cpp::schema-cpp` or `schema-cpp::json`.
-After installing this checkout with `cmake --install build/dev --prefix <prefix>`,
-use the package like this.
-
-```cmake
-find_package(schema-cpp 0.11 CONFIG REQUIRED)
-target_link_libraries(my_app PRIVATE schema-cpp::schema-cpp)
-```
-
-Existing projects can keep using `find_package(schemacpp 0.11 CONFIG REQUIRED)`
-and the original targets. The C++ namespace and include paths remain
-`schemacpp` and `<schemacpp/...>`.
-
-schema-cpp is pre-1.0, so minor releases may change the API.
+The `schemacpp::schemacpp` target turns on C++26 and `-freflection` for you.
+For a C++23 target that only needs JSON, link `schemacpp::json` instead. It
+still needs GCC 16.2 or newer, like the rest of the package.
+schemacpp is pre-1.0, so minor releases may change the API.
 
 **Upgrading from v0.10.x.** The installed package requires a matching minor
 version. Update your CMake version request to `0.11` and rebuild consumers
@@ -255,8 +232,8 @@ with the matching JSON library. Existing qualified annotations such as
 `using namespace schemacpp::annotations;`.
 
 For earlier releases, see the
-[v0.10.0 upgrade notes](https://github.com/crybo-rybo/schema-cpp/releases/tag/v0.10.0)
-and the [v0.9.0 migration table](https://github.com/crybo-rybo/schema-cpp/releases/tag/v0.9.0).
+[v0.10.0 upgrade notes](https://github.com/crybo-rybo/schemacpp/releases/tag/v0.10.0)
+and the [v0.9.0 migration table](https://github.com/crybo-rybo/schemacpp/releases/tag/v0.9.0).
 
 ## Build and test
 

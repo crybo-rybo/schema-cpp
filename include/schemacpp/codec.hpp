@@ -195,19 +195,6 @@ decode(const JsonView& view, const DecodeOptions& options = {},
   }
 }
 
-/// Decodes a borrowed JSON value yielded by JsonView/JsonRef traversal into a
-/// reflected value, checking constraints and validators.
-template <typename Type>
-[[nodiscard]] detail::decoded_t<Type>
-decode(const JsonRef ref, const DecodeOptions& options = {},
-       std::optional<RecoveryHandler> on_recovery = {}) {
-  if constexpr (!detail::decode_target<Type>::problem.empty()) {
-    return std::unexpected(Error{});
-  } else {
-    return detail::decode<Type>(detail::json_node{ref}, options, on_recovery);
-  }
-}
-
 /// Parses JSON text and decodes it into a reflected value.
 template <typename Type>
 [[nodiscard]] detail::decoded_t<Type>
@@ -216,7 +203,14 @@ decode(const std::string_view text, const DecodeOptions& options = {},
   if constexpr (!detail::decode_target<Type>::problem.empty()) {
     return std::unexpected(Error{});
   } else {
-    return detail::decode_text<Type>(text, options, on_recovery);
+    detail::json_input input;
+    const auto root = input.parse(text);
+    if (!root) {
+      return Result<Type>{
+          std::unexpect,
+          detail::invalid_json_error("JSON text is not valid JSON", root.error())};
+    }
+    return detail::decode<Type>(*root, options, on_recovery);
   }
 }
 
@@ -239,51 +233,13 @@ template <typename Type> [[nodiscard]] Status validate(const Type& value) {
   }
 }
 
-/// Encodes canonical JSON with line breaks and indent spaces per level,
-/// appending to `output` and restoring it on failure.
-template <typename Type>
-[[nodiscard]] Status encode_pretty_into(const Type& value, std::string& output,
-                                        const std::size_t indent = 2) {
-  auto encoded = schemacpp::encode(value);
-  if (!encoded) {
-    return std::unexpected(std::move(encoded).error());
-  }
-  const auto start = output.size();
-  try {
-    detail::append_pretty_json(output, encoded->text, indent);
-  } catch (...) {
-    output.resize(start);
-    throw;
-  }
-  return {};
-}
-
 /// Validates a complete value before writing JSON. Defaults to canonical
 /// numbers and canonical embedded `Json`.
 template <typename Type>
 [[nodiscard]] Result<Json> encode_checked(const Type& value,
                                           const EncodeOptions options) {
-  using Plain = std::remove_cvref_t<Type>;
-  constexpr std::string_view problem = detail::encodable_diagnostic<Type>();
-  static_assert(problem.empty(), problem);
-  if constexpr (!problem.empty()) {
-    return {};
-  } else if constexpr (detail::kind_of(^^Plain) == detail::value_kind::adapted) {
-    // Convert once instead of calling to_wire() in both validate() and encode().
-    auto wire = adapter<Plain>::to_wire(value);
-    if (!wire) {
-      detail::decode_report report{};
-      detail::decode_cursor{report}.reject(wire.error());
-      return std::unexpected(detail::decode_error(std::move(report)));
-    }
-    return schemacpp::validate(*wire).and_then([&] {
-      return detail::encode_value<typename adapter<Plain>::wire_type>(
-          *wire, detail::to_encode_spelling(options));
-    });
-  } else {
-    return schemacpp::validate(value).and_then(
-        [&] { return schemacpp::encode<Type>(value, options); });
-  }
+  return schemacpp::validate(value).and_then(
+      [&] { return schemacpp::encode<Type>(value, options); });
 }
 
 /// Validates a complete value before writing canonical JSON.
@@ -298,49 +254,6 @@ template <typename Type>
   return schemacpp::encode_checked<Type>(
       value, EncodeOptions{.numbers = NumberSpelling::shortest,
                            .json = JsonSpelling::verbatim});
-}
-
-/// Validates a complete value before appending JSON to `output`, restoring
-/// `output` on failure.
-template <typename Type>
-[[nodiscard]] Status encode_checked_into(const Type& value, std::string& output,
-                                         const EncodeOptions options) {
-  using Plain = std::remove_cvref_t<Type>;
-  constexpr std::string_view problem = detail::encodable_diagnostic<Type>();
-  static_assert(problem.empty(), problem);
-  if constexpr (!problem.empty()) {
-    return {};
-  } else if constexpr (detail::kind_of(^^Plain) == detail::value_kind::adapted) {
-    auto wire = adapter<Plain>::to_wire(value);
-    if (!wire) {
-      detail::decode_report report{};
-      detail::decode_cursor{report}.reject(wire.error());
-      return std::unexpected(detail::decode_error(std::move(report)));
-    }
-    return schemacpp::validate(*wire).and_then([&] {
-      return detail::append_value<typename adapter<Plain>::wire_type>(
-          *wire, output, detail::to_encode_spelling(options));
-    });
-  } else {
-    return schemacpp::validate(value).and_then(
-        [&] { return schemacpp::encode_into<Type>(value, output, options); });
-  }
-}
-
-/// Validates a complete value before appending canonical JSON to `output`.
-template <typename Type>
-[[nodiscard]] Status encode_checked_into(const Type& value, std::string& output) {
-  return schemacpp::encode_checked_into<Type>(value, output, {});
-}
-
-/// Validates a complete value before appending verbatim JSON to `output`.
-template <typename Type>
-[[nodiscard]] Status encode_verbatim_checked_into(const Type& value,
-                                                  std::string& output) {
-  return schemacpp::encode_checked_into<Type>(
-      value, output,
-      EncodeOptions{.numbers = NumberSpelling::shortest,
-                    .json = JsonSpelling::verbatim});
 }
 
 /// An aggregate with one independently omittable replacement per JSON field.
