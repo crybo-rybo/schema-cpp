@@ -1,0 +1,200 @@
+# Direction and roadmap
+
+Where this project is going, why, and what comes next. Read this before starting
+new work, and update it when a decision changes. The [guide](guide.md) says how
+the library behaves today; this page says what we want it to become.
+
+Last reviewed 2026-12-21, against v0.11.0 plus the rename to schema-cpp.
+
+## What this library is for
+
+One plain C++ declaration gives you a JSON Schema, a strict decoder, errors that
+a model can act on, and a callable tool. No macros, no code generation, nothing
+to keep in sync.
+
+It is a personal project, built to be used in other personal projects, and a
+place to enjoy C++26. Three things follow:
+
+- **C++26 reflection is the point.** Narrow compiler support is accepted. Don't
+  trade it away for reach.
+- **The best features are ones only reflection can offer**, above all mistakes
+  caught at compile time with a message that names the member and the fix.
+- **Real use decides what to build.** An idea with no project behind it waits.
+
+## Rules for choosing work
+
+1. **Name the user.** A feature or an optimization starts from a project that hit
+   the problem. "A service might need" is not enough.
+2. **Schemas and errors before nanoseconds.** A model takes seconds to answer. A
+   wrong or badly ordered schema costs far more than 100 ns of decoding.
+3. **One implementation of each rule.** Don't add a second decoder, parser or
+   constraint check for speed. Every new annotation would need both.
+4. **A performance claim needs a guard.** Land the benchmark with the change, and
+   a test that fails if the fast path silently stops being used.
+5. **Prefer an option to a new name.** Extend an options struct before adding
+   another function or overload.
+6. **Experiments live on branches** until they meet these rules.
+
+## Next, in order
+
+### 1. Publish properties in declaration order
+
+Schemas list properties alphabetically today. With structured outputs, OpenAI
+models write keys in schema order, and Claude does for required properties. So
+this type makes the model answer before it reasons:
+
+```cpp
+struct Verdict {
+  std::string reasoning;
+  std::string answer; // published first today
+};
+```
+
+- `fields_of` in `detail/model.hpp` sorts by key. Each field already keeps its
+  `declared_index`, and `detail/schema.hpp` writes properties from one loop.
+- Change schemas only. `encode` keeps its canonical, sorted output.
+- The code change is small, but many expected schemas in the tests and the guide
+  will change with it.
+- Decide where a variant's tag goes. First is the likely answer, since the model
+  should pick the alternative before filling it in.
+
+Done when `properties` and `required` follow declaration order, including through
+`flatten` and for tool parameters, and a test pins the `Verdict` case.
+
+### 2. Close the known test gaps
+
+- **Fractional bounds against integer input.** `range{.min = 2.5}` on a `float`
+  given `2`, and on a coerced `double` given `"2"`. Both are rejected correctly
+  today, but breaking `compare_exactly` in `detail/checks.hpp` fails no test.
+- **Round trip of the reflected codec.** No test generates varied documents for a
+  model and checks that what `encode` writes, `decode` reads back to the same
+  value. Exclude models whose defaults break their own constraints, which is
+  documented behavior.
+- **Run the JSON fuzzer.** `tests/fuzz/json_fuzz.cpp` is a libFuzzer entry point,
+  but it only replays its seed files.
+
+### 3. Strict schemas for model providers
+
+The guide says schemas use a subset that model APIs accept. That does not hold
+for their strict modes. Checked against the provider docs on 2026-12-21; check
+again before building, because these rules change:
+
+| schema-cpp writes | Claude strict | OpenAI strict |
+|---|---|---|
+| `minimum`, `maximum`, `multipleOf` | error | accepted |
+| `minItems` above 1, `maxItems` | error | accepted |
+| `minLength`, `maxLength` | accepted, not enforced | accepted |
+| a map (`additionalProperties` with a schema) | error | error |
+| recursive `$defs` | error | accepted |
+| `oneOf` (titled enums) | error | not listed as supported |
+| an optional member left out of `required` | accepted | error |
+| `prefixItems` (tuples and pairs) | not listed as supported | not listed as supported |
+| `dependentRequired` (default arguments) | not listed as supported | error |
+| a root `anyOf` (`schema_v` of a variant) | not checked | error |
+
+Sources: [Claude schema rules](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules)
+and [OpenAI structured outputs](https://developers.openai.com/api/docs/guides/structured-outputs).
+
+The idea, and the feature most worth building:
+
+- Add a strict schema form beside `SchemaMode::standard` and `compact`.
+- Where a keyword is not allowed but `decode` enforces the rule anyway, drop it
+  and state it in `description`: "Must be from 1 to 50."
+- Where nothing can be done, fail the build, naming the member: "`Args::env` is a
+  map, which strict schemas cannot express".
+- Expose the reason as text too, as `<schemacpp/diagnostics.hpp>` does.
+
+Open questions:
+
+- One form that both providers accept, or one for each? Start with one, and split
+  only if a real model needs it.
+- A member with a default must be `required` for OpenAI. Should the model always
+  supply it, or may it send `null` to mean the default?
+
+### 4. Build something real on it
+
+Write a small MCP server over stdio, or an agent loop against a live API, as its
+own project. The current example has no network and no model, so it cannot show
+where a real host gets stuck. Keep notes on every rough edge. Those notes become
+the backlog.
+
+One edge is already known. MCP 2025-11-25 allows only an object at the root of
+`outputSchema`, and a tool that returns `int` or `std::string` publishes a scalar
+schema. [SEP-2106](https://modelcontextprotocol.io/seps/2106) lifts the
+restriction in later versions. Decide whether to wrap scalars once the server
+exists.
+
+### 5. Shrink the public API before 1.0
+
+- **Encoding.** Seven names (`encode`, `encode_pretty`, `encode_verbatim`,
+  `encode_checked`, `encode_verbatim_checked`, `encode_into`,
+  `encode_verbatim_into`) could be `encode` and `encode_into` with
+  `EncodeOptions`.
+- **Checked output.** `encode` does not check constraints unless asked. Decide
+  whether that is the right default for a library about strictness.
+- **Tools.** `ToolSet::invoke` has six overloads. See whether fewer will do.
+- **Names.** The project is `schema-cpp`; the namespace, headers and original
+  targets are `schemacpp`. Decide before 1.0 how long both spellings of the
+  package and targets stay.
+
+## Along the way
+
+Cleanup worth doing when nearby work touches it, not as a project of its own:
+
+- **Compile time is the performance number that matters.** A file with one small
+  model takes 4 to 5 seconds at `-O2`, and including the header alone took 2.5
+  seconds on the reverted `main`. Measure before and after any change to the
+  reflection code.
+- Split `tests/codec/codec_tests.cpp` (3,669 lines) by feature. Its longer version
+  on the reverted `main` took 87 seconds and 1.9 GB to compile.
+- Split the guide into a short tutorial and a reference. It is one 2,600-line
+  page.
+- Prefer tests through the public API to tests that reach into `detail::`.
+
+## What to protect
+
+- Compile-time diagnostics that name the member and suggest the fix.
+- Every decoding problem reported in one pass, with paths, and with a message
+  that is safe to show a model kept apart from the host's.
+- The boundary between the C++23 JSON core and the reflected layer.
+- Tests that catch real bugs. In a trial with 34 bugs seeded into the reverted
+  `main`, its suite caught 29. Of the five it missed, only two were seen to change
+  a result: the fractional bound above, and one in code that is now gone.
+
+## Decisions
+
+### 2026-12-21: return to v0.11.0
+
+Four performance pull requests (#213 to #216) were merged within an hour of each
+other after v0.11.0, and reverted before any release.
+
+| | v0.11.0 | Reverted `main` |
+|---|---|---|
+| Library lines | 15,545 | 21,935 |
+| `detail/decode.hpp` lines | 1,177 | 3,133 |
+| `ToolSet` call with small arguments | 145 ns | 144 ns |
+| Decode a 49-byte object | 235 ns | 47 to 68 ns |
+| Decode a 34 KB page | 172 µs | 66 to 98 µs |
+| Encode the same page | 162 µs | 93 µs |
+
+Why:
+
+- The largest part was a second, streaming decoder. It gave correct results, but
+  tool calls never used it, and a struct holding a `std::map` or `std::set`
+  silently fell back to the old path with no test to notice.
+- None of the issues reviewed named a project that needed the speed.
+- Both versions gave the same values, errors, paths and locations on 120,000
+  mutated inputs, so the revert lost no known fix.
+
+If a real project ever needs faster decoding, start from the `perf/*` branches.
+Git treats them as merged, so cherry-pick from them or revert the revert. To
+come back, the streaming decoder must serve tool calls, cover maps and sets, share
+its constraint checks with the main decoder, and have a test for which types take
+the fast path.
+
+These small additions went with it. Bring one back when something needs it:
+
+- `patch_diagnostic` (`c897c00`) and the lighter `bound_tool.hpp` (`0cbfd6b`).
+  Together they applied cleanly to v0.11.0 and passed a debug build's tests.
+- `ToolSet::size`, `empty` and `contains`; `decode` from a `JsonRef`; `==` on
+  `Error`; and `to_string` for the public enums.
