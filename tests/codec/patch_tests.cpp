@@ -2,11 +2,13 @@
 #include <catch2/catch_test_macros.hpp>
 #include <concepts>
 #include <limits>
+#include <memory_resource>
 #include <optional>
 #include <schemacpp/codec.hpp>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -285,22 +287,36 @@ struct CheckedWindow {
   }
 };
 
-TEST_CASE("checked apply_patch leaves unchanged buffers in place and rolls back") {
+TEST_CASE("built-in range checks preserve untouched buffers and roll back") {
+  Checked model{};
+  model.data.text.assign(4096, 'x');
+  const void* const original = model.data.text.data();
+  schemacpp::patch_t<Checked> patch{};
+  patch.count = 2;
+  REQUIRE(schemacpp::apply_patch(model, patch));
+  CHECK(model.data.text.data() == original);
+  patch.count = 0;
+  patch.data.text.emplace(4096, 'y');
+  REQUIRE_FALSE(schemacpp::apply_patch(model, std::move(patch)));
+  CHECK(model.data.text.data() == original);
+  CHECK(model.count == 2);
+}
+
+TEST_CASE("class validators run on a separate candidate") {
   CheckedWindow window{.payload = std::string(4096, 'p'), .min = 1, .max = 5};
-  const void* const payload_ptr = window.payload.data();
 
   schemacpp::patch_t<CheckedWindow> valid{};
   valid.min = 3;
   REQUIRE(schemacpp::apply_patch(window, valid));
   CHECK(window.min == 3);
   CHECK(window.max == 5);
-  CHECK(window.payload.data() == payload_ptr);
+  CHECK(window.payload == std::string(4096, 'p'));
 
   schemacpp::patch_t<CheckedWindow> rvalue_valid{};
   rvalue_valid.max = 8;
   REQUIRE(schemacpp::apply_patch(window, std::move(rvalue_valid)));
   CHECK(window.max == 8);
-  CHECK(window.payload.data() == payload_ptr);
+  CHECK(window.payload == std::string(4096, 'p'));
 
   // Class validator failure rolls back both lvalue and rvalue patches.
   schemacpp::patch_t<CheckedWindow> invalid{};
@@ -308,10 +324,10 @@ TEST_CASE("checked apply_patch leaves unchanged buffers in place and rolls back"
   invalid.payload = std::string(4096, 'q');
   CHECK_FALSE(schemacpp::apply_patch(window, invalid));
   CHECK(window.min == 3);
-  CHECK(window.payload.data() == payload_ptr);
+  CHECK(window.payload == std::string(4096, 'p'));
   CHECK_FALSE(schemacpp::apply_patch(window, std::move(invalid)));
   CHECK(window.min == 3);
-  CHECK(window.payload.data() == payload_ptr);
+  CHECK(window.payload == std::string(4096, 'p'));
 
   // A throwing validator also rolls back engaged fields.
   schemacpp::patch_t<CheckedWindow> throwing{};
@@ -319,7 +335,64 @@ TEST_CASE("checked apply_patch leaves unchanged buffers in place and rolls back"
   throwing.payload = std::string(4096, 'z');
   CHECK_THROWS_AS(schemacpp::apply_patch(window, throwing), std::runtime_error);
   CHECK(window.min == 3);
-  CHECK(window.payload.data() == payload_ptr);
+  CHECK(window.payload == std::string(4096, 'p'));
 }
 
 } // namespace patch_workflows
+
+namespace {
+struct Cached {
+  int x;
+  [[= schemacpp::skip]] mutable int cache = 0;
+  [[= schemacpp::validator]] schemacpp::Status validate() const {
+    cache = x;
+    if (x == -2)
+      throw std::runtime_error("rejected");
+    if (x < 0)
+      return schemacpp::fail("negative");
+    return {};
+  }
+};
+TEST_CASE("rejected patches cannot mutate a validator cache") {
+  Cached model{2, 2};
+  schemacpp::patch_t<Cached> changes{};
+  changes.x = -1;
+  CHECK_FALSE(schemacpp::apply_patch(model, changes));
+  CHECK(model.x == 2);
+  CHECK(model.cache == 2);
+  changes.x = -2;
+  CHECK_THROWS_AS(schemacpp::apply_patch(model, std::move(changes)),
+                  std::runtime_error);
+  CHECK(model.x == 2);
+  CHECK(model.cache == 2);
+}
+
+using Pooled = std::pmr::vector<int>;
+struct ResourceModel {
+  [[= schemacpp::range{.min = 0}]] int revision;
+  Pooled data;
+  std::optional<Pooled> more;
+  std::tuple<Pooled> nested;
+};
+static_assert(!schemacpp::detail::safe_patch_storage<Pooled>());
+static_assert(!schemacpp::detail::safe_patch_storage<std::optional<Pooled>>());
+static_assert(!schemacpp::detail::safe_patch_storage<std::tuple<Pooled>>());
+TEST_CASE("checked patches preserve non-propagating allocator ownership") {
+  std::pmr::monotonic_buffer_resource pool;
+  ResourceModel model{1, Pooled{&pool}, Pooled{&pool}, std::tuple{Pooled{&pool}}};
+  model.data.push_back(1);
+  schemacpp::patch_t<ResourceModel> changes{};
+  changes.data.emplace().push_back(7);
+  changes.more.emplace().emplace().push_back(8);
+  std::get<0>(changes.nested.emplace()).push_back(9);
+  REQUIRE(schemacpp::apply_patch(model, changes));
+  CHECK(model.data.at(0) == 7);
+  CHECK(model.data.get_allocator().resource() == &pool);
+  CHECK(model.more->get_allocator().resource() == &pool);
+  CHECK(std::get<0>(model.nested).get_allocator().resource() == &pool);
+  changes.data->at(0) = 10;
+  REQUIRE(schemacpp::apply_patch(model, std::move(changes)));
+  CHECK(model.data.at(0) == 10);
+  CHECK(model.data.get_allocator().resource() == &pool);
+}
+} // namespace

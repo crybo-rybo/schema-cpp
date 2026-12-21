@@ -1,9 +1,5 @@
 #pragma once
 
-#if !defined(__cpp_impl_reflection)
-#error "schemacpp requires a compiler implementing P2996 (GCC 16.2 or newer)"
-#endif
-
 #include <concepts>
 #include <cstddef>
 #include <functional>

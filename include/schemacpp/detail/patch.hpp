@@ -9,6 +9,7 @@
 #include <schemacpp/detail/validate.hpp>
 #include <schemacpp/error.hpp>
 #include <schemacpp/json.hpp>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -116,19 +117,41 @@ constexpr void replace_members(Model& candidate, Patch&& changes) {
   }
 }
 
-template <typename Model> consteval bool patch_members_nothrow_swappable() {
-  bool swappable = true;
-  template for (constexpr std::meta::info member :
-                declared_members_v<patch_type<Model>>) {
-    constexpr auto original = patch_source(member);
-    using Value = typename[:plain_type(std::meta::type_of(original)):];
+// A noexcept swap can still require equal allocators. Restrict rollback
+// to known storage types, including through optional and flattened fields.
+template <typename T> consteval bool safe_patch_storage() {
+  if constexpr (is_specialization_of(^^T, ^^std::optional)) {
+    return safe_patch_storage<typename T::value_type>();
+  } else if constexpr (is_specialization_of(^^T, ^^std::vector)) {
+    return std::same_as<T, std::vector<typename T::value_type>> && !has_checks_v<T>;
+  } else {
+    return std::is_arithmetic_v<T> || std::is_enum_v<T> ||
+           std::same_as<T, std::string> || is_raw_json(kind_of(^^T));
+  }
+}
+
+// A validator can update mutable state even through a const reference.
+// Validate a separate candidate whenever user code can observe the edit.
+template <typename Model> consteval bool can_rollback_patch() {
+  if (!validators_of(^^Model).empty() || !member_validators_of(^^Model).empty() ||
+      has_extra_v<Model>) {
+    return false;
+  }
+  template for (constexpr std::meta::info member : declared_members_v<Model>) {
+    using Value = typename[:plain_type(std::meta::type_of(member)):];
+    if (!validators_of(member).empty()) {
+      return false;
+    }
     if constexpr (is_flattened(member)) {
-      swappable = swappable && patch_members_nothrow_swappable<Value>();
-    } else {
-      swappable = swappable && std::is_nothrow_swappable_v<Value>;
+      if (!can_rollback_patch<Value>()) {
+        return false;
+      }
+    } else if constexpr (!safe_patch_storage<Value>() ||
+                         !std::is_nothrow_swappable_v<Value>) {
+      return false;
     }
   }
-  return swappable;
+  return true;
 }
 
 template <typename Model>
@@ -188,11 +211,10 @@ template <typename Model, typename Patch>
     // An adapter's conversion can reject a value, so an adapted field makes a
     // model checked even when it declares no constraints.
     static_assert(std::is_copy_constructible_v<Model>,
-                  "schemacpp::apply_patch checks a copy of the model before "
-                  "committing it, so applying a patch to a model with checks, "
-                  "including any adapted field, requires copy construction");
+                  "schemacpp::apply_patch requires a copy-constructible model "
+                  "for checked updates, including models with adapted fields");
     if constexpr (std::is_copy_constructible_v<Model>) {
-      if constexpr (patch_members_nothrow_swappable<Model>()) {
+      if constexpr (can_rollback_patch<Model>()) {
         if constexpr (std::is_rvalue_reference_v<Patch&&>) {
           return detail::swap_and_validate(value, changes);
         } else {
