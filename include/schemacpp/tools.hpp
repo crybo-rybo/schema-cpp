@@ -6,13 +6,16 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <expected>
 #include <functional>
 #include <memory>
 #include <meta>
-#include <numeric>
+#include <optional>
 #include <ranges>
 #include <schemacpp/annotations.hpp>
 #include <schemacpp/bound_tool.hpp>
@@ -118,6 +121,16 @@ decltype(auto) apply(Object& object, const std::type_identity_t<Context>& contex
                                                  arguments);
 }
 
+/// Calls free or static member `Function` with `arguments`, returning a Result so
+/// generic wrappers can treat contextual and non-contextual functions uniformly.
+template <std::meta::info Function, typename Context = void,
+          typename Binding = typename[:binding_of(Function, ^^Context):]>
+  requires std::is_void_v<Context>
+[[nodiscard]] auto try_apply(arguments_t<Function, Context, Binding>&& arguments) {
+  return detail::try_apply_binding<Binding, Context>(static_cast<void*>(nullptr),
+                                                     detail::no_context{}, arguments);
+}
+
 /// Calls `Function` with `context` and `arguments`, returning a Result so any refusing
 /// supplier short-circuits with its Error.
 template <std::meta::info Function, typename Context,
@@ -127,6 +140,18 @@ template <std::meta::info Function, typename Context,
                              arguments_t<Function, Context, Binding>&& arguments) {
   return detail::try_apply_binding<Binding, Context>(static_cast<void*>(nullptr),
                                                      context, arguments);
+}
+
+/// Calls non-static member `Function` on `object` with `arguments`, returning a Result
+/// so generic wrappers can treat contextual and non-contextual functions uniformly.
+template <
+    std::meta::info Function, typename Context = void,
+    typename Binding = typename[:binding_of(Function, (^^Context)):], typename Object>
+  requires std::is_void_v<Context>
+[[nodiscard]] auto try_apply(Object& object,
+                             arguments_t<Function, Context, Binding>&& arguments) {
+  return detail::try_apply_binding<Binding, Context>(std::addressof(object),
+                                                     detail::no_context{}, arguments);
 }
 
 /// Calls member `Function` on `object` with `context` and `arguments`, returning a
@@ -149,10 +174,10 @@ consteval std::meta::info tools_of(const std::meta::info entity,
   if (!detail::entity_problem(entity, context).empty()) {
     return ^^detail::tool_set<>;
   }
-  return detail::tool_set_of(std::meta::is_namespace(entity)
-                                 ? annotated_functions_of(entity, ^^tool)
-                                 : std::vector{entity},
-                             context);
+  const bool is_ns = std::meta::is_namespace(entity);
+  return detail::tool_set_of(is_ns ? annotated_functions_of(entity, ^^tool)
+                                   : std::vector{entity},
+                             context, is_ns);
 }
 
 /// Captures TU-local `[[= schemacpp::tool{...}]]` member declarations of toolbox
@@ -163,7 +188,7 @@ consteval std::meta::info toolbox_tools_of(const std::meta::info type,
     return ^^detail::tool_set<>;
   }
   return detail::tool_set_of(annotated_functions_of(detail::plain_type(type), ^^tool),
-                             context);
+                             context, true);
 }
 
 /// Validate and encode a completed tool return exactly as a bound handler does.
@@ -198,8 +223,11 @@ template <typename Args, SchemaMode Mode, typename Context = void, typename Hand
 [[nodiscard]] BoundTool<Context>
 make_tool(std::string_view name, std::string_view description, Handler&& handler,
           const DecodeOptions& options = {}) {
-  auto invoke = bind_handler<Args, Context>(std::forward<Handler>(handler), options);
-  if constexpr (ToolHandlerFor<Handler, Args, Context>) {
+  constexpr auto problem = detail::tool_handler_diagnostic<Handler, Args, Context>();
+  static_assert(problem.empty(), problem);
+  if constexpr (problem.empty()) {
+    auto invoke = detail::make_tool_handler<Args, Context>(
+        std::forward<Handler>(handler), options);
     constexpr auto result =
         detail::handler_return_type<std::decay_t<Handler>, Args, Context>();
     return detail::bind_descriptor<Context>(
@@ -226,10 +254,10 @@ make_tool(std::string_view name, std::string_view description, Handler&& handler
 template <std::meta::info Entity, SchemaMode Mode, typename Context = void,
           typename Tools = typename[:tools_of(Entity, ^^Context):]>
 [[nodiscard]] std::vector<BoundTool<Context>> bind(const DecodeOptions& options = {}) {
-  constexpr std::string_view problem =
-      detail::entity_tools_diagnostic<Entity, Context>("schemacpp::bind");
-  static_assert(problem.empty(), problem);
-  if constexpr (!problem.empty()) {
+  if constexpr (detail::is_empty_tool_set_v<Tools>) {
+    constexpr std::string_view problem =
+        detail::entity_tools_diagnostic<Entity, Context>("schemacpp::bind");
+    static_assert(problem.empty(), problem);
     return {};
   } else {
     return detail::bound_tools<Context, Mode>(Tools{}, std::shared_ptr<void>{},
@@ -249,9 +277,9 @@ template <SchemaMode Mode, typename Context = void, typename Toolbox,
           typename Tools = typename[:toolbox_tools_of(^^Toolbox, ^^Context):]>
 [[nodiscard]] std::vector<BoundTool<Context>> bind(std::shared_ptr<Toolbox> toolbox,
                                                    const DecodeOptions& options = {}) {
-  constexpr std::string_view problem = detail::toolbox_diagnostic<Toolbox, Context>();
-  static_assert(problem.empty(), problem);
-  if constexpr (!problem.empty()) {
+  if constexpr (detail::is_empty_tool_set_v<Tools>) {
+    constexpr std::string_view problem = detail::toolbox_diagnostic<Toolbox, Context>();
+    static_assert(problem.empty(), problem);
     return {};
   } else {
     if (toolbox == nullptr) {
@@ -274,9 +302,11 @@ template <typename Context = void, typename Toolbox,
 template <std::meta::info Entity, SchemaMode Mode, typename Context = void,
           typename Tools = typename[:tools_of(Entity, ^^Context):]>
 [[nodiscard]] constexpr auto describe() {
-  constexpr std::string_view problem =
-      detail::entity_tools_diagnostic<Entity, Context>("schemacpp::describe");
-  static_assert(problem.empty(), problem);
+  if constexpr (detail::is_empty_tool_set_v<Tools>) {
+    constexpr std::string_view problem =
+        detail::entity_tools_diagnostic<Entity, Context>("schemacpp::describe");
+    static_assert(problem.empty(), problem);
+  }
   return detail::tool_descriptors<Mode>(Tools{});
 }
 
@@ -291,8 +321,10 @@ template <std::meta::info Entity, typename Context = void,
 template <typename Toolbox, SchemaMode Mode, typename Context = void,
           typename Tools = typename[:toolbox_tools_of(^^Toolbox, ^^Context):]>
 [[nodiscard]] constexpr auto describe() {
-  constexpr std::string_view problem = detail::toolbox_diagnostic<Toolbox, Context>();
-  static_assert(problem.empty(), problem);
+  if constexpr (detail::is_empty_tool_set_v<Tools>) {
+    constexpr std::string_view problem = detail::toolbox_diagnostic<Toolbox, Context>();
+    static_assert(problem.empty(), problem);
+  }
   return detail::tool_descriptors<Mode>(Tools{});
 }
 
@@ -302,11 +334,47 @@ template <typename Toolbox, typename Context = void,
   return describe<Toolbox, SchemaMode::standard, Context, Tools>();
 }
 
-/// Move-only registry of uniquely named BoundTools with O(log N) lookup and dispatch.
+namespace detail {
+
+[[nodiscard]] inline std::uint32_t
+tool_name_hash(const std::string_view name) noexcept {
+  constexpr std::uint64_t k1 = 0x9e3779b185ebca87ULL;
+  constexpr std::uint64_t k2 = 0xc2b2ae3d27d4eb4fULL;
+  const char* data = name.data();
+  std::size_t size = name.size();
+  std::uint64_t hash = size * k1;
+  while (size >= 8U) {
+    std::uint64_t word = 0;
+    std::memcpy(&word, data, 8U);
+    hash = (hash ^ (word * k2)) * k1;
+    data += 8U;
+    size -= 8U;
+  }
+  if (size != 0U) {
+    std::uint64_t tail = 0;
+    std::memcpy(&tail, data, size);
+    hash = (hash ^ (tail * k2)) * k1;
+  }
+  hash ^= hash >> 33U;
+  hash *= 0xff51afd7ed558ccdULL;
+  hash ^= hash >> 33U;
+  return static_cast<std::uint32_t>(hash);
+}
+
+} // namespace detail
+
+/// Move-only registry of uniquely named BoundTools with O(1) lookup and dispatch.
 template <typename Context = void> class ToolSet {
   template <typename Group>
   static constexpr bool is_group = std::same_as<Group, BoundTool<Context>> ||
                                    std::same_as<Group, std::vector<BoundTool<Context>>>;
+
+  static constexpr std::uint32_t empty_slot = ~std::uint32_t{0};
+
+  struct name_slot {
+    std::uint32_t hash{};
+    std::uint32_t index{empty_slot};
+  };
 
 public:
   ToolSet() = default;
@@ -326,12 +394,8 @@ public:
     if (unhandled != set.tools_.end()) {
       return std::unexpected(detail::missing_handler_error(unhandled->name));
     }
-    set.by_name_.resize(set.tools_.size());
-    std::iota(set.by_name_.begin(), set.by_name_.end(), std::size_t{0});
-    std::ranges::sort(set.by_name_, {}, set.name_at());
-    const auto duplicate = std::ranges::adjacent_find(set.by_name_, {}, set.name_at());
-    if (duplicate != set.by_name_.end()) {
-      return std::unexpected(detail::duplicate_tool_error(set.tools_[*duplicate].name));
+    if (const auto duplicate = set.build_index()) {
+      return std::unexpected(detail::duplicate_tool_error(*duplicate));
     }
     return set;
   }
@@ -364,12 +428,30 @@ public:
   /// Looks up a tool by exact name, or returns nullptr.
   [[nodiscard]] const BoundTool<Context>*
   find(const std::string_view name) const noexcept {
-    const auto found = std::ranges::lower_bound(by_name_, name, {}, name_at());
-    if (found == by_name_.end() || tools_[*found].name != name) {
+    if (index_.empty()) {
       return nullptr;
     }
-    return &tools_[*found];
+    const std::uint32_t hash = detail::tool_name_hash(name);
+    const std::size_t mask = index_.size() - 1U;
+    for (std::size_t slot = hash & mask;; slot = (slot + 1U) & mask) {
+      const name_slot entry = index_[slot];
+      if (entry.index == empty_slot) {
+        return nullptr;
+      }
+      if (entry.hash == hash && tools_[entry.index].name == name) {
+        return &tools_[entry.index];
+      }
+    }
   }
+
+  /// True when a tool with exact name `name` is registered.
+  [[nodiscard]] bool contains(const std::string_view name) const noexcept {
+    return find(name) != nullptr;
+  }
+
+  [[nodiscard]] std::size_t size() const noexcept { return tools_.size(); }
+
+  [[nodiscard]] bool empty() const noexcept { return tools_.empty(); }
 
   /// Invokes tool `name` with `arguments`, returning unknown_tool_error() if missing.
   template <std::convertible_to<std::string_view> Text>
@@ -380,7 +462,14 @@ public:
     return call(name, std::string_view{arguments});
   }
 
-  [[nodiscard]] Result<Json> invoke(const std::string_view name, Json arguments) const
+  [[nodiscard]] Result<Json> invoke(const std::string_view name,
+                                    const Json& arguments) const
+    requires std::is_void_v<Context>
+  {
+    return call(name, arguments);
+  }
+
+  [[nodiscard]] Result<Json> invoke(const std::string_view name, Json&& arguments) const
     requires std::is_void_v<Context>
   {
     return call(name, std::move(arguments));
@@ -388,6 +477,14 @@ public:
 
   [[nodiscard]] Result<Json> invoke(const std::string_view name,
                                     const JsonView& arguments) const
+    requires std::is_void_v<Context>
+  {
+    return call(name, arguments);
+  }
+
+  template <std::same_as<JsonRef> Ref>
+  [[nodiscard]] Result<Json> invoke(const std::string_view name,
+                                    const Ref arguments) const
     requires std::is_void_v<Context>
   {
     return call(name, arguments);
@@ -404,7 +501,15 @@ public:
 
   [[nodiscard]] Result<Json> invoke(const std::string_view name,
                                     const detail::context_argument_t<Context>& context,
-                                    Json arguments) const
+                                    const Json& arguments) const
+    requires(!std::is_void_v<Context>)
+  {
+    return call(name, context, arguments);
+  }
+
+  [[nodiscard]] Result<Json> invoke(const std::string_view name,
+                                    const detail::context_argument_t<Context>& context,
+                                    Json&& arguments) const
     requires(!std::is_void_v<Context>)
   {
     return call(name, context, std::move(arguments));
@@ -418,42 +523,81 @@ public:
     return call(name, context, arguments);
   }
 
+  template <std::same_as<JsonRef> Ref>
+  [[nodiscard]] Result<Json> invoke(const std::string_view name,
+                                    const detail::context_argument_t<Context>& context,
+                                    const Ref arguments) const
+    requires(!std::is_void_v<Context>)
+  {
+    return call(name, context, arguments);
+  }
+
   [[nodiscard]] std::span<const BoundTool<Context>> tools() const noexcept {
     return tools_;
   }
 
   /// Moves out owned tools and resets the set to empty.
   [[nodiscard]] std::vector<BoundTool<Context>> release() noexcept {
-    by_name_.clear();
+    index_.clear();
     return std::exchange(tools_, {});
   }
 
 private:
+  [[nodiscard]] std::optional<std::string_view> build_index() {
+    if (tools_.empty()) {
+      return std::nullopt;
+    }
+    const std::size_t capacity = std::bit_ceil(tools_.size() * 2U);
+    index_.assign(capacity, name_slot{});
+    const std::size_t mask = capacity - 1U;
+    std::optional<std::string_view> duplicate{};
+    for (std::size_t position = 0; position < tools_.size(); ++position) {
+      const std::string_view name = tools_[position].name;
+      const std::uint32_t hash = detail::tool_name_hash(name);
+      for (std::size_t slot = hash & mask;; slot = (slot + 1U) & mask) {
+        if (index_[slot].index == empty_slot) {
+          index_[slot] = {.hash = hash, .index = static_cast<std::uint32_t>(position)};
+          break;
+        }
+        if (index_[slot].hash == hash && tools_[index_[slot].index].name == name) {
+          if (!duplicate || name < *duplicate) {
+            duplicate = name;
+          }
+          break;
+        }
+      }
+    }
+    return duplicate;
+  }
+
   template <typename... Arguments>
   [[nodiscard]] Result<Json> call(const std::string_view name,
                                   Arguments&&... arguments) const {
     const BoundTool<Context>* const tool = find(name);
-    if (tool == nullptr) {
+    if (tool == nullptr) [[unlikely]] {
       return std::unexpected(unknown_tool(name));
     }
     return tool->invoke(std::forward<Arguments>(arguments)...);
   }
 
-  [[nodiscard]] Error unknown_tool(const std::string_view name) const {
+  [[gnu::cold, gnu::noinline, nodiscard]] Error
+  unknown_tool(const std::string_view name) const {
+    constexpr std::size_t inline_capacity = 64;
+    if (tools_.size() <= inline_capacity) {
+      std::array<std::string_view, inline_capacity> names{};
+      for (std::size_t i = 0; i < tools_.size(); ++i) {
+        names[i] = tools_[i].name;
+      }
+      return unknown_tool_error(name, std::span{names.data(), tools_.size()});
+    }
     std::vector<std::string_view> names(tools_.size());
     std::ranges::transform(tools_, names.begin(), &BoundTool<Context>::name);
     return unknown_tool_error(name, names);
   }
 
-  [[nodiscard]] auto name_at() const noexcept {
-    return [this](const std::size_t position) noexcept -> std::string_view {
-      return tools_[position].name;
-    };
-  }
-
   std::vector<BoundTool<Context>> tools_{};
-  // Indices into tools_ sorted by name (not string_views, so the index survives moves).
-  std::vector<std::size_t> by_name_{};
+  // Open-addressed table of indices into tools_ (survives moves with zero fixups).
+  std::vector<name_slot> index_{};
 };
 
 } // namespace schemacpp

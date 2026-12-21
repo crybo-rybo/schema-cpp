@@ -916,3 +916,28 @@ TEST_CASE("a member function is applied by hand and bound as a tool in one unit"
   REQUIRE(result);
   CHECK(result->text == "12");
 }
+
+TEST_CASE("try_apply works without a context for free and member functions") {
+  const auto count = schemacpp::try_apply<^^ledger::count>({});
+  REQUIRE(count);
+  CHECK(*count == 3);
+
+  const auto label = schemacpp::try_apply<^^ledger::label>(
+      decoded<^^ledger::label>(R"({"name":"pin","copies":4})"));
+  REQUIRE(label);
+  CHECK(*label == "pinx4");
+
+  Till till{};
+  const auto added = schemacpp::try_apply<^^Till::add>(
+      till, decoded<^^Till::add>(R"({"first":1,"last":6})"));
+  REQUIRE(added);
+  CHECK(*added == 5);
+
+  const auto title = schemacpp::try_apply<^^Till::title>(till, {});
+  REQUIRE(title);
+  CHECK(&title->get() == &till.title());
+
+  const auto reset = schemacpp::try_apply<^^Till::reset>(till, {});
+  REQUIRE(reset);
+  CHECK(till.total() == 0);
+}
