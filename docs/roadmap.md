@@ -84,7 +84,7 @@ write structured output in schema order. What was decided:
 `SchemaMode::strict` writes a schema that the strict modes of both Claude and OpenAI
 take, by their documents of 2026-12-22. The [guide](guide.md#strict-schemas) lists
 what it keeps, says in a description and refuses. **It has not been sent to either
-API.** Step 4 should start there. What was decided:
+API**, see step 4. What was decided:
 
 - **One form for both.** It takes the narrower rule each time. A second form for
   OpenAI alone would allow recursion and numeric bounds. A second one for Claude
@@ -99,9 +99,8 @@ API.** Step 4 should start there. What was decided:
   what the default is. `null` does not stand for the default: it would mean something
   else for an optional member, and `decode` would need a rule of its own.
 - **A default argument is refused** unless the parameter is a `std::optional`, because
-  reflection cannot read its value and so the model could not be told of it. Tools
-  written for the standard form often have one, so watch in step 4 whether this gets
-  in the way. The other choice is to require the argument and say nothing.
+  reflection cannot read its value and so the model could not be told of it. The other
+  choice was to require the argument and say nothing. Step 4 confirmed the rule.
 - **Refused rather than approximated:** maps, `extra`, raw `Json`, recursion, tuples,
   patches, a root that is not an object. An array of key and value objects would
   express a map, but `decode` would then have to read a second shape of the same type.
@@ -120,39 +119,102 @@ Property order: every member is `required`, so OpenAI and the structured outputs
 recent Claude models keep the declared order, by the same documents. The members of a
 strict tool input may come from Claude in any order.
 
-### 4. Build something real on it
+### 4. Build something real on it: done
 
-Write a small MCP server over stdio, or an agent loop against a live API, as its
-own project. The current example has no network and no model, so it cannot show
-where a real host gets stuck. Keep notes on every rough edge. Those notes become
-the backlog.
+[`apps/docs-server`](../apps/docs-server/README.md) is an MCP server over stdio that
+lets a model search and read a folder of Markdown files. It is a project of its own
+that uses only the public headers, and the official Python client has run against it in
+MCP 2025-11-25 and 2026-07-28. What was decided:
 
-One edge is already known. MCP 2025-11-25 allows only an object at the root of
-`outputSchema`, and a tool that returns `int` or `std::string` publishes a scalar
-schema. [SEP-2106](https://modelcontextprotocol.io/seps/2106) lifts the
-restriction in later versions. Decide whether to wrap scalars once the server
-exists.
+- **Scalars are not wrapped, by the library or by the host.** MCP 2026-07-28 takes any
+  JSON value as a structured result. For 2025-11-25, which wants an object, the server
+  leaves the output schema out and sends the value as JSON text, which is what the model
+  reads. A host could not wrap safely anyway: a recursive schema refers to itself as
+  `"$ref":"#"`, and in a wrapper that is the wrong object.
+- **A string result goes out as text alone.** As structured content too, the model could
+  get it twice, the second time with every line end escaped.
+- **Refusing default arguments in strict mode is the right rule.** Every first draft of a
+  tool had one and was refused, and the form that the message asks for, a struct with
+  initializers, was better in the standard schema too. See the first item below.
+- **CI builds the server and runs its tests** in the `package` job, as a second consumer.
+  The run with the official client stays a script to start by hand, because it needs a
+  network and nearly 30 packages. Run it before and after step 5.
+- **It is not an agent loop, so no strict schema has been sent to a provider yet.** The
+  first project that uses strict mode should begin with that: one tool and one structured
+  output with everything a strict schema may contain, such as a `pattern`, each `format`,
+  a `title`, an `anyOf` and an empty argument object.
 
-If it is an agent loop, first send each provider a strict tool and a structured
-output that use everything a strict schema may contain: a `pattern`, each `format`, a
-`title`, an `anyOf`, an empty argument object. Step 3 rests on their documents alone.
+The server has 376 lines of protocol, 285 of tools and 274 that read Markdown, without
+comments and blank lines. Its `tools/list` is 3.9 KB. A first build takes 10 seconds on
+four cores.
+
+**What got in the way**, the most useful to fix first. Those marked (5) change the
+public API or a published schema, so they belong in step 5.
+
+1. **Default arguments make a schema that nobody would write.** (5)
+   `read(document, section = "", from_line = 1, max_lines = 200)` publishes no default,
+   and `dependentRequired` tells a model that wants 20 lines to supply a section and a
+   first line as well. It compiles without a word, and only reading the schema showed
+   it. Consider refusing a second default argument in every mode, with the message that
+   strict mode has.
+2. **No spelling keeps the order of an embedded `Json` and drops its whitespace.** (5)
+   Every message goes through `encode_verbatim`, because plain `encode` would sort the
+   schemas. That also copies line ends, and in a protocol with one message a line, a tool
+   that returns indented `Json` breaks the connection. The server runs `compact_json`
+   over each finished message.
+3. **An absent `title` is an empty string, and an absent output schema is an optional.**
+   (5) So a host converts the first one. The obvious conditional expression, assigned to
+   an optional `string_view`, compiled without a warning and published ten NUL bytes. Make
+   `BoundTool::title` an optional.
+4. **An output schema does not promise a member that has an initializer.** (5) `encode`
+   writes it, but the schema leaves it out of `required` and gives it a default, while
+   GCC's `-Wmissing-field-initializers` pushes the same struct towards initializers. An
+   output schema could require every member that is always written.
+5. **After a call, the host works out again what the library knew.** (5) It looks the tool
+   up a second time to see its output schema, parses that schema to learn whether the
+   result is an object or a string, and decodes the string that was just encoded. A
+   result that says what kind of value it is would replace all three.
+6. **Exceptions pass through `invoke`.** (5) The guide, the example and now the server
+   have the same `try` block. Consider catching by default, with a stage of its own and
+   an empty `model_message`.
+7. **"May be left out, but not null" cannot be said.** A `std::optional` always takes
+   null. So `"id":null` looks like a JSON-RPC notification until the host searches the
+   message for the key, and each optional argument publishes an `anyOf` with a null that
+   no caller needs.
+8. **`invoke` takes no `JsonObject`.** (5) That is the natural type for the `arguments` of
+   a request. The server passes its `.text`.
+9. **The rule for failures is longer than it needs to be.** The guide names four stages to
+   check before a `model_message` goes out. Sending it whenever it is not empty was enough,
+   and only `unknown_tool` needed a branch, to become a protocol error.
+10. **A wrong enumerator is explained in C++ words:** "is not a declared enumerator; must
+    be one of: words, phrase". The second half is enough for a model.
+11. **"If left out" is wrong in strict mode**, where the model has to send null. One
+    description serves both forms if it says "Null for all documents". The guide should
+    say so.
+12. **`clang-format` tears annotations from what they annotate**, so the headers with the
+    tools and the messages switch it off. The guide could warn of it.
 
 ### 5. Shrink the public API before 1.0
+
+The items marked (5) above belong here as well. The server of step 4 is the test for
+each change: its host code should get shorter, and its client script should still pass.
 
 - **Encoding.** Seven names (`encode`, `encode_pretty`, `encode_verbatim`,
   `encode_checked`, `encode_verbatim_checked`, `encode_into`,
   `encode_verbatim_into`) could be `encode` and `encode_into` with
-  `EncodeOptions`.
+  `EncodeOptions`. The server used `encode_verbatim` and none of the others.
 - **Embedded `Json`.** By default `encode` sorts the keys of a `Json` it embeds.
   A host that puts a tool's `input_schema` in a struct and calls `encode` gets
   valid JSON with the properties back in alphabetical order, and nothing says so.
   The guide warns about it and `declaration_order_tests.cpp` pins it. Decide
   whether verbatim should be the default. The cost is that equal values with
   differently spelled `Json` would no longer encode to equal bytes. Whatever the
-  default, `encode_pretty` needs `EncodeOptions`: today it cannot keep the order.
+  default, `encode_pretty` needs `EncodeOptions`: today it cannot keep the order. The
+  server found a third form that a host wants: the order kept, the whitespace gone.
 - **Checked output.** `encode` does not check constraints unless asked. Decide
   whether that is the right default for a library about strictness.
-- **Tools.** `ToolSet::invoke` has six overloads. See whether fewer will do.
+- **Tools.** `ToolSet::invoke` has six overloads. See whether fewer will do. The
+  server used one, with the name and the arguments as text.
 - **Names.** The project is `schema-cpp`; the namespace, headers and original
   targets are `schemacpp`. Decide before 1.0 how long both spellings of the
   package and targets stay.
@@ -167,8 +229,11 @@ Cleanup worth doing when nearby work touches it, not as a project of its own:
   reflection code.
 - Split `tests/codec/codec_tests.cpp` (3,669 lines) by feature. Its longer version
   on the reverted `main` took 87 seconds and 1.9 GB to compile.
-- Split the guide into a short tutorial and a reference. It is one 2,600-line
+- Split the guide into a short tutorial and a reference. It is one 2,800-line
   page.
+- `clang-tidy` reports nothing in a header. `HeaderFilterRegex` wants a slash before
+  `include/` or `src/`, and `scripts/lint.sh` passes relative paths. With absolute ones,
+  one source file alone brings up 11 findings.
 - Prefer tests through the public API to tests that reach into `detail::`.
 
 ## What to protect
@@ -177,6 +242,9 @@ Cleanup worth doing when nearby work touches it, not as a project of its own:
 - Every decoding problem reported in one pass, with paths, and with a message
   that is safe to show a model kept apart from the host's.
 - The boundary between the C++23 JSON core and the reflected layer.
+- What let the server declare its messages as plain structs: `flatten` in a class
+  template, members that are references or views, results without any annotation, and
+  schemas that can be passed on as they are.
 - Tests that catch real bugs. In a trial with 34 bugs seeded into the reverted
   `main`, its suite caught 29. Of the five it missed, only two were seen to change
   a result: the fractional bound, which step 2 covered, and one in code that is
