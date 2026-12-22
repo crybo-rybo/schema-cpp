@@ -244,17 +244,22 @@ constexpr double nearest_double(const exact_decimal& value) {
   return number;
 }
 
-// std::from_chars is not constexpr, so constant evaluation follows std::to_chars'
-// rule: it writes a whole number exactly where that is no longer than its shortest
-// digits with an exponent, and the shortest digits otherwise.
+// Whether std::to_chars writes a whole number in full rather than as its shortest
+// digits with an exponent. The standard asks for the shorter text, and for the first
+// one if they are as long.
+constexpr bool is_written_in_full(const exact_decimal& shortest) {
+  return shortest.exponent >= 0 &&
+         shortest.exponent <= (shortest.digits.size() == 1 ? 4 : 5);
+}
+
+// std::from_chars is not constexpr, so this works out what it would read.
 constexpr double written_number_constant(const float value) {
   if (value < 0.0F) {
     return -written_number_constant(-value);
   }
   auto shortest = shortest_decimal(value);
   drop_trailing_zeros(shortest);
-  if (shortest.exponent >= 0 &&
-      shortest.exponent <= (shortest.digits.size() == 1 ? 4 : 5)) {
+  if (is_written_in_full(shortest)) {
     return value;
   }
   return nearest_double(shortest);
