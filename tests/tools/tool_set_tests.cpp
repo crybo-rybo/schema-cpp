@@ -474,11 +474,13 @@ TEST_CASE("tool catalog metadata travels with the binding and its descriptor") {
   const auto tools = schemacpp::bind<^^catalog_metadata>();
   REQUIRE(tools.size() == catalog.size());
   for (std::size_t i = 0; i < catalog.size(); ++i) {
-    CHECK(tools[i].title == catalog[i].title);
+    CHECK(tools[i].title.value_or("") == catalog[i].title);
     CHECK(tools[i].deprecated == catalog[i].deprecated);
     CHECK(tools[i].input_schema.text == catalog[i].input_schema);
     CHECK_FALSE(tools[i].input_schema.text.contains("Old counter"));
   }
   CHECK(tools[0].name == "count");
+  CHECK(tools[0].title == "Old counter");
+  CHECK_FALSE(tools[1].title);
   CHECK(tools[0].description == "Count something");
 }

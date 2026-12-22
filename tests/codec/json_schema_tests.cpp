@@ -193,12 +193,19 @@ TEST_CASE("a Json with a schema is still checked and spliced when it is encoded"
       .topic = "news",
   };
 
-  const auto canonical = schemacpp::encode(envelope);
+  const auto compact = schemacpp::encode(envelope);
+  REQUIRE(compact);
+  CHECK(compact->text ==
+        R"({"boxed":null,"items":[{"z":1,"a":2}],"pair":[1,[2]],"topic":"news"})");
+
+  const auto canonical =
+      schemacpp::encode(envelope, {.json = schemacpp::JsonSpelling::canonical});
   REQUIRE(canonical);
   CHECK(canonical->text ==
         R"({"boxed":null,"items":[{"a":2,"z":1}],"pair":[1,[2]],"topic":"news"})");
 
-  const auto verbatim = schemacpp::encode_verbatim(envelope);
+  const auto verbatim =
+      schemacpp::encode(envelope, {.json = schemacpp::JsonSpelling::verbatim});
   REQUIRE(verbatim);
   CHECK(verbatim->text ==
         R"({"boxed":null,"items":[{"z":1, "a":2}],"pair":[1,[ 2 ]],"topic":"news"})");

@@ -358,7 +358,6 @@ TEST_CASE("a map encodes with its keys in canonical order and decodes back") {
   REQUIRE(encoded);
   CHECK(encoded->text == R"({"by_player":{"amy":2,"zed":1}})");
   CHECK(decode_text<Scores>(encoded->text) == scores);
-  CHECK(schemacpp::encode_verbatim(scores)->text == encoded->text);
 }
 
 TEST_CASE("an empty map is the empty object") {
@@ -383,7 +382,6 @@ TEST_CASE("a map is written in canonical order however it iterates") {
     const auto encoded = schemacpp::encode(map);
     REQUIRE(encoded);
     CHECK(encoded->text == canonical);
-    CHECK(schemacpp::encode_verbatim(map)->text == canonical);
     // The order is the one the JSON core keeps and visits an object's keys in.
     CHECK(schemacpp::JsonView::parse(encoded->text)->to_json().text == canonical);
     const auto decoded = decode_text<Map>(canonical);
@@ -570,15 +568,14 @@ TEST_CASE("a map of Json holds each entry's source text, and writes it back") {
   CHECK(decoded->by_name.at("list").text == "[ 1, 2 ]");
   CHECK(decoded->by_name.at("object").text == R"({"b":1,"a":2.50})");
   CHECK(decoded->by_name.at("nothing").text == "null");
-  CHECK(schemacpp::encode_verbatim(*decoded)->text ==
-        R"({"by_name":{"list":[ 1, 2 ],"nothing":null,"object":{"b":1,"a":2.50}}})");
+  CHECK(
+      schemacpp::encode(*decoded, {.json = schemacpp::JsonSpelling::verbatim})->text ==
+      R"({"by_name":{"list":[ 1, 2 ],"nothing":null,"object":{"b":1,"a":2.50}}})");
   CHECK(schemacpp::encode(*decoded)->text ==
-        R"({"by_name":{"list":[1,2],"nothing":null,"object":{"a":2.5,"b":1}}})");
-
-  // encode() respells a payload and encode_verbatim() copies it, as for a member.
-  const Payloads spaced{.by_name = {{"raw", Json{.text = "[ 1.0 ]"}}}};
-  CHECK(schemacpp::encode(spaced)->text == R"({"by_name":{"raw":[1]}})");
-  CHECK(schemacpp::encode_verbatim(spaced)->text == R"({"by_name":{"raw":[ 1.0 ]}})");
+        R"({"by_name":{"list":[1,2],"nothing":null,"object":{"b":1,"a":2.50}}})");
+  CHECK(
+      schemacpp::encode(*decoded, {.json = schemacpp::JsonSpelling::canonical})->text ==
+      R"({"by_name":{"list":[1,2],"nothing":null,"object":{"a":2.5,"b":1}}})");
 
   const auto invalid =
       schemacpp::encode(Payloads{.by_name = {{"a b", Json{.text = "{"}}}});
@@ -617,7 +614,7 @@ TEST_CASE("a map key that is not UTF-8 fails encoding as such a string value doe
   CHECK(key.error().message == expected);
   CHECK(key.error().model_message.empty());
   CHECK(key.error().issues.empty());
-  const auto hashed = schemacpp::encode_verbatim(Hashed{{"\xC3", 1}});
+  const auto hashed = schemacpp::encode(Hashed{{"\xC3", 1}});
   REQUIRE_FALSE(hashed);
   CHECK(hashed.error().message == expected);
 }

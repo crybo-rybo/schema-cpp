@@ -362,9 +362,8 @@ TEST_CASE("titled enumerators encode, decode, and convert by JSON name unchanged
   REQUIRE_FALSE(bad);
   REQUIRE(bad.error().issues.size() == 2);
   CHECK(bad.error().issues[0].kind == IssueKind::unknown_enumerator);
-  CHECK(bad.error().model_message ==
-        "$.one is not a declared enumerator; must be one of: value1, value2\n"
-        "$.many[0] is not a declared enumerator; must be one of: value1, value2");
+  CHECK(bad.error().model_message == "$.one must be one of: value1, value2\n"
+                                     "$.many[0] must be one of: value1, value2");
 }
 
 TEST_CASE("titled enumerator schemas are valid JSON in canonical spelling") {

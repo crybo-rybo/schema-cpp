@@ -201,6 +201,7 @@ set(
   include/schemacpp/detail/strict.hpp
   include/schemacpp/detail/tools.hpp
   include/schemacpp/detail/validate.hpp
+  include/schemacpp/encode_options.hpp
   include/schemacpp/field_descriptor.hpp
   include/schemacpp/schemacpp.hpp
   include/schemacpp/tools.hpp

@@ -69,5 +69,5 @@ std::vector<schemacpp::BoundTool<>> bind_catalog_from_b() {
 
 schemacpp::Result<schemacpp::Json> catalog::write_id(const Id& id) {
   static_assert(schemacpp::schema_v<Id> == schemacpp::schema_v<IdText>);
-  return schemacpp::encode_checked(id);
+  return schemacpp::encode(id, {.validate = true});
 }

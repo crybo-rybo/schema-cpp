@@ -1,6 +1,7 @@
 // EXPECT: does not satisfy schemacpp::Encodable: Counter::value:
 #include <cstdint>
 #include <schemacpp/codec.hpp>
+#include <string>
 #include <variant>
 
 // Two integer types are both a JSON integer. Only an integer and a
@@ -9,6 +10,6 @@ struct Counter {
   std::variant<std::int16_t, std::int32_t> value;
 };
 
-schemacpp::Result<schemacpp::Json> encode_counter(const Counter& counter) {
-  return schemacpp::encode_verbatim(counter);
+schemacpp::Status append_counter(const Counter& counter, std::string& output) {
+  return schemacpp::encode_into(counter, output, {.validate = true});
 }

@@ -722,8 +722,6 @@ TEST_CASE("default_on_error does not change encoding or generated schemas") {
 
   CHECK(schemacpp::encode(b)->text == schemacpp::encode(a)->text);
   CHECK(schemacpp::encode(c)->text == schemacpp::encode(a)->text);
-  CHECK(schemacpp::encode_verbatim(b)->text == schemacpp::encode_verbatim(a)->text);
-  CHECK(schemacpp::encode_verbatim(c)->text == schemacpp::encode_verbatim(a)->text);
 }
 
 } // namespace

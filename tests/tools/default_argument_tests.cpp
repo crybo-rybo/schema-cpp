@@ -1,6 +1,7 @@
 // Default arguments on the parameters of a bound function. A parameter with one
 // is an optional member of the argument object, and a call whose input leaves
-// it out leaves the argument out too, so the function's own default applies.
+// it out leaves the argument out too, so the function's own default applies. Only
+// the last parameter may have one: tests/compile_fail/two_default_arguments.cpp.
 
 #include <catch2/catch_test_macros.hpp>
 #include <concepts>
@@ -31,18 +32,10 @@ namespace sums {
 
 [[= schemacpp::tool{"Add"}]] inline int add(int a, int b = 3) { return a + b; }
 
-// Several trailing defaults: a call may end after any of them.
-[[= schemacpp::tool{"Join words"}]] inline std::string join(std::string first,
-                                                            std::string second = "b",
-                                                            std::string third = "c",
-                                                            std::string fourth = "d") {
-  return first + second + third + fourth;
-}
-
-// Every parameter has a default, so the input may be `{}`.
+// The only parameter has a default, so the input may be `{}`.
 [[= schemacpp::tool{"Count from a start"}]] inline std::int32_t
-    count(std::int32_t start = 10, std::int32_t step = 1) {
-  return start + step;
+    count(std::int32_t start = 10) {
+  return start + 1;
 }
 
 // A default that is not null, on an optional: `null` and a missing member are
@@ -65,29 +58,24 @@ namespace sums {
 }
 
 // A defaulted parameter is annotated as any other, and is taken as any other:
-// by const reference, by rvalue reference, or as an aggregate.
-[[= schemacpp::tool{"Pad a line"}]] inline std::string
-    pad(const std::string& line,
+// by const reference, or by rvalue reference as an aggregate.
+[[= schemacpp::tool{"Pad a word"}]] inline std::string
+    pad(const std::string& word,
         [[= schemacpp::description{"What to pad with"}]]
-            [[= schemacpp::length{.min = 1, .max = 1}]] const std::string& fill = "*",
-        [[= schemacpp::name{"margin"}]] Margin&& edge = Margin{},
-        [[= schemacpp::range{.min = 0, .max = 4}]] std::int32_t repeat = 1) {
-  std::string padding{};
-  for (std::int32_t index = 0; index < edge.width * repeat; ++index) {
-    padding += fill;
-  }
-  return padding + line + padding;
+            [[= schemacpp::length{.min = 1, .max = 1}]] const std::string& fill = "*") {
+  return fill + word + fill;
 }
 
-// The values after a context are defaulted as any others.
+[[= schemacpp::tool{"Indent a word"}]] inline std::string
+    indent(std::string word,
+           [[= schemacpp::name{"margin"}]] Margin&& edge = Margin{.width = 1}) {
+  return std::string(static_cast<std::size_t>(edge.width), ' ') + word;
+}
+
+// The value after a context is defaulted as any other.
 [[= schemacpp::tool{"Greet the caller"}]] inline std::string
-    greet(const Session& session, std::string greeting = "hello",
-          std::int32_t times = 1) {
-  std::string text{};
-  for (std::int32_t index = 0; index < times; ++index) {
-    text += greeting + " " + session.user + ";";
-  }
-  return text;
+    greet(const Session& session, std::string greeting = "hello") {
+  return greeting + " " + session.user;
 }
 
 // The default is on a later declaration than the one that makes it a tool.
@@ -110,9 +98,8 @@ inline std::int32_t scale(std::int32_t value, std::int32_t factor) {
 // A function that is no tool, bound by hand with arguments_t and apply().
 namespace ledger {
 
-inline std::int32_t total(std::int32_t amount, std::int32_t tax = 5,
-                          std::optional<std::int32_t> tip = std::nullopt) {
-  return amount + tax + tip.value_or(0);
+inline std::int32_t total(std::int32_t amount, std::optional<std::int32_t> tip = 5) {
+  return amount + tip.value_or(0);
 }
 
 inline std::int32_t balance = 0;
@@ -138,9 +125,15 @@ namespace catalog {
 } // namespace catalog
 
 namespace clocks {
-[[= schemacpp::tool{"Format a time"}]] inline std::string
-    format(std::int64_t seconds, std::string zone = "UTC", bool with_date = false) {
-  return std::to_string(seconds) + " " + zone + (with_date ? " with date" : "");
+struct Format {
+  std::int64_t seconds;
+  std::string zone{"UTC"};
+  bool with_date{};
+};
+
+[[= schemacpp::tool{"Format a time"}]] inline std::string format(Format time) {
+  return std::to_string(time.seconds) + " " + time.zone +
+         (time.with_date ? " with date" : "");
 }
 } // namespace clocks
 
@@ -195,59 +188,14 @@ TEST_CASE("a parameter with a default argument is optional and keeps its default
         "$.a is a required member");
 }
 
-TEST_CASE("a call ends after any of several trailing defaults") {
-  const auto tools = schemacpp::bind<^^sums::join>();
-  REQUIRE(tools.size() == 1);
-  const auto& join = tools[0].invoke;
-  CHECK(tools[0].input_schema.text ==
-        R"({"additionalProperties":false,)"
-        R"("dependentRequired":{"fourth":["third"],"third":["second"]},)"
-        R"("properties":{)"
-        R"("first":{"type":"string"},)"
-        R"("second":{"type":"string"},"third":{"type":"string"},)"
-        R"("fourth":{"type":"string"}},)"
-        R"("required":["first"],"type":"object"})");
-  CHECK(join(json(R"({"first":"1"})"))->text == R"("1bcd")");
-  CHECK(join(json(R"({"first":"1","second":"2"})"))->text == R"("12cd")");
-  CHECK(join(json(R"({"first":"1","second":"2","third":"3"})"))->text == R"("123d")");
-  CHECK(join(json(R"({"first":"1","second":"2","third":"3","fourth":"4"})"))->text ==
-        R"("1234")");
-}
-
-TEST_CASE("a later default cannot be given without the ones before it") {
-  const auto tools = schemacpp::bind<^^sums::join>();
-  const auto& join = tools[0].invoke;
-
-  const auto skipped = join(json(R"({"first":"1","third":"3"})"));
-  CHECK(model_message(skipped) == "$.second is required when \"third\" is given");
-  REQUIRE(skipped.error().issues.size() == 1);
-  CHECK(skipped.error().issues[0].kind == schemacpp::IssueKind::missing_member);
-  CHECK(schemacpp::json_path(skipped.error().issues[0].path) == "$.second");
-
-  // Each member left out before one that is given is its own issue, in
-  // declaration order, among the other issues of the input.
-  CHECK(model_message(join(json(R"({"first":1,"fourth":"4"})"))) ==
-        "$.first must be a string\n"
-        "$.second is required when \"fourth\" is given\n"
-        "$.third is required when \"fourth\" is given");
-  CHECK(model_message(join(json(R"({"first":"1","second":"2","fourth":"4"})"))) ==
-        "$.third is required when \"fourth\" is given");
-}
-
-TEST_CASE("a function whose every parameter has a default takes an empty object") {
+TEST_CASE("a function whose only parameter has a default takes an empty object") {
   const auto tools = schemacpp::bind<^^sums::count>();
   REQUIRE(tools.size() == 1);
-  CHECK(tools[0].input_schema.text == R"({"additionalProperties":false,)"
-                                      R"("dependentRequired":{"step":["start"]},)"
-                                      R"("properties":{"start":)" +
-                                          std::string{int32_schema} + R"(,"step":)" +
-                                          std::string{int32_schema} +
-                                          R"(},"required":[],"type":"object"})");
+  CHECK(tools[0].input_schema.text ==
+        R"({"additionalProperties":false,"properties":{"start":)" +
+            std::string{int32_schema} + R"(},"required":[],"type":"object"})");
   CHECK(tools[0].invoke(json("{}"))->text == "11");
   CHECK(tools[0].invoke(json(R"({"start":1})"))->text == "2");
-  CHECK(tools[0].invoke(json(R"({"start":1,"step":4})"))->text == "5");
-  CHECK(model_message(tools[0].invoke(json(R"({"step":4})"))) ==
-        "$.start is required when \"step\" is given");
 }
 
 TEST_CASE("a defaulted optional may be left out and may be null") {
@@ -279,50 +227,44 @@ TEST_CASE("a defaulted optional may be left out and may be null") {
 }
 
 TEST_CASE("a defaulted parameter keeps its annotations and its passing convention") {
-  const auto tools = schemacpp::bind<^^sums::pad>();
-  REQUIRE(tools.size() == 1);
-  const auto& pad = tools[0].invoke;
+  const auto pad = schemacpp::bind<^^sums::pad>();
+  REQUIRE(pad.size() == 1);
   CHECK(
-      tools[0].input_schema.text ==
-      R"({"additionalProperties":false,)"
-      R"("dependentRequired":{"margin":["fill"],"repeat":["margin"]},)"
-      R"("properties":{)"
-      R"("line":{"type":"string"},)"
-      R"("fill":{"description":"What to pad with","maxLength":1,"minLength":1,"type":"string"},)"
-      R"("margin":{"additionalProperties":false,"properties":{"width":{"default":2,"type":"integer"}},"required":[],"type":"object"},)"
-      R"("repeat":{"maximum":4,"minimum":0,"type":"integer"}},)"
-      R"("required":["line"],"type":"object"})");
-  CHECK(pad(json(R"({"line":"x"})"))->text == R"("**x**")");
-  CHECK(pad(json(R"({"line":"x","fill":"-"})"))->text == R"("--x--")");
-  CHECK(pad(json(R"({"line":"x","fill":"-","margin":{"width":1}})"))->text ==
-        R"("-x-")");
-  CHECK(pad(json(R"({"line":"x","fill":"-","margin":{},"repeat":2})"))->text ==
-        R"("----x----")");
-
+      pad[0].input_schema.text ==
+      R"({"additionalProperties":false,"properties":{)"
+      R"("word":{"type":"string"},)"
+      R"("fill":{"description":"What to pad with","maxLength":1,"minLength":1,"type":"string"}},)"
+      R"("required":["word"],"type":"object"})");
+  CHECK(pad[0].invoke(json(R"({"word":"x"})"))->text == R"("*x*")");
+  CHECK(pad[0].invoke(json(R"({"word":"x","fill":"-"})"))->text == R"("-x-")");
   // A value that is given is held to the parameter's constraints.
+  CHECK(model_message(pad[0].invoke(json(R"({"word":"x","fill":"--"})"))) ==
+        "$.fill must have at most 1 character");
+
+  const auto indent = schemacpp::bind<^^sums::indent>();
+  REQUIRE(indent.size() == 1);
   CHECK(
-      model_message(pad(json(R"({"line":"x","fill":"--","margin":{},"repeat":9})"))) ==
-      "$.fill must have at most 1 character\n$.repeat must be at most 4");
-  CHECK(model_message(pad(json(R"({"line":"x","fill":"-","margin":null})"))) ==
+      indent[0].input_schema.text ==
+      R"({"additionalProperties":false,"properties":{)"
+      R"("word":{"type":"string"},)"
+      R"("margin":{"additionalProperties":false,"properties":{"width":{"default":2,"type":"integer"}},"required":[],"type":"object"}},)"
+      R"("required":["word"],"type":"object"})");
+  // Left out, the argument is the function's default. Given, its members have theirs.
+  CHECK(indent[0].invoke(json(R"({"word":"x"})"))->text == R"(" x")");
+  CHECK(indent[0].invoke(json(R"({"word":"x","margin":{}})"))->text == R"("  x")");
+  CHECK(model_message(indent[0].invoke(json(R"({"word":"x","margin":null})"))) ==
         "$.margin must be an object");
 }
 
-TEST_CASE("values after a context parameter keep their defaults") {
+TEST_CASE("the value after a context parameter keeps its default") {
   const auto tools = schemacpp::bind<^^sums::greet, Session>();
   REQUIRE(tools.size() == 1);
-  CHECK(tools[0].input_schema.text == R"({"additionalProperties":false,)"
-                                      R"("dependentRequired":{"times":["greeting"]},)"
-                                      R"("properties":{"greeting":{"type":"string"},)"
-                                      R"("times":)" +
-                                          std::string{int32_schema} +
-                                          R"(},"required":[],"type":"object"})");
+  CHECK(tools[0].input_schema.text ==
+        R"({"additionalProperties":false,"properties":{"greeting":{"type":"string"}},)"
+        R"("required":[],"type":"object"})");
   const Session session{.user = "ada"};
-  CHECK(tools[0].invoke(session, json("{}"))->text == R"("hello ada;")");
-  CHECK(tools[0].invoke(session, json(R"({"greeting":"hi"})"))->text == R"("hi ada;")");
-  CHECK(tools[0].invoke(session, json(R"({"greeting":"hi","times":2})"))->text ==
-        R"("hi ada;hi ada;")");
-  CHECK(model_message(tools[0].invoke(session, json(R"({"times":2})"))) ==
-        "$.greeting is required when \"times\" is given");
+  CHECK(tools[0].invoke(session, json("{}"))->text == R"("hello ada")");
+  CHECK(tools[0].invoke(session, json(R"({"greeting":"hi"})"))->text == R"("hi ada")");
 }
 
 TEST_CASE("a toolbox member function keeps its default arguments") {
@@ -376,16 +318,15 @@ TEST_CASE("describe() agrees with bind() about default arguments") {
 }
 
 TEST_CASE("the argument object holds a defaulted argument as an optional") {
+  static_assert(
+      std::same_as<decltype(schemacpp::arguments_t<^^ledger::deposit>::amount),
+                   std::optional<std::int32_t>>);
   using Arguments = schemacpp::arguments_t<^^ledger::total>;
   static_assert(std::same_as<decltype(Arguments::amount), std::int32_t>);
-  static_assert(std::same_as<decltype(Arguments::tax), std::optional<std::int32_t>>);
   static_assert(std::same_as<decltype(Arguments::tip),
                              std::optional<std::optional<std::int32_t>>>);
   static constexpr std::string_view schema = schemacpp::input_schema_v<Arguments>;
-  CHECK(schema == R"({"additionalProperties":false,)"
-                  R"("dependentRequired":{"tip":["tax"]},)"
-                  R"("properties":{"amount":)" +
-                      std::string{int32_schema} + R"(,"tax":)" +
+  CHECK(schema == R"({"additionalProperties":false,"properties":{"amount":)" +
                       std::string{int32_schema} + R"(,"tip":{"anyOf":[)" +
                       std::string{int32_schema} +
                       R"(,{"type":"null"}]}},"required":["amount"],"type":"object"})");
@@ -393,32 +334,24 @@ TEST_CASE("the argument object holds a defaulted argument as an optional") {
   // Decoding engages exactly the members the input gives.
   auto none = schemacpp::decode<Arguments>(R"({"amount":100})");
   REQUIRE(none.has_value());
-  CHECK_FALSE(none->tax.has_value());
   CHECK_FALSE(none->tip.has_value());
   CHECK(schemacpp::apply<^^ledger::total>(std::move(*none)) == 105);
 
-  auto null_tip = schemacpp::decode<Arguments>(R"({"amount":100,"tax":0,"tip":null})");
+  auto null_tip = schemacpp::decode<Arguments>(R"({"amount":100,"tip":null})");
   REQUIRE(null_tip.has_value());
-  CHECK(null_tip->tax == 0);
   REQUIRE(null_tip->tip.has_value());
   CHECK_FALSE(null_tip->tip->has_value());
   // Encoding writes what was given, and leaves out what was left out.
-  CHECK(schemacpp::encode(*null_tip)->text == R"({"amount":100,"tax":0,"tip":null})");
+  CHECK(schemacpp::encode(*null_tip)->text == R"({"amount":100,"tip":null})");
   CHECK(schemacpp::apply<^^ledger::total>(std::move(*null_tip)) == 100);
 
   // An object built by hand leaves an argument out by leaving it disengaged.
   Arguments by_hand{};
   by_hand.amount = 1;
   CHECK(schemacpp::encode(by_hand)->text == R"({"amount":1})");
-  by_hand.tax = 2;
-  CHECK(schemacpp::encode(by_hand)->text == R"({"amount":1,"tax":2})");
-  CHECK(schemacpp::apply<^^ledger::total>(Arguments{by_hand}) == 3);
-  by_hand.tip = 3;
   CHECK(schemacpp::apply<^^ledger::total>(Arguments{by_hand}) == 6);
-
-  const auto skipped = schemacpp::decode<Arguments>(R"({"amount":100,"tip":7})");
-  REQUIRE_FALSE(skipped.has_value());
-  CHECK(skipped.error().model_message == "$.tax is required when \"tip\" is given");
+  by_hand.tip = 3;
+  CHECK(schemacpp::apply<^^ledger::total>(Arguments{by_hand}) == 4);
 }
 
 TEST_CASE("apply() returns what the function returns, with or without a default") {
@@ -453,7 +386,6 @@ TEST_CASE("the guide's parameter examples say what the code does") {
   REQUIRE(clocks.size() == 1);
   const auto& format = clocks[0].invoke;
   CHECK(format(json(R"({"seconds":0})"))->text == R"("0 UTC")");
-  CHECK(format(json(R"({"seconds":0,"zone":"CET"})"))->text == R"("0 CET")");
-  CHECK(model_message(format(json(R"({"seconds":0,"with_date":true})"))) ==
-        "$.zone is required when \"with_date\" is given");
+  CHECK(format(json(R"({"seconds":0,"with_date":true})"))->text ==
+        R"("0 UTC with date")");
 }

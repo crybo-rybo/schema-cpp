@@ -1,6 +1,6 @@
 // Calling tools with plain JSON text (std::string_view, string literals,
-// std::string) and binding tools with DecodeOptions for callers that stringify
-// scalars or nested JSON values.
+// std::string) or the JsonObject of a request, and binding tools with DecodeOptions for
+// callers that stringify scalars or nested JSON values.
 
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
@@ -67,6 +67,7 @@ private:
 
 using schemacpp::DecodeOptions;
 using schemacpp::Json;
+using schemacpp::JsonObject;
 using schemacpp::JsonView;
 using schemacpp::Result;
 
@@ -96,6 +97,14 @@ static_assert(invocable_by_name<const schemacpp::ToolSet<Session>, const Session
                                 std::string_view>);
 static_assert(!invocable_by_name<const schemacpp::ToolSet<Session>, std::string_view>);
 
+// The arguments of a request are an object, so a JsonObject will do and an array will
+// not.
+static_assert(invocable_by_name<const schemacpp::ToolSet<>, JsonObject>);
+static_assert(invocable_by_name<const schemacpp::ToolSet<Session>, const Session&,
+                                const JsonObject&>);
+static_assert(!invocable_by_name<const schemacpp::ToolSet<>, schemacpp::JsonArray>);
+static_assert(!invocable_by_name<const schemacpp::ToolSet<>, int>);
+
 TEST_CASE("tools and tool sets accept plain string_view JSON text directly") {
   auto set = schemacpp::ToolSet<>::make(schemacpp::bind<^^weather_tools>());
   REQUIRE(set);
@@ -103,6 +112,12 @@ TEST_CASE("tools and tool sets accept plain string_view JSON text directly") {
   const auto literal_call = set->invoke("forecast", R"({"city":"Oslo","days":3})");
   REQUIRE(literal_call);
   CHECK(literal_call->text == R"("Oslo:3:C")");
+
+  // The member that a host decodes the arguments of a request into.
+  const JsonObject member{.text = R"({ "city": "Rome", "days": 1 })"};
+  const auto object_call = set->invoke("forecast", member);
+  REQUIRE(object_call);
+  CHECK(object_call->text == R"("Rome:1:C")");
 
   const std::string owned{R"({"city":"Lima","days":2,"metric":false})"};
   const auto* forecast = set->find("forecast");
@@ -145,6 +160,8 @@ TEST_CASE("contextual tools and custom handlers accept string_view") {
   REQUIRE(raw_reply);
   CHECK(raw_reply->text == "true");
   CHECK(seen == "not json at all");
+  REQUIRE(raw_handler(JsonObject{.text = R"({ "a": 1 })"}));
+  CHECK(seen == R"({ "a": 1 })");
 
   // A hand-written JsonView handler receives the parsed view from string_view.
   const schemacpp::ToolFunction<> view_handler =

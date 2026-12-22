@@ -708,7 +708,14 @@ TEST_CASE("a tool takes a variant on another key as a parameter and returns one"
 
   CHECK(tools[1].name == "replace");
   REQUIRE(tools[1].output_schema.has_value());
-  CHECK(tools[1].output_schema->text == schemacpp::schema_v<Resource>);
+  // `attempts` has an initializer, and a result always has it.
+  CHECK(tools[1].output_schema->text ==
+        R"({"anyOf":[{"additionalProperties":false,"properties":{)"
+        R"("kind":{"enum":["Pod"],"type":"string"},"name":{"type":"string"},)"
+        R"("type":{"type":"string"}},"required":["kind","name","type"],)"
+        R"("type":"object"},{"additionalProperties":false,"properties":{)"
+        R"("kind":{"enum":["Job"],"type":"string"},"attempts":{"type":"integer"}},)"
+        R"("required":["kind","attempts"],"type":"object"}]})");
   const auto job =
       tools[1].invoke(Json{.text = R"({"resource":{"attempts":1,"kind":"Job"}})"});
   REQUIRE(job);

@@ -95,9 +95,9 @@ template <typename Type>
   return check_spelling(view, here);
 }
 
-template <typename Integer>
-consteval std::string_view integer_limit_reason(const bool lower) {
-  const auto limit = type_limit(^^Integer, lower);
+consteval std::string_view integer_limit_reason(const std::meta::info type,
+                                                const bool lower) {
+  const auto limit = type_limit(type, lower);
   return static_string(keyword_rule(limit.key, limit.value));
 }
 
@@ -106,10 +106,10 @@ template <typename Integer>
                                                   const decode_cursor& here) {
   const auto narrow = [&here](const auto value) -> decode_result<Integer> {
     if (std::cmp_less(value, std::numeric_limits<Integer>::min())) {
-      return here.fail(IssueKind::out_of_range, integer_limit_reason<Integer>(true));
+      return here.fail(IssueKind::out_of_range, integer_limit_reason(^^Integer, true));
     }
     if (std::cmp_greater(value, std::numeric_limits<Integer>::max())) {
-      return here.fail(IssueKind::out_of_range, integer_limit_reason<Integer>(false));
+      return here.fail(IssueKind::out_of_range, integer_limit_reason(^^Integer, false));
     }
     return static_cast<Integer>(value);
   };
@@ -180,7 +180,7 @@ template <typename Enum>
     return *value;
   }
   return here.fail(IssueKind::unknown_enumerator,
-                   std::string{"is not a declared enumerator; must be one of: "} +
+                   std::string{"must be one of: "} +
                        std::string{enumerator_names(^^Enum)});
 }
 
@@ -398,6 +398,28 @@ template <typename Type, bool Tagged>
   return keys;
 }
 
+// Where a member's range sets an end that its integer type has as well, a number
+// outside both has to meet the range, so that is the end to report.
+struct narrower_end {
+  std::string_view type_reason{};
+  std::string_view range_reason{};
+};
+
+consteval std::array<narrower_end, 2> narrower_ends_of(const std::meta::info member) {
+  if (member != std::meta::info{} &&
+      kind_of(constrained_type(member)) == value_kind::integer) {
+    const auto type = constrained_type(member);
+    for (const auto annotation : std::meta::annotations_of(member)) {
+      if (annotation_matches(annotation, ^^range)) {
+        const auto ends = checked_range_of(annotation, type);
+        return {{{integer_limit_reason(type, true), ends.lower.reason},
+                 {integer_limit_reason(type, false), ends.upper.reason}}};
+      }
+    }
+  }
+  return {};
+}
+
 // Bound work on untrusted maps and arrays before allocating storage or reading
 // any values, so that no element or adapter conversion runs past a maximum.
 // The regular member check still enforces both bounds on the decoded value.
@@ -415,7 +437,22 @@ template <std::meta::info Member, typename Value>
       }
     }
   }
-  return read_value<Value>(view, here);
+  constexpr auto ends = narrower_ends_of(Member);
+  if constexpr (ends[0].range_reason.empty() && ends[1].range_reason.empty()) {
+    return read_value<Value>(view, here);
+  } else {
+    const auto reported = here.issue_count();
+    auto decoded = read_value<Value>(view, here);
+    if (!decoded && here.issue_count() > reported) {
+      for (const auto& [type_reason, range_reason] : ends) {
+        if (!range_reason.empty() && here.last_reason() == type_reason) {
+          here.last_reason() = range_reason;
+          break;
+        }
+      }
+    }
+    return decoded;
+  }
 }
 
 template <std::meta::info Member, typename Value, typename Target>
@@ -522,41 +559,6 @@ template <typename Root, std::meta::info Member, typename Owner>
                                    input ? input.spelling : field.key_view());
 }
 
-consteval bool is_declared_after(const std::meta::info later,
-                                 const std::meta::info member) {
-  const auto members = data_members_of(std::meta::parent_of(member));
-  return std::ranges::find(members, later) > std::ranges::find(members, member);
-}
-
-consteval std::string_view required_when_given(const std::string_view key) {
-  std::string reason{"is required when "};
-  append_json_string(reason, key);
-  reason += " is given";
-  return static_string(reason);
-}
-
-// Enforces that no defaulted parameter is omitted before a supplied later one.
-template <typename Root, std::meta::info Member>
-[[nodiscard]] bool leaves_out_the_rest(const field_values<Root>& found,
-                                       const decode_cursor& parent) {
-  if (found[field_position_v<Root, Member>]) {
-    return true;
-  }
-  template for (constexpr std::meta::info later : declared_members_v<Root>) {
-    if constexpr (is_defaulted_argument(later) && is_declared_after(later, Member)) {
-      if (found[field_position_v<Root, later>]) {
-        constexpr std::string_view key =
-            field_layouts_v<Root>[field_position_v<Root, Member>].key_view();
-        constexpr std::string_view reason = required_when_given(
-            field_layouts_v<Root>[field_position_v<Root, later>].key_view());
-        parent.member(key).report(IssueKind::missing_member, reason);
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
 // A class normalizer can change any field. Check the resulting members before
 // class validators. Members the input left out are checked like initializers,
 // so a trusted default stays trusted. This extra pass is opt-in and never
@@ -642,13 +644,6 @@ template <typename Type, bool Tagged>
   template for (constexpr std::meta::info member : declared_members_v<Type>) {
     if (here.stopped()) {
       return false;
-    }
-    // Only synthesized argument objects have defaulted parameters (and never flatten).
-    if constexpr (is_defaulted_argument(member)) {
-      if (!here.options().require_all_members &&
-          !leaves_out_the_rest<Type, member>(found, here)) {
-        valid = false;
-      }
     }
     if constexpr (is_flattened(member)) {
       if (!read_flattened<Type>(object.[:member:], found, here, keys.captured,

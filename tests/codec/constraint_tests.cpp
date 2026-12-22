@@ -372,6 +372,55 @@ TEST_CASE("integer ranges accept their bounds and reject the values past them") 
                                  "out_of_range $.at_least must be at most 4294967295"});
 }
 
+// The nearest value that the type holds need not be in the range, so an error that
+// named it would send a model from one refusal to the next.
+TEST_CASE("an integer outside both its type and its range is told of the range") {
+  struct[[= schemacpp::transparent]] Port {
+    [[= schemacpp::range{.min = 1024}]] std::uint16_t number{1024};
+  };
+  struct Query {
+    [[= schemacpp::range{.min = 1}]] std::size_t limit{1};
+    [[= schemacpp::range{.max = 50}]] std::int32_t count{};
+    [[= schemacpp::range{.exclusive_min = 0, .exclusive_max = 9}]] std::uint16_t digit{
+        1};
+    [[= schemacpp::range{.min = 5}]] std::optional<std::uint32_t> from{};
+    Port port{};
+    std::size_t bare{};
+  };
+  using Lines = std::vector<std::string>;
+  CHECK(
+      rejection<Query>(
+          R"({"limit":-1,"count":2147483648,"digit":-1,"from":-1,"port":-1,"bare":-1})") ==
+      Lines{"out_of_range $.limit must be at least 1",
+            "out_of_range $.count must be at most 50",
+            "out_of_range $.digit must be greater than 0",
+            "out_of_range $.from must be at least 5",
+            "out_of_range $.port must be at least 1024",
+            "out_of_range $.bare must be at least 0"});
+  // The range has no end on the other side, or a closer one.
+  CHECK(rejection<Query>(
+            R"({"count":-2147483649,"digit":65536,"from":4294967296,"port":65536})") ==
+        Lines{"out_of_range $.count must be at least -2147483648",
+              "out_of_range $.digit must be less than 9",
+              "out_of_range $.from must be at most 4294967295",
+              "out_of_range $.port must be at most 65535"});
+  CHECK(rejection<Query>(R"({"limit":0})") ==
+        Lines{"violated_constraint $.limit must be at least 1"});
+
+  // A full report has no issue for the limit, and the last one stays as it was.
+  struct Batch {
+    std::vector<std::size_t> sizes{};
+    [[= schemacpp::range{.min = 1}]] std::size_t limit{1};
+  };
+  std::string sizes{"-1"};
+  for (std::size_t index = 1; index < schemacpp::max_issues; ++index) {
+    sizes += ",-1";
+  }
+  const auto full = rejection<Batch>(R"({"sizes":[)" + sizes + R"(],"limit":-1})");
+  REQUIRE(full.size() == schemacpp::max_issues);
+  CHECK(full.back() == "out_of_range $.sizes[63] must be at least 0");
+}
+
 TEST_CASE("floating-point ranges compare the decoded value with the exact bound") {
   // The double next to a bound, towards `direction`, as a one-member object.
   const auto next_to = [](const std::string_view key, const double bound,
@@ -428,7 +477,7 @@ template <auto Member> bool accepts_float(const float value) {
   const auto text = schemacpp::encode(bounds).value().text;
   CAPTURE(text);
   const auto valid = schemacpp::validate(bounds);
-  const auto checked = schemacpp::encode_checked(bounds);
+  const auto checked = schemacpp::encode(bounds, {.validate = true});
   const auto decoded = schemacpp::decode<FloatBounds>(text);
   REQUIRE(checked.has_value() == valid.has_value());
   REQUIRE(decoded.has_value() == valid.has_value());
@@ -542,34 +591,29 @@ template <auto Member, typename Number>
 void check_multiples(const std::vector<Number>& values, const auto& expected) {
   std::size_t accepted = 0;
   std::size_t mismatches = 0;
-  std::size_t two_spellings = 0;
+  std::size_t written_in_full = 0;
   for (const Number value : values) {
     if (!std::isfinite(value)) {
       continue;
     }
     Multiples model{};
     model.*Member = value;
-    // Large numbers can have two spellings, which are not the same decimal.
     const auto text = schemacpp::encode(value).value().text;
-    const auto verbatim = schemacpp::encode_verbatim(value).value().text;
-    const bool wanted = std::invoke(expected, Written{text}) &&
-                        std::invoke(expected, Written{verbatim});
-    two_spellings += Written{text}.digits != Written{verbatim}.digits ? 1U : 0U;
+    const bool wanted = std::invoke(expected, Written{text});
+    // More digits than any shortest decimal has.
+    written_in_full += Written{text}.digits.size() > 17 ? 1U : 0U;
     accepted += wanted ? 1U : 0U;
-    if ((schemacpp::encode_checked(model).has_value() != wanted ||
+    if ((schemacpp::encode(model, {.validate = true}).has_value() != wanted ||
          decode_text<Multiples>(schemacpp::encode(model).value().text).has_value() !=
-             wanted ||
-         decode_text<Multiples>(schemacpp::encode_verbatim(model).value().text)
-                 .has_value() != wanted) &&
+             wanted) &&
         ++mismatches <= 5) {
-      UNSCOPED_INFO(text << " or " << verbatim
-                         << (wanted ? " is a multiple" : " is no multiple"));
+      UNSCOPED_INFO(text << (wanted ? " is a multiple" : " is no multiple"));
     }
   }
   CHECK(mismatches == 0);
   CHECK(accepted > values.size() / 20);
   CHECK(accepted < values.size() / 2);
-  CHECK((two_spellings > 0) == std::same_as<Number, double>);
+  CHECK((written_in_full > 0) == std::same_as<Number, double>);
 }
 
 TEST_CASE("a multiple is told from the decimal that is written") {
@@ -604,10 +648,11 @@ TEST_CASE("a multiple is not told from the double nearest to a decimal") {
   CHECK(rejection<Multiples>(R"({"wide_six":2.9E22})") == refused("wide_six"));
   CHECK(rejection<Multiples>(R"({"wide_six":29000000000000000000000})") ==
         refused("wide_six"));
-  CHECK_FALSE(schemacpp::encode_checked(Multiples{.six = 2.9e22F}));
-  CHECK_FALSE(schemacpp::encode_checked(Multiples{.wide_six = 2.9e22}));
+  constexpr schemacpp::EncodeOptions checked{.validate = true};
+  CHECK_FALSE(schemacpp::encode(Multiples{.six = 2.9e22F}, checked));
+  CHECK_FALSE(schemacpp::encode(Multiples{.wide_six = 2.9e22}, checked));
 
-  CHECK(schemacpp::encode_checked(Multiples{.six = 3e22F, .wide_six = 3e22}));
+  CHECK(schemacpp::encode(Multiples{.six = 3e22F, .wide_six = 3e22}, checked));
   CHECK(decode_text<Multiples>(
       R"({"six":3E22,"wide_six":30000000000000000000000.0,"step":0.750e2,"wide_step":-0E999})"));
   // This one is a multiple as it is spelled, and is written back as 2.9E22.
@@ -890,11 +935,10 @@ TEST_CASE("constraints check decoded input, not the program's own values") {
   CHECK(rejection<Counter>(R"({"count":0})") ==
         std::vector<std::string>{"violated_constraint $.count must be at least 1"});
 
-  // Encoding writes the program's values as they are, verbatim or canonical.
+  // Encoding writes the program's values as they are.
   constexpr std::string_view written =
       R"({"at_least":0,"at_most":0,"exclusive":0,"inclusive":1000,"mixed":0})";
   CHECK(schemacpp::encode(Ages{.inclusive = 1000})->text == written);
-  CHECK(schemacpp::encode_verbatim(Ages{.inclusive = 1000})->text == written);
 }
 
 // The wire names of constrained types are the codec's own.

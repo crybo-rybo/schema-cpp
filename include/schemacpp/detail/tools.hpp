@@ -697,6 +697,32 @@ member_annotation_problem(const annotation_set& annotations) {
   return {};
 }
 
+// What a default argument cannot be combined with.
+consteval std::string
+default_argument_problem(const std::vector<std::meta::info>& parameters,
+                         const std::size_t index, const annotation_set& annotations) {
+  if (!std::meta::has_default_argument(parameters[index])) {
+    return {};
+  }
+  if (annotations.has<^^default_on_error_t>()) {
+    return "carries schemacpp::default_on_error and has a default argument, which no "
+           "failed value can fall back to; take a struct whose members have "
+           "initializers, or a schemacpp::skip_null std::optional parameter without a "
+           "default argument";
+  }
+  if (annotations.has<^^skip_null_t>()) {
+    return "carries schemacpp::skip_null and has a default argument; each says what an "
+           "argument left out is, so keep the default argument alone";
+  }
+  // A schema has no plain words for a member that needs the one before it.
+  if (index != 0 && std::meta::has_default_argument(parameters[index - 1])) {
+    return "is the second with a default argument, and a call cannot give it without "
+           "the first; take a struct whose members have initializers, or make both "
+           "schemacpp::skip_null std::optional parameters without default arguments";
+  }
+  return {};
+}
+
 consteval std::string arguments_problem(const std::meta::info function,
                                         const std::meta::info context) {
   const auto values = value_parameters_of(function, context);
@@ -719,23 +745,13 @@ consteval std::string arguments_problem(const std::meta::info function,
     if (const auto reason = member_annotation_problem(annotations); !reason.empty()) {
       return "has " + label + ": " + reason;
     }
-    if (annotations.has<^^default_on_error_t>() &&
-        std::meta::has_default_argument(values[index])) {
-      return "has " + label +
-             ": carries schemacpp::default_on_error and has a default argument; "
-             "a default argument cannot be used independently of later arguments, "
-             "so use an argument struct or a schemacpp::skip_null std::optional "
-             "parameter";
+    if (const auto reason = default_argument_problem(values, index, annotations);
+        !reason.empty()) {
+      return "has " + label + ": " + reason;
     }
     const auto reason = parameter_value_problem(annotations);
     if (!reason.empty()) {
       return "has " + label + ": " + reason + unsupplied_note(values[index], context);
-    }
-    if (std::meta::has_default_argument(values[index]) &&
-        annotations.has<^^skip_null_t>()) {
-      return "has " + label +
-             ": carries schemacpp::skip_null and has a default argument; each says "
-             "what an argument left out is, so keep the default argument alone";
     }
   }
   if (auto reason = parameter_keys_problem(values, positions); !reason.empty()) {
@@ -1001,6 +1017,27 @@ consteval std::string_view toolbox_diagnostic() {
   return unsatisfied(display(^^Type), "Toolbox", toolbox_problem(^^Type, ^^Context));
 }
 
+// What a call may pass as the arguments: JSON text in any of its types, or a document
+// that the host has already parsed. Borrowed until the call returns.
+class tool_input {
+public:
+  template <std::convertible_to<std::string_view> Text>
+  tool_input(const Text& text) : text_{text} {}
+  tool_input(const Json& json) noexcept : text_{json.text} {}
+  tool_input(const JsonObject& json) noexcept : text_{json.text} {}
+  tool_input(const JsonView& view) noexcept : view_{&view} {}
+
+  /// The document, or null if there is only text.
+  [[nodiscard]] const JsonView* view() const noexcept { return view_; }
+  [[nodiscard]] std::string_view text() const noexcept {
+    return view_ != nullptr ? view_->source() : text_;
+  }
+
+private:
+  std::string_view text_{};
+  const JsonView* view_{};
+};
+
 // Typed bindings borrow nodes synchronously. Custom view handlers may retain a
 // JsonView, so their text calls always build a shared, owning document.
 template <typename... Leading> class tool_handler {
@@ -1051,38 +1088,10 @@ public:
   }
 
   [[nodiscard]] Result<Json> operator()(Leading... leading,
-                                        const JsonView& arguments) const {
-    if (const auto* typed = std::get_if<node_function>(&function_)) {
-      return (*typed)(leading..., json_node{arguments});
-    }
-    if (const auto* view = std::get_if<view_function>(&function_)) {
-      return (*view)(leading..., arguments);
-    }
-    return std::get<text_function>(function_)(
-        leading..., Json{.text = std::string{arguments.source()}});
-  }
-
-  // Templated on Text so braced `{"..."}` selects the Json overload unambiguously.
-  template <std::convertible_to<std::string_view> Text>
-  [[nodiscard]] Result<Json> operator()(Leading... leading,
-                                        const Text& arguments) const {
-    const std::string_view text{arguments};
+                                        const tool_input& arguments) const {
     if (const auto* raw = std::get_if<text_function>(&function_)) {
-      return (*raw)(leading..., Json{.text = std::string{text}});
+      return (*raw)(leading..., Json{.text = std::string{arguments.text()}});
     }
-    return call_text_on_view(leading..., text);
-  }
-
-  [[nodiscard]] Result<Json> operator()(Leading... leading, Json arguments) const {
-    if (const auto* raw = std::get_if<text_function>(&function_)) {
-      return (*raw)(leading..., std::move(arguments));
-    }
-    return call_text_on_view(leading..., std::string_view{arguments.text});
-  }
-
-private:
-  [[nodiscard]] Result<Json> call_text_on_view(Leading... leading,
-                                               const std::string_view arguments) const {
     const auto call = [&](const auto& handler, const auto& parsed) -> Result<Json> {
       if (!parsed) {
         return argument_failure(
@@ -1090,13 +1099,20 @@ private:
       }
       return handler(leading..., *parsed);
     };
+    const JsonView* const view = arguments.view();
     if (const auto* typed = std::get_if<node_function>(&function_)) {
+      if (view != nullptr) {
+        return (*typed)(leading..., json_node{*view});
+      }
       json_input input;
-      return call(*typed, input.parse(arguments));
+      return call(*typed, input.parse(arguments.text()));
     }
-    return call(std::get<view_function>(function_), json_node::parse(arguments));
+    const auto& custom = std::get<view_function>(function_);
+    return view != nullptr ? custom(leading..., *view)
+                           : call(custom, json_node::parse(arguments.text()));
   }
 
+private:
   std::variant<std::monostate, node_function, view_function, text_function> function_{};
 };
 

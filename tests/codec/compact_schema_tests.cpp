@@ -158,7 +158,7 @@ static_assert(schemacpp::schema_v<Repeated<ScopedLeaf>, compact> ==
     add(*target);
   }
   add(value);
-  const auto encoded = schemacpp::encode_verbatim(fields);
+  const auto encoded = schemacpp::encode(fields);
   REQUIRE(encoded);
   return encoded->text;
 }
@@ -205,6 +205,16 @@ TEST_CASE("compact schemas share repeated and recursive aggregates without chang
 namespace compact_schema {
 
 using Contacts = Repeated<Person>;
+// A result always has the age, so a schema for one requires it. As an input it may be
+// left out.
+constexpr std::string_view contacts_as_output =
+    R"({"$defs":{"0":{"additionalProperties":false,)"
+    R"("properties":{"name":{"minLength":1,"type":"string"},"age":{"type":"integer"}},)"
+    R"("required":["name","age"],"type":"object"}},)"
+    R"("additionalProperties":false,"properties":{)"
+    R"("first":{"$ref":"#/$defs/0","description":"A person","title":"Person"},)"
+    R"("second":{"$ref":"#/$defs/0","description":"A person","title":"Person"}},)"
+    R"("required":["first","second"],"type":"object"})";
 struct Badge {
   int age;
 };
@@ -232,10 +242,7 @@ namespace compact_schema::catalog {
 
 [[= schemacpp::tool{"Set the main contact"}]] inline schemacpp::Result<Contacts>
     update([[= schemacpp::description{"Main contact"}]] Person first, Person second,
-           Badge badge, bool use_badge = true, bool reverse = false) {
-  if (reverse) {
-    std::swap(first, second);
-  }
+           Badge badge, bool use_badge = true) {
   if (use_badge) {
     first.age = badge.age;
   }
@@ -256,13 +263,13 @@ TEST_CASE("compact tool schemas are self-contained and preserve parameter facts"
   static constexpr auto standard = schemacpp::describe<^^catalog, Session>();
   static constexpr auto described = schemacpp::describe<^^catalog, compact, Session>();
   static_assert(described[0].input_schema == schemacpp::input_schema_v<Args, compact>);
-  static_assert(described[0].output_schema == schemacpp::schema_v<Contacts, compact>);
+  static_assert(described[0].output_schema == contacts_as_output);
   static_assert(described[1].output_schema.empty());
   CHECK(described[0].input_schema.contains("Main contact"));
   CHECK(described[1].input_schema.contains("Guest"));
   CHECK_FALSE(described[0].input_schema.contains(R"("badge")"));
-  CHECK(described[0].input_schema.contains(
-      R"("dependentRequired":{"reverse":["use_badge"]})"));
+  // The argument with a default is not among them.
+  CHECK(described[0].input_schema.contains(R"("required":["first","second"])"));
 
   const auto tools = schemacpp::bind<^^catalog, compact, Session>();
   REQUIRE(tools.size() == described.size());
@@ -288,7 +295,7 @@ TEST_CASE("compact tool schemas are self-contained and preserve parameter facts"
         R"({"first":{"age":41,"name":"Ana"},"second":{"age":18,"name":"Bea"}})");
   for (const auto invalid :
        {R"({"first":{"name":""},"second":{"name":"Bea"}})",
-        R"({"first":{"name":"Ana"},"second":{"name":"Bea"},"reverse":true})"}) {
+        R"({"first":{"name":"Ana"},"second":{"name":"Bea"},"use_badge":null})"}) {
     const auto failed = tools[0].invoke(session, invalid);
     const auto expected = plain[0].invoke(session, invalid);
     REQUIRE_FALSE(failed);
@@ -302,7 +309,7 @@ TEST_CASE("compact toolbox and typed tools infer the same input and output") {
   static constexpr auto described = schemacpp::describe<Roster, compact>();
   static_assert(described[0].input_schema ==
                 schemacpp::input_schema_v<Contacts, compact>);
-  static_assert(described[0].output_schema == schemacpp::schema_v<Contacts, compact>);
+  static_assert(described[0].output_schema == contacts_as_output);
   static_assert(described[1].output_schema.empty());
   const auto tools = schemacpp::bind<compact>(std::make_shared<Roster>());
   REQUIRE(tools.size() == 2);

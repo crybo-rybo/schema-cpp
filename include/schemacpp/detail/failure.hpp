@@ -9,6 +9,7 @@
 #include <schemacpp/decode_options.hpp>
 #include <schemacpp/detail/json_text.hpp>
 #include <schemacpp/detail/json_value.hpp>
+#include <schemacpp/encode_options.hpp>
 #include <schemacpp/error.hpp>
 #include <schemacpp/json.hpp>
 #include <span>
@@ -35,16 +36,10 @@ struct encode_failure {
   bool whole{};
 };
 
-// Independent spelling policies for typed floats and embedded Json values.
-struct encode_spelling {
-  bool canonical_numbers{};
-  bool canonical_json{};
-};
-
 // Writers share one error record and return a boolean on the hot path.
 struct encode_sink {
   std::string& output;
-  encode_spelling spelling{};
+  JsonSpelling json{};
   std::optional<encode_failure> failure{};
 
   [[nodiscard]] bool fail(std::string reason, const bool whole = false) {
@@ -240,6 +235,15 @@ public:
     }
     report_->issues.push_back(Issue{
         .kind = IssueKind::failed_check, .path = path(), .reason = std::string{model}});
+  }
+
+  [[nodiscard]] std::size_t issue_count() const noexcept {
+    return report_->issues.size();
+  }
+
+  // For the caller of a read that has just reported an issue.
+  [[nodiscard]] std::string& last_reason() const noexcept {
+    return report_->issues.back().reason;
   }
 
   [[nodiscard]] std::unexpected<decode_failure>
@@ -453,15 +457,15 @@ decode_cursor::recover(const std::size_t first) const {
 
 // A handler can itself run a decoder or another tool. Its error still
 // belongs to the outer invocation stage, with its issues and host message
-// intact. Issues from a supplier or handler describe data the host chose, with
-// paths and keys the caller never sent, so they never reach the model. A
-// refusal built with fail() or tool_error() carries no issues and keeps its
-// model message.
+// intact. Issues and parse errors from a supplier or handler describe data the host
+// chose, with paths, keys and positions the caller never sent, so they never reach the
+// model. A refusal built with fail() or tool_error() has neither and keeps its model
+// message.
 [[nodiscard]] inline std::unexpected<Error> tool_failure(Error error,
                                                          ErrorStage stage) {
   error.stage = stage;
   if ((stage == ErrorStage::supplier || stage == ErrorStage::handler) &&
-      !error.issues.empty()) {
+      (!error.issues.empty() || error.json_error)) {
     error.model_message.clear();
   }
   return std::unexpected(std::move(error));

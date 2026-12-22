@@ -506,7 +506,7 @@ TEST_CASE("what encode writes satisfies the strict schema if every member is the
   Rules rules{};
   rules.query = "abcdef";
   rules.depth = 1;
-  const auto valid = schemacpp::encode_checked(rules);
+  const auto valid = schemacpp::encode(rules, {.validate = true});
   REQUIRE(valid);
   CHECK(satisfies(Parsed{valid->text}.root(), Parsed{strict_v<Rules>}.root()));
 }

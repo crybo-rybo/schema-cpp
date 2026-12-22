@@ -459,14 +459,13 @@ TEST_CASE("a view call decodes the document the host parsed, not a copy of it") 
   CHECK(reparsed->text == "200");
 }
 
-// A view is an overload beside text, so a call that spells a Json in braces
-// still names the text.
+// Braces around the text make the arguments, as they used to make a Json.
 TEST_CASE("arguments spelled in braces are text") {
   const auto set = schemacpp::ToolSet<>::make(schemacpp::bind<^^trail_tools>());
   REQUIRE(set);
   const auto* walk = set->find("walk");
   REQUIRE(walk != nullptr);
-  const auto direct = walk->invoke({.text = R"({"steps":1})"});
+  const auto direct = walk->invoke({R"({"steps":1})"});
   REQUIRE(direct);
   CHECK(direct->text == "2");
   const auto by_name = set->invoke("walk", {R"({"steps":2})"});

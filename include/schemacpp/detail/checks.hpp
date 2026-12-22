@@ -172,9 +172,9 @@ template <std::meta::info Constraint, typename Number, typename Source>
   return is_multiple(decimal_of(view.source()), multiple);
 }
 
-// A value is a multiple if the decimal written for it is one. From 2^53 up a double can
-// have two: encode writes in full only what is an integer of 64 bits, and
-// encode_verbatim writes larger ones in full too. A checked value must do for both.
+// A value is a multiple if the decimal written for it is one. From 2^53 up encode
+// writes the shortest digits, but in full where that is no longer and is an integer of
+// 64 bits.
 template <std::floating_point Number>
 [[nodiscard]] constexpr bool is_floating_multiple(const Number value,
                                                   const checked_multiple& multiple) {
@@ -194,14 +194,8 @@ template <std::floating_point Number>
   }
   auto shortest = shortest_digits(magnitude);
   drop_trailing_zeros(shortest);
-  if (is_written_in_full(shortest)) {
-    const bool is_integer = number >= -0x1p63 && number < 0x1p64;
-    if (!is_multiple(exact_decimal_of(magnitude), multiple)) {
-      return false;
-    }
-    if (is_integer) {
-      return true;
-    }
+  if (is_written_in_full(shortest) && number >= -0x1p63 && number < 0x1p64) {
+    return is_multiple(exact_decimal_of(magnitude), multiple);
   }
   return is_multiple(std::move(shortest), multiple);
 }

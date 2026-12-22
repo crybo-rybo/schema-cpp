@@ -4,6 +4,7 @@
 #include <array>
 #include <concepts>
 #include <cstddef>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <meta>
@@ -180,12 +181,6 @@ decltype(auto) call_on_object([[maybe_unused]] Object* object, Values&&... value
   }
 }
 
-consteval std::size_t required_argument_count(const std::meta::info arguments) {
-  const auto members = data_members_of(plain_type(arguments));
-  return static_cast<std::size_t>(std::ranges::find_if(members, is_defaulted_argument) -
-                                  members.begin());
-}
-
 template <std::meta::info Member, typename Args>
 [[nodiscard]] constexpr auto& held_argument(Args& arguments) noexcept {
   if constexpr (is_defaulted_argument(Member)) {
@@ -226,19 +221,19 @@ decltype(auto) call_with_leading(Object* object, [[maybe_unused]] Args& argument
   }(std::make_index_sequence<passed_parameter_count(Function, ^^Context, Count)>{});
 }
 
-// Stops at the first missing defaulted argument; later ones are rejected on decode.
-template <std::meta::info Function, typename Context, std::size_t Count,
-          typename Object, typename Args, typename... Supplied>
+// Leaves out the last argument if the input did. No other can have a default.
+template <std::meta::info Function, typename Context, typename Object, typename Args,
+          typename... Supplied>
 decltype(auto) call_with_given(Object* object, Args& arguments,
                                Supplied&&... supplied) {
   static constexpr auto members = declared_members_v<Args>;
-  if constexpr (Count < members.size()) {
-    if (arguments.[:members[Count]:].has_value()) {
-      return call_with_given<Function, Context, Count + 1>(
+  if constexpr (is_defaulted_argument(members.back())) {
+    if (!arguments.[:members.back():].has_value()) {
+      return call_with_leading<Function, Context, members.size() - 1>(
           object, arguments, std::forward<Supplied>(supplied)...);
     }
   }
-  return call_with_leading<Function, Context, Count>(
+  return call_with_leading<Function, Context, members.size()>(
       object, arguments, std::forward<Supplied>(supplied)...);
 }
 
@@ -253,8 +248,8 @@ decltype(auto) apply_function(Object* object, Args& arguments, Supplied&&... sup
     return call_with_leading<Function, Context, 1>(object, arguments,
                                                    std::forward<Supplied>(supplied)...);
   } else {
-    return call_with_given<Function, Context, required_argument_count(^^Args)>(
-        object, arguments, std::forward<Supplied>(supplied)...);
+    return call_with_given<Function, Context>(object, arguments,
+                                              std::forward<Supplied>(supplied)...);
   }
 }
 
@@ -370,15 +365,35 @@ make_function_handler(std::shared_ptr<Object> object,
       });
 }
 
-// Empty view for void/Status (no output schema). Strict modes govern what a model
-// writes, and the host writes a result, so a strict tool keeps a standard one.
+// Empty view for void/Status (no output schema).
 template <std::meta::info ResultType, SchemaMode Mode>
 consteval std::string_view output_schema_of() {
   if constexpr (is_acknowledgment(ResultType)) {
     return {};
   } else {
-    constexpr auto mode = Mode == SchemaMode::strict ? SchemaMode::standard : Mode;
-    return schema_v<typename[:plain_type(result_value_type(ResultType)):], mode>;
+    return output_schema_v<typename[:plain_type(result_value_type(ResultType)):], Mode>;
+  }
+}
+
+// The `type` at the root of that schema.
+consteval std::optional<JsonKind> output_kind_of(const std::meta::info result) {
+  if (is_acknowledgment(result)) {
+    return std::nullopt;
+  }
+  switch (alternative_kind_of(unwrap_transparent(result_value_type(result), true))) {
+  case alternative_kind::boolean:
+    return JsonKind::boolean;
+  case alternative_kind::integer:
+  case alternative_kind::number:
+    return JsonKind::number;
+  case alternative_kind::string:
+    return JsonKind::string;
+  case alternative_kind::array:
+    return JsonKind::array;
+  case alternative_kind::object:
+    return JsonKind::object;
+  default:
+    return std::nullopt;
   }
 }
 
@@ -393,6 +408,7 @@ template <typename Tool, SchemaMode Mode>
           output_schema_of<std::meta::return_type_of(Tool::binding::function), Mode>(),
       .title = Tool::title,
       .deprecated = Tool::deprecated,
+      .output_kind = output_kind_of(std::meta::return_type_of(Tool::binding::function)),
   };
 }
 
@@ -408,8 +424,10 @@ template <typename Context>
               ? std::nullopt
               : std::optional{Json{.text = std::string{descriptor.output_schema}}},
       .invoke = std::move(handler),
-      .title = std::string{descriptor.title},
+      .title = descriptor.title.empty() ? std::nullopt
+                                        : std::optional{std::string{descriptor.title}},
       .deprecated = descriptor.deprecated,
+      .output_kind = descriptor.output_kind,
   };
 }
 
@@ -448,6 +466,11 @@ tool_descriptors(tool_set<Tools...>) {
 
 [[nodiscard]] inline Error missing_handler_error(const std::string_view name) {
   return refused_tool_error("tool ", name, " has no handler");
+}
+
+[[nodiscard]] inline Error uncaught_exception_error(const std::exception& thrown) {
+  return Error{.message = std::string{"uncaught exception: "} + thrown.what(),
+               .stage = ErrorStage::exception};
 }
 
 } // namespace schemacpp::detail

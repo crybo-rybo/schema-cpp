@@ -125,13 +125,11 @@ TEST_CASE("a named enumerator is read by its name and not by its identifier") {
   REQUIRE_FALSE(identifier);
   REQUIRE(identifier.error().issues.size() == 1);
   CHECK(identifier.error().issues[0].kind == IssueKind::unknown_enumerator);
-  CHECK(identifier.error().model_message ==
-        "$.mode is not a declared enumerator; must be one of: tools/call, other");
+  CHECK(identifier.error().model_message == "$.mode must be one of: tools/call, other");
 
   const auto keyword = schemacpp::decode<Access>(R"("public_")");
   REQUIRE_FALSE(keyword);
-  CHECK(keyword.error().model_message ==
-        "$ is not a declared enumerator; must be one of: public, private, internal");
+  CHECK(keyword.error().model_message == "$ must be one of: public, private, internal");
 }
 
 TEST_CASE("a one-enumerator enum is a constant member") {
@@ -142,8 +140,7 @@ TEST_CASE("a one-enumerator enum is a constant member") {
 
   const auto other = schemacpp::decode<Envelope>(R"({"id":7,"version":"1.0"})");
   REQUIRE_FALSE(other);
-  CHECK(other.error().model_message ==
-        "$.version is not a declared enumerator; must be one of: 2.0");
+  CHECK(other.error().model_message == "$.version must be one of: 2.0");
   // The constant is a string, as the schema says, so the number is not it.
   const auto number = schemacpp::decode<Envelope>(R"({"id":7,"version":2.0})");
   REQUIRE_FALSE(number);
@@ -170,8 +167,8 @@ TEST_CASE("named enumerators round-trip inside an optional and a vector") {
       R"({"allowed":["other","tools_call"],"preferred":"tools_call"})");
   REQUIRE_FALSE(rejected);
   CHECK(rejected.error().model_message ==
-        "$.preferred is not a declared enumerator; must be one of: tools/call, other\n"
-        "$.allowed[1] is not a declared enumerator; must be one of: tools/call, other");
+        "$.preferred must be one of: tools/call, other\n"
+        "$.allowed[1] must be one of: tools/call, other");
 }
 
 TEST_CASE("named enumerators convert without JSON quotes or escaping") {
@@ -388,7 +385,7 @@ TEST_CASE("large enum lookup respects custom names and declaration order") {
   const auto rejected = schemacpp::decode<Palette12>(R"("grey!")");
   REQUIRE_FALSE(rejected);
   CHECK(rejected.error().message ==
-        "$ is not a declared enumerator; must be one of: pale-blue, light-red, green, "
+        "$ must be one of: pale-blue, light-red, green, "
         "red!, blue, pale-green, deep-blue, deep-green, yellow, black, white, grey");
 }
 

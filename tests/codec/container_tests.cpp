@@ -112,7 +112,6 @@ template <typename Set> void check_set() {
   const auto encoded = schemacpp::encode(*decoded);
   REQUIRE(encoded);
   CHECK(encoded->text == "[-2,3,10]");
-  CHECK(schemacpp::encode_verbatim(*decoded)->text == encoded->text);
   const auto duplicate = schemacpp::decode<Set>("[1,2,1,2]");
   REQUIRE_FALSE(duplicate);
   REQUIRE(duplicate.error().issues.size() == 2);
@@ -326,10 +325,10 @@ TEST_CASE("sets and tuples move non-default-constructible adapter results into p
   const auto tokens = schemacpp::decode<Tokens>(R"([1,["two",2]])");
   REQUIRE(tokens);
   CHECK(std::get<1>(*tokens).second.value == 2);
-  CHECK(schemacpp::encode_checked(*tokens)->text == R"([1,["two",2]])");
+  CHECK(schemacpp::encode(*tokens, {.validate = true})->text == R"([1,["two",2]])");
   const auto ids = schemacpp::decode<std::set<Token>>("[2,1]");
   REQUIRE(ids);
-  CHECK(schemacpp::encode_checked(*ids)->text == "[1,2]");
+  CHECK(schemacpp::encode(*ids, {.validate = true})->text == "[1,2]");
   const auto collision = schemacpp::decode<std::set<Token>>("[1,11]");
   REQUIRE(collision);
   const auto invalid = schemacpp::encode(*collision);
@@ -341,7 +340,6 @@ TEST_CASE("sets and tuples move non-default-constructible adapter results into p
   std::string output = "prefix";
   CHECK_FALSE(schemacpp::encode_into(duplicates, output));
   CHECK(output == "prefix");
-  CHECK_FALSE(schemacpp::encode_verbatim(duplicates));
   CHECK(schemacpp::tools_diagnostic<^^take>().contains("default-constructible"));
   CHECK(schemacpp::tools_diagnostic<^^borrow>().contains("encode-only borrowed span"));
 }

@@ -291,11 +291,10 @@ namespace defaulted_tools {
   return name + "/" + std::to_string(db.rows()) + "<" + std::to_string(limit);
 }
 
-[[= schemacpp::tool{"Several defaults after supplied parameters"}]] inline std::string
-    paged(const Database& db, std::string name, Clock clock, std::int32_t limit = 10,
-          std::int32_t page = 1) {
+[[= schemacpp::tool{"A default after two supplied parameters"}]] inline std::string
+    paged(const Database& db, std::string name, Clock clock, std::int32_t page = 1) {
   return name + "/" + std::to_string(db.rows()) + "@" + std::to_string(clock.now) +
-         "<" + std::to_string(limit) + "#" + std::to_string(page);
+         "#" + std::to_string(page);
 }
 
 // A supplied parameter with a default argument of its own: the supplier wins.
@@ -722,13 +721,8 @@ TEST_CASE("a default argument applies beside supplied parameters") {
   CHECK(call(0, R"({"name":"nut"})") == R"("nut/7<10")");
   CHECK(call(0, R"({"name":"nut","limit":3})") == R"("nut/7<3")");
 
-  // Each prefix of the defaulted arguments is a call of its own.
-  CHECK(call(1, R"({"name":"nut"})") == R"("nut/7@5<10#1")");
-  CHECK(call(1, R"({"name":"nut","limit":3})") == R"("nut/7@5<3#1")");
-  CHECK(call(1, R"({"name":"nut","limit":3,"page":4})") == R"("nut/7@5<3#4")");
-  const auto gap = tools[1].invoke(session, json(R"({"name":"nut","page":4})"));
-  REQUIRE_FALSE(gap);
-  CHECK(gap.error().model_message == "$.limit is required when \"page\" is given");
+  CHECK(call(1, R"({"name":"nut"})") == R"("nut/7@5#1")");
+  CHECK(call(1, R"({"name":"nut","page":4})") == R"("nut/7@5#4")");
 
   // The supplier wins over the parameter's own default argument.
   CHECK(call(2, R"({"offset":1})") == "6");
@@ -742,7 +736,7 @@ TEST_CASE("a default argument applies beside supplied parameters") {
                          R"({"name":"nut"})")) == "nut/7<10");
   CHECK(schemacpp::apply<^^defaulted_tools::paged, Session>(
             session, decoded<^^defaulted_tools::paged, Session>(
-                         R"({"name":"nut","limit":3})")) == "nut/7@5<3#1");
+                         R"({"name":"nut","page":4})")) == "nut/7@5#4");
 }
 
 TEST_CASE("what a supplier returns initializes the parameter") {

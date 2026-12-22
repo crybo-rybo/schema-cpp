@@ -116,7 +116,7 @@ TEST_CASE("an adapter constructs an owning value after checking its wire type") 
       schemacpp::decode<Item>(schemacpp::JsonView::parse(R"({"id":"id-8"})").value());
   REQUIRE(from_view);
   CHECK(from_view->id.text() == "id-8");
-  const auto item = schemacpp::encode_checked(*from_view);
+  const auto item = schemacpp::encode(*from_view, {.validate = true});
   REQUIRE(item);
   CHECK(item->text == R"({"id":"id-8"})");
   CHECK_FALSE(schemacpp::schema_v<Item>.contains("default"));
@@ -186,7 +186,7 @@ TEST_CASE("outbound adapter failures preserve paths and host confidentiality") {
   const auto status = schemacpp::validate(invalid);
   REQUIRE_FALSE(status);
   expect_one_issue(status.error(), IssueKind::violated_constraint, "$");
-  CHECK_FALSE(schemacpp::encode_checked(invalid));
+  CHECK_FALSE(schemacpp::encode(invalid, {.validate = true}));
   CHECK(schemacpp::encode(invalid)); // The same unchecked policy as ordinary fields.
   const auto hidden = Id::load("id-hidden");
   const auto rejected = schemacpp::encode(hidden);
@@ -198,7 +198,7 @@ TEST_CASE("outbound adapter failures preserve paths and host confidentiality") {
   REQUIRE_FALSE(checked);
   expect_one_issue(checked.error(), IssueKind::failed_check, "$.id");
   CHECK(checked.error().model_message == "$.id cannot be exported");
-  const auto encoded = schemacpp::encode_verbatim(item);
+  const auto encoded = schemacpp::encode(item);
   REQUIRE_FALSE(encoded);
   CHECK(encoded.error().message == "$.id private row in the catalog");
   CHECK(encoded.error().model_message.empty());
@@ -218,7 +218,7 @@ TEST_CASE("an adapted ID composes with options, arrays, maps and variant selecti
   REQUIRE(all->others.size() == 1);
   CHECK(all->others.front().text() == "id-3");
   CHECK(all->primary.text() == "id-5");
-  const auto json = schemacpp::encode_checked(*all);
+  const auto json = schemacpp::encode(*all, {.validate = true});
   REQUIRE(json);
   CHECK(json->text == input);
   const auto invalid = schemacpp::decode<Directory>(
@@ -384,16 +384,14 @@ template <> struct schemacpp::adapter<Payload> {
   }
 };
 
-TEST_CASE("the wire type controls canonical and verbatim spelling with an adapter") {
+TEST_CASE("the wire type controls each spelling of Json with an adapter") {
   constexpr auto input = R"({ "z":1, "a":2 })";
   auto payload = schemacpp::decode<Payload>(input);
   REQUIRE(payload);
-  const auto canonical = schemacpp::encode(*payload);
-  const auto verbatim = schemacpp::encode_verbatim(*payload);
-  REQUIRE(canonical);
-  REQUIRE(verbatim);
-  CHECK(canonical->text == R"({"a":2,"z":1})");
-  CHECK(verbatim->text == input);
+  using enum schemacpp::JsonSpelling;
+  CHECK(schemacpp::encode(*payload)->text == R"({"z":1,"a":2})");
+  CHECK(schemacpp::encode(*payload, {.json = canonical})->text == R"({"a":2,"z":1})");
+  CHECK(schemacpp::encode(*payload, {.json = verbatim})->text == input);
   REQUIRE(schemacpp::encode_into(*payload, payload->value.text));
-  CHECK(payload->value.text == std::string{input} + canonical->text);
+  CHECK(payload->value.text == std::string{input} + R"({"z":1,"a":2})");
 }

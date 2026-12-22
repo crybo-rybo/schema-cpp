@@ -497,9 +497,8 @@ TEST_CASE("each JSON kind selects the alternative of that kind") {
 
 TEST_CASE("the selected alternative reports its own issues at the usual paths") {
   // The string alternative is an enum, so a string is held to its enumerators.
-  CHECK(rejection<Every>(R"("slow")") ==
-        Lines{"unknown_enumerator $ is not a declared enumerator; must be one of: "
-              "fast, careful"});
+  CHECK(rejection<Every>(R"("slow")") == Lines{"unknown_enumerator $ must be one of: "
+                                               "fast, careful"});
   CHECK(rejection<Every>("[1,2,3]") ==
         Lines{"wrong_size $ must be an array of exactly 2 items"});
   CHECK(rejection<Every>(R"({"a":1,"b":true,"c":null})") ==
@@ -811,9 +810,8 @@ TEST_CASE("a string is the string alternative, whatever the options") {
   CHECK(selected<Id>(R"("7")", all) == 1);
   CHECK(selected<NamedShape>(R"("{\"type\":\"circle\"}")", all) == 0);
   // An enum is a string alternative too, and holds the string to its names.
-  CHECK(rejection<Every>(R"("3")", all) ==
-        Lines{"unknown_enumerator $ is not a declared enumerator; must be one of: "
-              "fast, careful"});
+  CHECK(rejection<Every>(R"("3")", all) == Lines{"unknown_enumerator $ must be one of: "
+                                                 "fast, careful"});
 }
 
 TEST_CASE("a variant with no string alternative takes a string for the value it "

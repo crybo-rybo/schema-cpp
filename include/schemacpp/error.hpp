@@ -19,7 +19,7 @@ enum class IssueKind : std::uint8_t {
   invalid_json,
   wrong_type,
   out_of_range,
-  /// Required member is absent (or a defaulted argument skipped before a later one).
+  /// Required member is absent.
   missing_member,
   unknown_member,
   unknown_enumerator,
@@ -72,6 +72,8 @@ enum class ErrorStage : std::uint8_t {
   handler,
   result_validation,
   result_encoding,
+  /// ToolSet::invoke() caught a std::exception.
+  exception,
 };
 
 /// Position in JSON input. The byte offset starts at zero. Lines and Unicode
@@ -103,7 +105,8 @@ enum class JsonErrorKind : std::uint8_t {
 struct Error {
   /// Host-side diagnostic (uses validator `message` for failed_check when non-empty).
   std::string message{};
-  /// Model-safe diagnostic, or empty when nothing is actionable by a model.
+  /// Model-safe diagnostic, or empty when nothing is actionable by a model. Send it to
+  /// the model whenever it is not empty.
   std::string model_message{};
   /// Issues collected (at most max_issues) for decode()/validate(); empty otherwise.
   std::vector<Issue> issues{};

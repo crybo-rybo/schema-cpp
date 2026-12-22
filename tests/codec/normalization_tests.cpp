@@ -54,7 +54,7 @@ TEST_CASE("member normalization precedes length and checks only on decode") {
   CHECK(schemacpp::json_pointer(empty.error().issues[0].path) == "/name");
   const User raw{" Ada "};
   CHECK_FALSE(schemacpp::validate(raw));
-  CHECK_FALSE(schemacpp::encode_checked(raw));
+  CHECK_FALSE(schemacpp::encode(raw, {.validate = true}));
   CHECK(schemacpp::encode(raw)->text == R"({"name":" Ada "})");
   CHECK(raw.name == " Ada ");
 }

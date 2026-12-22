@@ -513,9 +513,7 @@ TEST_CASE("a class's rule names its members in JSON") {
   // The guide's value.
   const Tool guide{
       .name = "search", .input_schema = {"{}"}, .read_only_hint = true, .meta = {"{}"}};
-  const auto verbatim = schemacpp::encode_verbatim(guide);
-  REQUIRE(verbatim);
-  CHECK(verbatim->text ==
+  CHECK(encoded(guide) ==
         R"({"_meta":{},"inputSchema":{},"name":"search","readOnlyHint":true})");
 }
 
@@ -585,13 +583,12 @@ TEST_CASE("an enum's rule names its enumerators in JSON") {
   const auto identifier = schemacpp::decode<Gauge>(
       R"({"access":["read_only","read_write"],"level":"high_water"})");
   REQUIRE_FALSE(identifier);
-  CHECK(identifier.error().model_message ==
-        "$.level is not a declared enumerator; must be one of: LOW_WATER, "
-        "HIGH_WATER, OFF\n"
-        "$.access[0] is not a declared enumerator; must be one of: public, "
-        "read-only, rw\n"
-        "$.access[1] is not a declared enumerator; must be one of: public, "
-        "read-only, rw");
+  CHECK(identifier.error().model_message == "$.level must be one of: LOW_WATER, "
+                                            "HIGH_WATER, OFF\n"
+                                            "$.access[0] must be one of: public, "
+                                            "read-only, rw\n"
+                                            "$.access[1] must be one of: public, "
+                                            "read-only, rw");
 }
 
 TEST_CASE("a rule stops at the class that states it") {

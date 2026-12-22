@@ -7,12 +7,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <map>
 #include <memory>
 #include <optional>
 #include <schemacpp/schemacpp.hpp>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 // The guide's forecast example.
@@ -133,6 +135,96 @@ inline constexpr std::string_view ticket_schema =
 
 } // namespace result_tools
 
+// A type for the arguments and the result, with every sort of member that an input may
+// leave out: encode writes all but the skipped null.
+namespace written_tools {
+
+using namespace schemacpp::annotations;
+
+struct[[ = tag{"dot"}, = default_tag ]] Dot {
+  int size{1};
+};
+struct[[= tag{"line"}]] Line {
+  int length;
+};
+
+struct Stamp {
+  int day{1};
+};
+
+struct Entry {
+  int id;
+  std::string state{"new"};
+  std::optional<int> parent{};
+  [[= skip_null]] std::optional<int> child{};
+  [[= flatten]] Stamp stamp{};
+  std::variant<Dot, Line> shape{};
+  std::vector<Entry> replies{};
+};
+
+[[= schemacpp::tool{"Return the entry"}]] inline Entry echo(Entry entry) {
+  return entry;
+}
+
+} // namespace written_tools
+
+// One tool for each kind of result, by way of each type that is written as it.
+namespace kind_tools {
+
+using namespace schemacpp::annotations;
+
+enum class Flag { up, down };
+
+struct[[= tag{"dot"}]] Dot {};
+struct[[= tag{"line"}]] Line {
+  int length{1};
+};
+
+struct[[= transparent]] Name {
+  std::string text;
+};
+
+[[= schemacpp::tool{"boolean"}]] inline bool truth() { return true; }
+
+[[= schemacpp::tool{"number"}]] inline std::uint16_t small() { return 7; }
+[[= schemacpp::tool{"number"}]] inline double ratio() { return 0.5; }
+[[= schemacpp::tool{"number"}]] inline schemacpp::literal<3> three() { return {}; }
+
+[[= schemacpp::tool{"string"}]] inline std::string text() { return "a"; }
+[[= schemacpp::tool{"string"}]] inline Flag flag() { return Flag::down; }
+[[= schemacpp::tool{"string"}]] inline std::vector<std::byte> bytes() {
+  return {std::byte{1}};
+}
+[[= schemacpp::tool{"string"}]] inline schemacpp::literal<"yes"> yes() { return {}; }
+[[= schemacpp::tool{"string"}]] inline schemacpp::Result<Name> name() {
+  return Name{"a"};
+}
+
+[[= schemacpp::tool{"array"}]] inline std::vector<int> list() { return {1}; }
+[[= schemacpp::tool{"array"}]] inline std::pair<int, bool> pair() { return {1, true}; }
+[[= schemacpp::tool{"array"}]] inline schemacpp::JsonArray raw_array() { return {}; }
+
+[[= schemacpp::tool{"object"}]] inline Line object() { return {}; }
+[[= schemacpp::tool{"object"}]] inline std::map<std::string, int> map() {
+  return {{"a", 1}};
+}
+[[= schemacpp::tool{"object"}]] inline schemacpp::JsonObject raw_object() { return {}; }
+[[= schemacpp::tool{"object"}]] inline std::indirect<Line> indirect() {
+  return std::indirect<Line>{};
+}
+
+// These have no `type` at the root of their schemas.
+[[= schemacpp::tool{"none"}]] inline std::optional<int> maybe() { return 1; }
+[[= schemacpp::tool{"none"}]] inline std::variant<int, std::string> either() {
+  return 1;
+}
+[[= schemacpp::tool{"none"}]] inline std::variant<Dot, Line> shape() { return Dot{}; }
+[[= schemacpp::tool{"none"}]] inline schemacpp::Json any() { return {"1"}; }
+[[= schemacpp::tool{"none"}]] inline void nothing() {}
+[[= schemacpp::tool{"none"}]] inline schemacpp::Status done() { return {}; }
+
+} // namespace kind_tools
+
 namespace {
 
 [[nodiscard]] schemacpp::Json arguments(std::string text) {
@@ -146,31 +238,87 @@ template <typename Context>
   return tool.output_schema ? tool.output_schema->text : std::string{"none"};
 }
 
-} // namespace
+[[nodiscard]] std::string_view
+kind_name(const std::optional<schemacpp::JsonKind> kind) {
+  using enum schemacpp::JsonKind;
+  if (!kind) {
+    return "none";
+  }
+  switch (*kind) {
+  case boolean:
+    return "boolean";
+  case signed_integer:
+  case unsigned_integer:
+  case number:
+    return "number";
+  case string:
+    return "string";
+  case array:
+    return "array";
+  case object:
+    return "object";
+  case null:
+    return "null";
+  }
+  return "unknown";
+}
 
-// The descriptor's schema is a constant: the very text of schema_v.
-static_assert(schemacpp::describe<^^weather>()[0].output_schema ==
-              schemacpp::schema_v<weather::Reading>);
-static_assert(schemacpp::describe<^^weather::forecast>()[0].output_schema ==
-              schemacpp::schema_v<weather::Reading>);
+// The `type` that a host finds at the root of a schema.
+[[nodiscard]] std::string root_type(const std::string_view schema) {
+  const auto parsed = schemacpp::JsonView::parse(schema);
+  const auto type = parsed ? parsed->find("type") : std::nullopt;
+  const std::string name{type ? type->string().value_or("none") : "none"};
+  return name == "integer" ? "number" : name;
+}
+
+} // namespace
 
 TEST_CASE("a bound tool carries the schema of what it returns") {
   const auto tools = schemacpp::bind<^^weather>();
   REQUIRE(tools.size() == 1);
   REQUIRE(tools[0].output_schema.has_value());
-  CHECK(tools[0].output_schema->text == schemacpp::schema_v<weather::Reading>);
-  CHECK(
-      tools[0].output_schema->text ==
-      R"({"additionalProperties":false,"properties":{"degrees":{"type":"number"},)"
-      R"("unit":{"default":"celsius","enum":["celsius","fahrenheit"],"type":"string"},)"
-      R"("label":{"anyOf":[{"type":"string"},{"type":"null"}]}},)"
-      R"("required":["degrees","label"],"type":"object"})");
+  // `unit` has an initializer, which no reader of a result has any use for.
+  CHECK(tools[0].output_schema->text ==
+        R"({"additionalProperties":false,"properties":{"degrees":{"type":"number"},)"
+        R"("unit":{"enum":["celsius","fahrenheit"],"type":"string"},)"
+        R"("label":{"anyOf":[{"type":"string"},{"type":"null"}]}},)"
+        R"("required":["degrees","unit","label"],"type":"object"})");
 
   // The schema describes what a call answers with.
   const auto reading = tools[0].invoke(arguments(R"({"city":"Oslo","days":2})"));
   REQUIRE(reading);
   CHECK(reading->text == R"({"degrees":2,"label":"Oslo","unit":"celsius"})");
   CHECK(schemacpp::decode<weather::Reading>(*reading));
+}
+
+TEST_CASE("an output schema requires every member that is always written") {
+  const auto tools = schemacpp::bind<^^written_tools>();
+  REQUIRE(tools.size() == 1);
+  CHECK(tools[0].output_schema->text ==
+        R"({"additionalProperties":false,"properties":{"id":{"type":"integer"},)"
+        R"("state":{"type":"string"},)"
+        R"("parent":{"anyOf":[{"type":"integer"},{"type":"null"}]},)"
+        R"("child":{"anyOf":[{"type":"integer"},{"type":"null"}]},)"
+        R"("day":{"type":"integer"},)"
+        R"("shape":{"anyOf":[)"
+        R"({"additionalProperties":false,"properties":{)"
+        R"("type":{"enum":["dot"],"type":"string"},"size":{"type":"integer"}},)"
+        R"("required":["type","size"],"type":"object"},)"
+        R"({"additionalProperties":false,"properties":{)"
+        R"("type":{"enum":["line"],"type":"string"},"length":{"type":"integer"}},)"
+        R"("required":["type","length"],"type":"object"}]},)"
+        R"("replies":{"items":{"$ref":"#"},"type":"array"}},)"
+        R"("required":["id","state","parent","day","shape","replies"],)"
+        R"("type":"object"})");
+  // The same type as an input keeps its defaults.
+  CHECK(tools[0].input_schema.text == schemacpp::schema_v<written_tools::Entry>);
+  CHECK(tools[0].input_schema.text.contains(R"("required":["id"])"));
+
+  // The least that encode writes.
+  const auto least = tools[0].invoke(R"({"id":1})");
+  REQUIRE(least);
+  CHECK(least->text == R"({"day":1,"id":1,"parent":null,"replies":[],)"
+                       R"("shape":{"size":1,"type":"dot"},"state":"new"})");
 }
 
 TEST_CASE("an output schema is of the value a function returns, alone or in a Result") {
@@ -304,6 +452,39 @@ TEST_CASE("descriptors hold the output schemas that binding gives the tools") {
       CHECK(bound[index].output_schema->text == described[index].output_schema);
     }
   }
+}
+
+TEST_CASE("a tool knows the kind of its results") {
+  using schemacpp::SchemaMode;
+  static constexpr auto described = schemacpp::describe<^^kind_tools>();
+  static constexpr auto compact =
+      schemacpp::describe<^^kind_tools, SchemaMode::compact>();
+  const auto bound = schemacpp::bind<^^kind_tools>();
+  REQUIRE(bound.size() == 22);
+  for (std::size_t index = 0; index < bound.size(); ++index) {
+    const auto& tool = bound[index];
+    CAPTURE(tool.name);
+    // Each description above names the kind.
+    CHECK(kind_name(tool.output_kind) == tool.description);
+    CHECK(described[index].output_kind == tool.output_kind);
+    CHECK(root_type(described[index].output_schema) == tool.description);
+    CHECK(root_type(compact[index].output_schema) == tool.description);
+    const auto result = tool.invoke("{}");
+    REQUIRE(result);
+    if (tool.output_kind) {
+      CHECK(kind_name(schemacpp::JsonView::parse(*result).value().kind()) ==
+            tool.description);
+    }
+  }
+
+  // The root of a recursive schema has its `type` too.
+  const auto recursive = schemacpp::bind<^^result_tools::list>();
+  CHECK(recursive[0].output_kind == schemacpp::JsonKind::object);
+  CHECK(root_type(recursive[0].output_schema->text) == "object");
+  const auto made = schemacpp::make_tool<result_tools::Ticket>(
+      "size", "Measure a ticket",
+      [](result_tools::Ticket ticket) { return ticket.title.size(); });
+  CHECK(made.output_kind == schemacpp::JsonKind::number);
 }
 
 TEST_CASE("a tool set hands output schemas through unchanged") {
