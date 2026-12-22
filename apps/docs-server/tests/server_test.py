@@ -404,6 +404,8 @@ class Documents(unittest.TestCase):
         self.assertEqual(search("above"), ([("guide.md", "", 1)], 1))
         self.assertEqual(search("line"), ([("notes/a.md", "a", 2)], 1))
         self.assertEqual(search("line", document="guide.md"), ([], 0))
+        # A subsection is a section of its own: these words are in "install" and below it.
+        self.assertEqual(search("installer package"), ([], 0))
 
     def test_nothing_outside_the_folder_is_read(self):
         secret = self.outside / "secret.md"

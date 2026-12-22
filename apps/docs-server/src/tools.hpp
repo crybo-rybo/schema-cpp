@@ -62,7 +62,8 @@ struct SearchRequest {
   [[= description{"Path of the one document to search. Null for all documents"}]]
   std::optional<std::string> document{};
 
-  [[= description{"words: a section must have every word, anywhere in it. "
+  [[= description{"words: a section must have every word, in its heading or in "
+                  "its text above the first subsection. "
                   "phrase: a line must have the query as it is written"}]]
   Match match{Match::words};
 
