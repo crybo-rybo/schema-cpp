@@ -3,6 +3,7 @@
 // and decoding do not read them, and every one the compiler rejects, with its
 // diagnostic.
 
+#include "canonical_schema.hpp"
 #include "mentions.hpp"
 
 #include <algorithm>
@@ -585,8 +586,7 @@ TEST_CASE("a schema with custom keywords is JSON, and spelled canonically where 
     CAPTURE(schema);
     const auto parsed = schemacpp::JsonView::parse(schema);
     REQUIRE(parsed);
-    // Sorting the properties moves text and changes none of it.
-    CHECK(std::ranges::is_permutation(parsed->to_json().text, schema));
+    CHECK(canonical_schema(*parsed) == schema);
   }
 
   // Gauge's values are not canonical, so its schema is JSON that the canonical
@@ -594,7 +594,7 @@ TEST_CASE("a schema with custom keywords is JSON, and spelled canonically where 
   const std::string_view gauge = schemacpp::schema_v<Gauge>;
   const auto parsed = schemacpp::JsonView::parse(gauge);
   REQUIRE(parsed);
-  CHECK_FALSE(std::ranges::is_permutation(parsed->to_json().text, gauge));
+  CHECK(canonical_schema(*parsed) != gauge);
   const auto properties = parsed->find("properties");
   REQUIRE(properties);
   const auto pressure = properties->find("pressure");

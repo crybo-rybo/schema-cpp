@@ -8,17 +8,18 @@
 #   scripts/fuzz.sh -max_total_time=600  with libFuzzer's own arguments: here a
 #                                        limit in seconds; -fork=4 for 4 processes
 #   scripts/fuzz.sh <file>...            run these inputs alone, once each
-#   scripts/fuzz.sh --check              the short, repeatable run that CI makes
+#   scripts/fuzz.sh --check              the short run that CI makes: it can be
+#                                        repeated where ASLR can be turned off
 #
 #   CLANG   the clang++ to use, 19 or newer (clang++-19 by default); clang 18
 #           cannot compile libstdc++'s <expected>
 #
 # Everything it writes is under build/fuzz/: corpus/ gets the inputs that reach new
-# code, which later runs start from too, and a failing input is crash-<hash>. The
-# checked-in seeds are only read. To shrink a failing input, run it with
-# -minimize_crash=1 -runs=100000. Once its bug is fixed, add it to the seeds, which
-# every test run replays (tests/fuzz/replay_main.cpp), with the line that
-# tests/json/json_fixture_tests.cpp asks for.
+# code, which later runs start from too, and a failing input is crash-<hash>, in
+# check/ if --check found it. The checked-in seeds are only read. To shrink a failing
+# input, run it with -minimize_crash=1 -runs=100000. Once its bug is fixed, add it to
+# the seeds, which every test run replays (tests/fuzz/replay_main.cpp), with the line
+# that tests/json/json_fixture_tests.cpp asks for.
 
 set -euo pipefail
 
@@ -32,7 +33,7 @@ if ! command -v "${clang}" >/dev/null 2>&1; then
 fi
 
 # An input that takes 30 seconds is a hang; libFuzzer would wait 20 minutes.
-fuzzer=("${out}/json_fuzz" "-artifact_prefix=${out}/" -timeout=30)
+fuzzer=("${out}/json_fuzz" -timeout=30)
 mkdir -p "${out}/corpus"
 if [[ "${1:-}" == --check ]]; then
   # A pull request must not fail for an input that has nothing to do with it. So CI
@@ -50,14 +51,21 @@ if [[ "${1:-}" == --check ]]; then
   rm -rf "${out}/check"
   mkdir "${out}/check"
   seed_list="$(LC_ALL=C; printf '%s,' "${seeds}"/*)"
-  fuzzer+=(-seed=1 -runs=1000000 -max_len=2048 -reload=0
+  fuzzer+=("-artifact_prefix=${out}/check/" -seed=1 -runs=1000000 -max_len=2048 -reload=0
     "-seed_inputs=${seed_list%,}" -print_final_stats=1 "${out}/check")
   if setarch -R true 2>/dev/null; then
     fuzzer=(setarch -R "${fuzzer[@]}")
+  elif [[ -n "${CI:-}" ]]; then
+    echo "error: setarch -R cannot turn off ASLR here, so each run would try" \
+      "other inputs" >&2
+    exit 1
+  else
+    echo "warning: setarch -R cannot turn off ASLR here, so another run will try" \
+      "slightly different inputs" >&2
   fi
   fuzzer=(env -i PATH="${PATH}" "${fuzzer[@]}")
 else
-  fuzzer+=("$@")
+  fuzzer+=("-artifact_prefix=${out}/" "$@")
   corpora=("${out}/corpus" "${seeds}")
   for argument in "$@"; do
     if [[ -f "${argument}" ]]; then
@@ -83,6 +91,6 @@ if [[ "${1:-}" == --check ]]; then
     echo "  mkdir -p build"
     echo "  base64 -d <<<'$(base64 <"${input}" | tr -d '\n')' >build/failing-input"
     echo "  scripts/fuzz.sh build/failing-input"
-  done < <(find "${out}" -maxdepth 1 -name '*-*' -newer "${out}/json_fuzz" -print0)
+  done < <(find "${out}/check" -name '*-*' -print0)
 fi
 exit "${status}"
