@@ -1,5 +1,6 @@
 // Acyclic schemas must describe the same model after resolving local references.
-#include <algorithm>
+#include "canonical_schema.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <map>
@@ -166,8 +167,7 @@ void check_equivalent(const std::string_view text, const std::string_view inline
   REQUIRE(text.size() < inlined.size());
   const auto schema = JsonView::parse(text);
   REQUIRE(schema);
-  // Sorting the properties moves text and changes none of it.
-  CHECK(std::ranges::is_permutation(schema->to_json().text, text));
+  CHECK(canonical_schema(*schema) == text);
   const auto definitions = schema->find("$defs");
   REQUIRE(definitions);
   CHECK(expanded(*schema, *definitions) == JsonView::parse(inlined)->to_json().text);
@@ -199,7 +199,7 @@ TEST_CASE("compact schemas share repeated and recursive aggregates without chang
   constexpr auto forest = schemacpp::schema_v<std::vector<Tree>, compact>;
   CHECK(forest.contains(R"("items":{"$ref":"#/$defs/compact_schema.Tree"})"));
   CHECK(forest.contains(R"("last":{"$ref":"#/$defs/0"})"));
-  CHECK(std::ranges::is_permutation(JsonView::parse(forest)->to_json().text, forest));
+  CHECK(canonical_schema(*JsonView::parse(forest)) == forest);
 }
 
 namespace compact_schema {

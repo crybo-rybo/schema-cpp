@@ -145,13 +145,12 @@ private:
                            "value member");
     }
     const auto type = value_type_of(member);
-    if (is_defaulted_argument(member) &&
-        kind_of(unwrap_transparent(type, true)) != value_kind::optional) {
+    if (is_defaulted_argument(member)) {
       return value_checker::problem(
           path, type,
           "has a default argument, and a strict schema has the model supply every "
-          "argument and cannot tell it the default; make the parameter a "
-          "std::optional, or take a struct whose member has the initializer");
+          "argument and cannot tell it the default; take a struct whose member has "
+          "the initializer, or a std::optional parameter without a default");
     }
     return check(type, path);
   }
@@ -179,18 +178,24 @@ inline constexpr std::array<std::string_view, 9> strict_formats{
 // The length of the `{n}`, `{n,}` or `{n,m}` that `text` starts with, or 0. No size is
 // documented for "simple" ones, so counts under 100 are a cautious guess.
 consteval std::size_t simple_repeat(const std::string_view text) {
-  int digits = 0;
-  for (std::size_t i = 1; i < text.size(); ++i) {
-    if (text[i] == '}') {
-      return i + 1;
+  std::size_t at = 1;
+  const auto digits = [&] {
+    const auto first = at;
+    while (at < text.size() && text[at] >= '0' && text[at] <= '9') {
+      ++at;
     }
-    if (text[i] == ',' && digits != 0) {
-      digits = 0;
-    } else if (text[i] < '0' || text[i] > '9' || ++digits > 2) {
+    return at - first;
+  };
+  if (const auto least = digits(); least == 0 || least > 2) {
+    return 0;
+  }
+  if (at < text.size() && text[at] == ',') {
+    ++at;
+    if (digits() > 2) {
       return 0;
     }
   }
-  return 0;
+  return at < text.size() && text[at] == '}' ? at + 1 : 0;
 }
 
 // The length of the escape that `text` starts with, or 0 if Claude does not document
@@ -199,10 +204,32 @@ consteval std::size_t simple_escape(const std::string_view text) {
   if (text.starts_with(R"(\")")) {
     return 2;
   }
-  return text.starts_with(R"(\\)") && text.size() > 2 &&
-                 std::string_view{R"(dws^$.*+?()[]{}|/-)"}.contains(text[2])
-             ? 3
-             : 0;
+  if (!text.starts_with(R"(\\)") || text.size() == 2) {
+    return 0;
+  }
+  if (text.substr(2).starts_with(R"(\\)")) {
+    return 4;
+  }
+  return std::string_view{R"(dws^$.*+?()[]{}|/-)"}.contains(text[2]) ? 3 : 0;
+}
+
+// The length of the class that `text` starts with, such as `[^a-z*]`, or 0. Quantifiers
+// mean nothing in one. Engines disagree about an empty class and about a `[` inside.
+consteval std::size_t simple_class(const std::string_view text) {
+  const std::size_t first = text.starts_with("[^") ? 2 : 1;
+  for (auto at = first; at < text.size();) {
+    if (text[at] == ']') {
+      return at == first ? 0 : at + 1;
+    }
+    const auto length = text[at] == '['    ? 0
+                        : text[at] == '\\' ? simple_escape(text.substr(at))
+                                           : 1;
+    if (length == 0) {
+      return 0;
+    }
+    at += length;
+  }
+  return 0;
 }
 
 // Whether a pattern keeps to what Claude documents: classes, groups, `*`, `+`, `?` and
@@ -210,19 +237,21 @@ consteval std::size_t simple_escape(const std::string_view text) {
 consteval bool is_strict_pattern(const std::string_view text) {
   // After a quantifier or a parenthesis, `?` starts an extension.
   bool closed = false;
-  for (std::size_t i = 0; i < text.size();) {
-    const bool quantifier = std::string_view{"*+?{"}.contains(text[i]);
-    if (text[i] == '|' || (quantifier && closed)) {
+  for (std::size_t at = 0; at < text.size();) {
+    const auto rest = text.substr(at);
+    const bool quantifier = std::string_view{"*+?{"}.contains(rest.front());
+    if (rest.front() == '|' || (quantifier && closed)) {
       return false;
     }
-    closed = quantifier || text[i] == '(';
-    const auto length = text[i] == '{'    ? simple_repeat(text.substr(i))
-                        : text[i] == '\\' ? simple_escape(text.substr(i))
-                                          : 1;
+    closed = quantifier || rest.front() == '(';
+    const auto length = rest.front() == '{'    ? simple_repeat(rest)
+                        : rest.front() == '['  ? simple_class(rest)
+                        : rest.front() == '\\' ? simple_escape(rest)
+                                               : 1;
     if (length == 0) {
       return false;
     }
-    i += length;
+    at += length;
   }
   return true;
 }
@@ -263,9 +292,10 @@ consteval std::string described_value(const std::string& value) {
   return literal_text(text);
 }
 
-consteval bool is_strict_keyword(const std::string_view key, const std::string& value) {
-  if (key == "format") {
-    return std::ranges::contains(strict_formats, literal_text(value));
+consteval bool is_strict_keyword(const std::string_view key, const std::string& value,
+                                 const bool is_string) {
+  if (key == "format") { // Allowed on any member, and documented for strings.
+    return is_string && std::ranges::contains(strict_formats, literal_text(value));
   }
   if (key == "pattern") {
     return is_strict_pattern(literal_text(value));
@@ -287,12 +317,16 @@ consteval schema_keywords strict_keywords(schema_keywords keywords) {
   schema_keywords kept{};
   schema_keywords described{};
   std::string fallback{};
+  const bool is_string =
+      std::ranges::any_of(keywords, [](const schema_keyword& keyword) {
+        return keyword.key == "type" && keyword.value == R"("string")";
+      });
   for (auto& [key, value] : keywords) {
     if (key == "const") {
       kept.push_back({.key = "enum", .value = "[" + value + "]"});
     } else if (key == "default") {
       fallback = std::move(value);
-    } else if (!is_strict_keyword(key, value)) {
+    } else if (!is_strict_keyword(key, value, is_string)) {
       if (key == "minItems") {
         kept.push_back({.key = "minItems", .value = "1"});
       }
@@ -307,7 +341,13 @@ consteval schema_keywords strict_keywords(schema_keywords keywords) {
   }
   for (const auto& [key, value] : described) {
     const auto rule = keyword_rule(key, value);
-    describe(kept, rule.empty() ? key + ": " + described_value(value) : rule);
+    if (rule.empty()) {
+      std::string name{};
+      append_json_string(name, key);
+      describe(kept, literal_text(name) + ": " + described_value(value));
+    } else {
+      describe(kept, rule);
+    }
   }
   // Every member is required, so a default is only the value to fall back on.
   if (!fallback.empty()) {

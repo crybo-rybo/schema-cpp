@@ -21,9 +21,11 @@
 #include <vector>
 
 // Constexpr default-value JSON writer; omits "default" if encode() parity is unsure.
+// `Complete` writes every member, even an empty skip_null one: a strict schema requires
+// them all.
 namespace schemacpp::detail {
 
-template <typename Type>
+template <bool Complete, typename Type>
 consteval bool append_default(std::string& output, const Type& value,
                               std::size_t depth);
 
@@ -54,7 +56,7 @@ consteval bool append_default_enumerator(std::string& output, const Enum value) 
   return is_utf8(name);
 }
 
-template <typename Sequence>
+template <bool Complete, typename Sequence>
 consteval bool append_default_sequence(std::string& output, const Sequence& value,
                                        const std::size_t depth) {
   if (depth == max_json_depth) {
@@ -65,7 +67,7 @@ consteval bool append_default_sequence(std::string& output, const Sequence& valu
     if (index != 0) {
       output.push_back(',');
     }
-    return append_default(output, item, depth + 1);
+    return append_default<Complete>(output, item, depth + 1);
   };
   if (!visit_positions(value, append)) {
     return false;
@@ -74,30 +76,30 @@ consteval bool append_default_sequence(std::string& output, const Sequence& valu
   return true;
 }
 
-template <typename Map>
+template <bool Complete, typename Map>
 consteval bool append_default_map(std::string& output, const Map& value,
                                   const std::size_t depth) {
   if (depth == max_json_depth) {
     return false;
   }
-  return append_map_entries(output, value,
-                            [&output, depth](const auto& key, const auto& mapped) {
-                              if (!is_utf8(key)) {
-                                return false;
-                              }
-                              append_json_string(output, key);
-                              output.push_back(':');
-                              return append_default(output, mapped, depth + 1);
-                            });
+  return append_map_entries(
+      output, value, [&output, depth](const auto& key, const auto& mapped) {
+        if (!is_utf8(key)) {
+          return false;
+        }
+        append_json_string(output, key);
+        output.push_back(':');
+        return append_default<Complete>(output, mapped, depth + 1);
+      });
 }
 
-template <typename Type, bool Tagged>
+template <bool Complete, typename Type, bool Tagged>
 consteval bool append_default_object(std::string& output, const Type& value,
                                      const std::size_t depth) {
   if (depth == max_json_depth) {
     return false;
   }
-  return append_object_entries<Type, Tagged>(
+  return append_object_entries<Type, Tagged, Complete>(
       output, value,
       [&output, depth](std::string_view key, const auto& member) {
         if (!is_utf8(key)) {
@@ -110,25 +112,25 @@ consteval bool append_default_object(std::string& output, const Type& value,
           append_json_string(output, member);
           return is_utf8(member);
         } else {
-          return append_default(output, member, depth + 1);
+          return append_default<Complete>(output, member, depth + 1);
         }
       },
       [](auto) { return false; });
 }
 
-template <typename Variant>
+template <bool Complete, typename Variant>
 consteval bool append_default_variant(std::string& output, const Variant& value,
                                       const std::size_t depth) {
   template for (constexpr std::meta::info alternative : alternatives_v<Variant>) {
     using Alternative = [:alternative:];
     if (const auto* const held = std::get_if<Alternative>(&value)) {
       if constexpr (is_tagged_alternative(alternative)) {
-        return append_default_object<Alternative, true>(output, *held, depth);
+        return append_default_object<Complete, Alternative, true>(output, *held, depth);
       } else if constexpr (std::same_as<Alternative, std::monostate>) {
         append_json_literal(output, "null");
         return true;
       } else {
-        return append_default(output, *held, depth);
+        return append_default<Complete>(output, *held, depth);
       }
     }
   }
@@ -166,7 +168,7 @@ consteval bool append_default_leaf(std::string& output, const Type& value) {
   }
 }
 
-template <typename Type>
+template <bool Complete, typename Type>
 consteval bool append_default(std::string& output, const Type& value,
                               const std::size_t depth) {
   constexpr auto kind = kind_of(^^Type);
@@ -175,9 +177,10 @@ consteval bool append_default(std::string& output, const Type& value,
       append_json_literal(output, "null");
       return true;
     }
-    return append_default(output, *value, depth);
+    return append_default<Complete>(output, *value, depth);
   } else if constexpr (kind == value_kind::indirect) {
-    return !value.valueless_after_move() && append_default(output, *value, depth);
+    return !value.valueless_after_move() &&
+           append_default<Complete>(output, *value, depth);
   } else if constexpr (kind == value_kind::sequence || kind == value_kind::tuple) {
     if constexpr (sequence_kind_of(^^Type) == sequence_kind::set) {
       // Unordered and custom sets may require sorting by their runtime JSON.
@@ -185,16 +188,16 @@ consteval bool append_default(std::string& output, const Type& value,
         return false;
       }
     }
-    return append_default_sequence(output, value, depth);
+    return append_default_sequence<Complete>(output, value, depth);
   } else if constexpr (kind == value_kind::map) {
-    return append_default_map(output, value, depth);
+    return append_default_map<Complete>(output, value, depth);
   } else if constexpr (kind == value_kind::variant) {
-    return append_default_variant(output, value, depth);
+    return append_default_variant<Complete>(output, value, depth);
   } else if constexpr (kind == value_kind::transparent) {
     constexpr std::meta::info member = transparent_member_of(^^Type);
-    return append_default(output, value.[:member:], depth);
+    return append_default<Complete>(output, value.[:member:], depth);
   } else if constexpr (kind == value_kind::aggregate) {
-    return append_default_object<Type, false>(output, value, depth);
+    return append_default_object<Complete, Type, false>(output, value, depth);
   } else {
     return append_default_leaf(output, value);
   }
@@ -202,13 +205,14 @@ consteval bool append_default(std::string& output, const Type& value,
 
 // Value-initialized (like decode) and non-const: GCC 16 rejects constructing a const
 // aggregate whose member initializer builds std::string as a write to a const object.
-template <typename Owner> consteval std::vector<std::string> spelled_defaults() {
+template <typename Owner, bool Complete = false>
+consteval std::vector<std::string> spelled_defaults() {
   Owner object = Owner();
   std::vector<std::string> defaults{};
   template for (constexpr std::meta::info member : declared_members_v<Owner>) {
     std::string text{};
     if constexpr (std::meta::has_default_member_initializer(member)) {
-      if (!append_default(text, object.[:member:], 0)) {
+      if (!append_default<Complete>(text, object.[:member:], 0)) {
         text.clear();
       }
     }
@@ -226,10 +230,11 @@ template <typename Owner>
 concept constant_defaults =
     requires { typename std::bool_constant<spells_defaults<Owner>()>; };
 
-template <typename Owner> consteval std::span<const static_text> static_defaults() {
+template <typename Owner, bool Complete>
+consteval std::span<const static_text> static_defaults() {
   std::vector<static_text> defaults{};
   if constexpr (constant_defaults<Owner>) {
-    for (const auto& text : spelled_defaults<Owner>()) {
+    for (const auto& text : spelled_defaults<Owner, Complete>()) {
       const auto spelled = static_string(text);
       defaults.push_back({.data = spelled.data(), .size = spelled.size()});
     }
@@ -237,15 +242,18 @@ template <typename Owner> consteval std::span<const static_text> static_defaults
   return std::define_static_array(defaults);
 }
 
-template <typename Owner>
-inline constexpr std::span<const static_text> defaults_v = static_defaults<Owner>();
+template <typename Owner, bool Complete>
+inline constexpr std::span<const static_text> defaults_v =
+    static_defaults<Owner, Complete>();
 
 // Scalar wrapper so extract() can read one member default without returning a span.
-template <typename Owner, std::size_t Index>
+template <typename Owner, std::size_t Index, bool Complete>
 inline constexpr static_text default_text_v =
-    Index < defaults_v<Owner>.size() ? defaults_v<Owner>[Index] : static_text{};
+    Index < defaults_v<Owner, Complete>.size() ? defaults_v<Owner, Complete>[Index]
+                                               : static_text{};
 
-consteval std::string_view default_of(const std::meta::info member) {
+consteval std::string_view default_of(const std::meta::info member,
+                                      const bool complete) {
   const auto owner = std::meta::parent_of(member);
   const auto members = data_members_of(owner);
   const auto index =
@@ -253,7 +261,8 @@ consteval std::string_view default_of(const std::meta::info member) {
   // Parenthesized so clang-format, which does not know `^^`, lays it out.
   const auto variable = (^^default_text_v);
   const auto text = std::meta::extract<static_text>(
-      std::meta::substitute(variable, {owner, std::meta::reflect_constant(index)}));
+      std::meta::substitute(variable, {owner, std::meta::reflect_constant(index),
+                                       std::meta::reflect_constant(complete)}));
   return {text.data, text.size};
 }
 
