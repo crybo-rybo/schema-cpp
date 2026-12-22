@@ -315,6 +315,10 @@ Where the table says member, a parameter of a tool counts too, when the
 parameter becomes a member of the tool's argument object. See
 [Tools](#tools).
 
+`clang-format` does not know annotations, and may break a line between one and what it
+annotates. Put `// clang-format off` and `// clang-format on` around declarations with
+long ones.
+
 `description_of<text>()` builds a description from a namespace-scope
 `constexpr std::string_view`, for text you keep in one place.
 
@@ -524,7 +528,7 @@ auto encoded = schemacpp::encode(post);
 
 auto decoded = schemacpp::decode<Post>(R"({"visibility":"public_"})");
 // decoded.error().model_message:
-//   $.visibility is not a declared enumerator; must be one of: public, private, internal
+//   $.visibility must be one of: public, private, internal
 ```
 
 An enum with one enumerator is a constant:
@@ -1204,6 +1208,10 @@ A default that the compiler cannot read is not in the description, for the
 default argument, which is why such a parameter is refused. Take a struct, whose
 members can have initializers, or make the parameter a `std::optional`, for which
 the model writes `null`.
+
+Say what `null` means, not what leaving the member out means, because the model
+cannot leave it out here: "Null for all documents", not "If left out, all documents".
+In a standard schema the first is as true as the second.
 
 To send a strict schema, embed it in a struct for the request. `encode`
 [keeps the property order](#encoding):
@@ -1909,9 +1917,10 @@ std::vector<schemacpp::BoundTool<>> tools = schemacpp::bind<^^weather>();
 
 Each `BoundTool` has a `name`, a `description`, an `input_schema`, an
 `output_schema`, and an `invoke` handler. Two function annotations give the host a
-display `title`, which is empty without one, and a `deprecated` flag for its catalog.
-They leave the tool name, schemas and invocation unchanged. To send the schemas on, put them in a struct of
-your own and `encode` it ([Schemas in a larger document](#encoding)).
+display `title`, which is an empty optional without one, and a `deprecated` flag for its
+catalog. They leave the tool name, schemas and invocation unchanged. To send the schemas
+on, put them in a struct of your own and `encode` it
+([Schemas in a larger document](#encoding)).
 
 ```cpp
 [[= schemacpp::tool{"Read a record"}, = schemacpp::title{"Legacy lookup"},
@@ -1931,7 +1940,7 @@ forecast.input_schema.text;
 //  "properties":{"city":{"type":"string"},
 //                "days":{"type":"integer"}},
 //  "required":["city","days"],"type":"object"}
-forecast.output_schema->text; // the same text as schemacpp::schema_v<Reading>
+forecast.output_schema->text; // the schema of a Reading: see "Return values"
 
 auto result = forecast.invoke(R"({"city":"Oslo"})");
 // result.error().model_message:
@@ -2018,29 +2027,30 @@ keeps the parameter's type, so `"limit":null` is rejected here. A
 `= std::nullopt`, may be left out and may be `null`. Without a default argument
 it must be there, though it may be `null`, unless it carries `skip_null`.
 
-C++ allows default arguments only on the last parameters, and a call can leave
-out only its last arguments. JSON members have no order, so an input may give a
-later optional parameter without an earlier one, and no call can do that. Such
-an input is rejected:
+The schema has no `default` for it, because reflection cannot read the value of a
+default argument. Say it in the description if the model should know.
+
+Only the last parameter can have a default argument. A call could give a second one
+only together with the first, and a second is a compile-time error. A tool with several
+arguments that may be left out takes a struct instead. Then each is independent, and the
+schema has the defaults:
 
 ```cpp
 namespace clocks {
+struct Format {
+  std::int64_t seconds;
+  std::string zone{"UTC"};
+  bool with_date{};
+};
+
 [[= schemacpp::tool{"Format a time"}]]
-std::string format(std::int64_t seconds, std::string zone = "UTC",
-                   bool with_date = false);
+std::string format(Format time);
 }
 
-// arguments                          result
-// {"seconds":0}                      format(0)
-// {"seconds":0,"zone":"CET"}         format(0, "CET")
-// {"seconds":0,"with_date":true}     $.zone is required when "with_date" is given
+// {"seconds":0,"with_date":true}     format({.seconds = 0, .with_date = true})
 ```
 
-The schema expresses this rule with `"dependentRequired":{"with_date":["zone"]}`.
-Each defaulted parameter after the first requires its predecessor. The schema
-omits `default` because reflection cannot read a default argument's value. If a tool
-has several independent optional arguments, or should publish its defaults,
-take an aggregate and give its members initializers.
+Or make them `std::optional` parameters with `skip_null` and no default arguments.
 
 All of this applies to a parameter that becomes a member. A lone aggregate
 parameter is the whole argument object instead. Annotate its members, not the
@@ -2079,11 +2089,15 @@ refuse a call with a message for the model, return
 `fail("...")`, as a validator does. For code that needs the `Error` itself,
 `tool_error()` builds it: it is `rejection()` under the name a tool uses.
 
-A tool that returns `T` or `Result<T>` publishes `schema_v<T>` as its
+A tool that returns `T` or `Result<T>` publishes the schema of `T` as its
 `output_schema`, for a host that lists what its tools return beside what they
-take. It is a `std::optional<Json>`, and it is empty for a tool that returns
-`void` or `Status`: the `{}` such a tool answers with says only that the call
-succeeded. A tool that returns `Json` has the output schema `{}`.
+take. It differs from `schema_v<T>` where a member has an initializer. An input may
+leave such a member out, but `encode` always writes it, so an output schema has it in
+`required` and gives no `default`. Only an empty optional with `skip_null`, or a member
+that a patch does not set, can be missing. `output_schema` is a `std::optional<Json>`,
+and it is empty for a tool that returns `void` or `Status`: the `{}` such a tool answers
+with says only that the call succeeded. A tool that returns `Json` has the output schema
+`{}`.
 
 `output_kind` is the `type` of that schema as a `JsonKind`, with `JsonKind::number`
 for integers too. It is empty when the schema has no single type, as for an optional
@@ -2423,7 +2437,7 @@ returns no value:
 
 ```cpp
 static constexpr auto described = schemacpp::describe<^^weather>();
-static_assert(described[0].output_schema == schemacpp::schema_v<Reading>);
+static_assert(described[0].name == "forecast");
 ```
 
 **Without `tool`.** To call any function with JSON arguments and keep its typed
@@ -2783,7 +2797,12 @@ everything in the second.
 |---|---|---|
 | `encode(value)` sorted the keys of embedded `Json` and respelled its numbers and strings | It drops the whitespace and changes nothing else | `encode(value, {.json = schemacpp::JsonSpelling::canonical})`, also for `encode_into`. Needed only where text is compared, hashed or signed |
 | `ToolSet::invoke` let the exceptions of tools and suppliers through | It returns a `std::exception` as an `Error` with `ErrorStage::exception` and an empty `model_message` | `tools.find(name)->invoke(...)`. Remove a `try` around `invoke` that only turned the exception into a failure. A type that is thrown to cancel a call must not derive from `std::exception` |
+| `BoundTool::title` was empty for a tool without a title, so `tool.title == ""` was true | It is an empty optional, and the comparison is false | `!tool.title`. Other uses do not compile: see below |
+| A tool or supplier that returned the error of its own `JsonView::parse` sent the model that text | `model_message` is empty, as it already was for the error of a `decode` | `return schemacpp::fail(error.message)` |
+| `output_schema` was `schema_v<T>` | Members with an initializer are in `required` and have no `default`, because `encode` always writes them. `schema_v<T>` is as it was | None. Every result fits both |
 | A tool's result had `Json` byte for byte, and numbers such as `1e+05` and `1e-07` | `Json` without its whitespace, and `100000` and `1E-7`, as `encode` writes them | None. The values are the same |
+| An unknown enumerator `is not a declared enumerator; must be one of: a, b` | It `must be one of: a, b` | None. Only tests that compare messages notice |
+| `-1` for a `[[= range{.min = 1}]] std::size_t` `must be at least 0` | It `must be at least 1` | None, as above |
 
 **No longer compiles**
 
@@ -2796,6 +2815,7 @@ everything in the second.
 | `encode_checked(value, options)` | `encode(value, options)` with `options.validate = true` |
 | `encode_verbatim_checked(value)` | `encode(value, {.validate = true})`, with `.json` as above |
 | `EncodeOptions::numbers`, `NumberSpelling` | Remove them. There is one spelling, the former `canonical` |
+| A tool with two or more default arguments: `f(int a = 1, int b = 2)` | Take a struct, `struct Args { int a{1}; int b{2}; };`, or `skip_null` optionals without default arguments |
 | `tool.title.empty()`, `std::string title = tool.title` | `!tool.title`, `tool.title.value_or("")`. `BoundTool::title` is an optional |
 | `tools.invoke(name, {.text = text})` | `tools.invoke(name, text)`. The arguments are JSON text, a `Json`, a `JsonObject` or a `JsonView` |
 | `switch` over `ErrorStage` without a `default` | Handle `ErrorStage::exception` |
