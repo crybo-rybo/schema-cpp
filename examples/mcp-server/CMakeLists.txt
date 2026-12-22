@@ -14,7 +14,7 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 if(DEFINED SCHEMACPP_SOURCE_DIR)
   add_subdirectory("${SCHEMACPP_SOURCE_DIR}" schema-cpp)
 else()
-  find_package(schema-cpp 0.11 CONFIG REQUIRED)
+  find_package(schema-cpp 0.12 CONFIG REQUIRED)
 endif()
 
 add_executable(mcp-notes main.cpp server.cpp)

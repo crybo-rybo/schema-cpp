@@ -4,7 +4,7 @@ Where this project is going, why, and what comes next. Read this before starting
 new work, and update it when a decision changes. The [guide](guide.md) says how
 the library behaves today; this page says what we want it to become.
 
-Last reviewed 2026-12-22, against v0.11.0 plus the rename to schema-cpp.
+Last reviewed 2026-12-22, against v0.12.0.
 
 ## What this library is for
 
@@ -36,6 +36,8 @@ place to enjoy C++26. Three things follow:
 6. **Experiments live on branches** until they meet these rules.
 
 ## Done: the five steps from v0.11.0
+
+All five are in v0.12.0.
 
 ### 1. Publish properties in declaration order: done
 

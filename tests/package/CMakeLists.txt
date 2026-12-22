@@ -16,10 +16,10 @@ if(DEFINED SCHEMACPP_SOURCE_DIR)
     DEFINITION PROJECT_VERSION
   )
 else()
-  find_package(schema-cpp 0.11 CONFIG REQUIRED)
+  find_package(schema-cpp 0.12 CONFIG REQUIRED)
   set(SCHEMACPP_CONSUMED_VERSION "${schema-cpp_VERSION}")
   # A dependency may still request the original package in the same build.
-  find_package(schemacpp 0.11 CONFIG REQUIRED)
+  find_package(schemacpp 0.12 CONFIG REQUIRED)
   if(NOT schemacpp_VERSION VERSION_EQUAL SCHEMACPP_CONSUMED_VERSION)
     message(FATAL_ERROR "The two package names resolved to different versions")
   endif()

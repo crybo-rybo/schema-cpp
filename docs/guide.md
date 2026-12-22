@@ -2795,14 +2795,18 @@ everything in the second.
 
 | Before | Now | To keep the old behavior |
 |---|---|---|
+| A schema listed `properties` and `required` sorted by key | They follow the declarations, and a variant's tag comes first | None. Both accept the same documents, but text that is stored, hashed or compared differs |
 | `encode(value)` sorted the keys of embedded `Json` and respelled its numbers and strings | It drops the whitespace and changes nothing else | `encode(value, {.json = schemacpp::JsonSpelling::canonical})`, also for `encode_into`. Needed only where text is compared, hashed or signed |
 | `ToolSet::invoke` let the exceptions of tools and suppliers through | It returns a `std::exception` as an `Error` with `ErrorStage::exception` and an empty `model_message` | `tools.find(name)->invoke(...)`. Remove a `try` around `invoke` that only turned the exception into a failure. A type that is thrown to cancel a call must not derive from `std::exception` |
 | `BoundTool::title` was empty for a tool without a title, so `tool.title == ""` was true | It is an empty optional, and the comparison is false | `!tool.title`. Other uses do not compile: see below |
 | A tool or supplier that returned the error of its own `JsonView::parse` sent the model that text | `model_message` is empty, as it already was for the error of a `decode` | `return schemacpp::fail(error.message)` |
 | `output_schema` was `schema_v<T>` | Members with an initializer are in `required` and have no `default`, because `encode` always writes them. `schema_v<T>` is as it was | None. Every result fits both |
 | A tool's result had `Json` byte for byte, and numbers such as `1e+05` and `1e-07` | `Json` without its whitespace, and `100000` and `1E-7`, as `encode` writes them | None. The values are the same |
+| `[[= range{.min = 0.1f}]]` published and compared with `0.10000000149011612` | It uses `0.1`, the number that a `float` is written as. A `float` default such as `0.1f` is published now too | `range{.min = 0.10000000149011612}` for the bound |
+| `multiple_of` could accept a number that is a multiple only after rounding, such as `2.9e22` for 3 | It checks the decimal that is written, and refuses it | None |
 | An unknown enumerator `is not a declared enumerator; must be one of: a, b` | It `must be one of: a, b` | None. Only tests that compare messages notice |
 | `-1` for a `[[= range{.min = 1}]] std::size_t` `must be at least 0` | It `must be at least 1` | None, as above |
+| An array of the wrong length for a `std::array` or a tuple `must be an array of the declared fixed size` | It `must be an array of exactly 2 items`, with its size | None, as above |
 
 **No longer compiles**
 
@@ -2818,4 +2822,5 @@ everything in the second.
 | A tool with two or more default arguments: `f(int a = 1, int b = 2)` | Take a struct, `struct Args { int a{1}; int b{2}; };`, or `skip_null` optionals without default arguments |
 | `tool.title.empty()`, `std::string title = tool.title` | `!tool.title`, `tool.title.value_or("")`. `BoundTool::title` is an optional |
 | `tools.invoke(name, {.text = text})` | `tools.invoke(name, text)`. The arguments are JSON text, a `Json`, a `JsonObject` or a `JsonView` |
+| A `multiple_of` on a `float` member whose factor has more digits than a `float` is written with | Make the member a `double` |
 | `switch` over `ErrorStage` without a `default` | Handle `ErrorStage::exception` |

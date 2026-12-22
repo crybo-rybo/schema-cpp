@@ -218,41 +218,39 @@ include(FetchContent)
 FetchContent_Declare(
   schema-cpp
   GIT_REPOSITORY https://github.com/crybo-rybo/schema-cpp.git
-  GIT_TAG v0.11.0
+  GIT_TAG v0.12.0
 )
 FetchContent_MakeAvailable(schema-cpp)
-target_link_libraries(my_app PRIVATE schemacpp::schemacpp)
-```
-
-The `v0.11.0` release uses `schemacpp::schemacpp` for C++26 with reflection
-and `schemacpp::json` for the C++23 JSON core. Both require GCC 16.2 or newer.
-
-On `main`, you can also link `schema-cpp::schema-cpp` or `schema-cpp::json`.
-After installing this checkout with `cmake --install build/dev --prefix <prefix>`,
-use the package like this.
-
-```cmake
-find_package(schema-cpp 0.11 CONFIG REQUIRED)
 target_link_libraries(my_app PRIVATE schema-cpp::schema-cpp)
 ```
 
-Existing projects can keep using `find_package(schemacpp 0.11 CONFIG REQUIRED)`
-and the original targets, which stay through 1.x. The C++ namespace and include paths
-remain `schemacpp` and `<schemacpp/...>`.
+`schema-cpp::schema-cpp` is the C++26 library with reflection, and `schema-cpp::json`
+is the C++23 JSON core alone. Both require GCC 16.2 or newer.
 
-schema-cpp is pre-1.0, so minor releases may change the API.
+After installing a checkout with `cmake --install build/dev --prefix <prefix>`,
+use the package like this.
 
-**Upgrading from v0.11.0 to `main`.** The encoding functions and parts of the tools
-changed. The guide lists [every break with its replacement](docs/guide.md#upgrading-from-011).
+```cmake
+find_package(schema-cpp 0.12 CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE schema-cpp::schema-cpp)
+```
 
-**Upgrading from v0.10.x.** The installed package requires a matching minor
-version. Update your CMake version request to `0.11` and rebuild consumers
-with the matching JSON library. Existing qualified annotations such as
-`schemacpp::range` still work. You can now import just the annotations with
-`using namespace schemacpp::annotations;`.
+Existing projects can keep using `find_package(schemacpp 0.12 CONFIG REQUIRED)`
+and the original targets, `schemacpp::schemacpp` and `schemacpp::json`, which stay
+through 1.x. The C++ namespace and include paths remain `schemacpp` and
+`<schemacpp/...>`.
+
+schema-cpp is pre-1.0, so minor releases may change the API. The installed package
+requires a matching minor version, so update the version in `find_package` and rebuild
+with each one.
+
+**Upgrading from v0.11.x.** Schemas list their properties in a new order, and the
+encoding functions and parts of the tools changed. The guide lists
+[every break with its replacement](docs/guide.md#upgrading-from-011).
 
 For earlier releases, see the
-[v0.10.0 upgrade notes](https://github.com/crybo-rybo/schema-cpp/releases/tag/v0.10.0)
+[v0.11.0 upgrade notes](https://github.com/crybo-rybo/schema-cpp/releases/tag/v0.11.0),
+the [v0.10.0 upgrade notes](https://github.com/crybo-rybo/schema-cpp/releases/tag/v0.10.0)
 and the [v0.9.0 migration table](https://github.com/crybo-rybo/schema-cpp/releases/tag/v0.9.0).
 
 ## Build and test
