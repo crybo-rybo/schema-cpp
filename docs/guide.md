@@ -891,10 +891,8 @@ same:
   `std::inplace_vector<std::string, 10>`. Decoding still uses the initializers.
 - `encode` would refuse the value (a NaN, an enum value that is not an
   enumerator, a string that is not UTF-8), or the member is a `Json`.
-- The value is a `float` that is not exactly a decimal of six digits or fewer,
-  or a `double` from 2^53 up to 2^64. `0.5f` and `100.0f` have a default and
-  `0.1f` does not, because a schema cannot find at compile time the digits
-  `encode` writes for it. Use a `double` for such a default.
+- The value is a `double` from 2^53 up to 2^64, because a schema cannot find at
+  compile time the digits `encode` writes for it.
 
 A member that `skip_null` applies to has no `default`. Its absence decodes as
 an empty optional, whatever its initializer.

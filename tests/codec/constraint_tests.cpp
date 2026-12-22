@@ -266,11 +266,12 @@ static_assert(
     R"("required":[],"type":"object"})");
 
 // A float bound is the number a float on it is written as.
-static_assert(mentions(schemacpp::schema_v<FloatBounds>,
-                       R"("min_below":{"minimum":0.1,"type":"number"},)"
-                       R"("max_below":{"maximum":0.1,"type":"number"},)"
-                       R"("min_above":{"minimum":0.7,"type":"number"},)"
-                       R"("max_above":{"maximum":0.7,"type":"number"},)"));
+static_assert(
+    mentions(schemacpp::schema_v<FloatBounds>,
+             R"("min_below":{"default":0.1,"minimum":0.1,"type":"number"},)"
+             R"("max_below":{"default":0.1,"maximum":0.1,"type":"number"},)"
+             R"("min_above":{"default":0.7,"minimum":0.7,"type":"number"},)"
+             R"("max_above":{"default":0.7,"maximum":0.7,"type":"number"},)"));
 static_assert(mentions(
     schemacpp::schema_v<FloatBounds>,
     R"("far":{"default":0,"maximum":17592186000000,"minimum":-0.1,"type":"number"})"));

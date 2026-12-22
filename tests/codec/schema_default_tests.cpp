@@ -170,6 +170,12 @@ struct Defaults {
   float fraction{-0.00390625F};
   float billions{3e9F};
   float ten_billion{1e10F};
+  // Written in fewer digits than the float has, or rounded to it.
+  float tenth{0.1F};
+  float thousandth{-0.001F};
+  float precise{16777217.0F};
+  float many{1234567936.0F};
+  float subnormal{1e-40F};
   std::string name{"Ada"};
   std::string empty{};
   // A quote, a backslash, the short escapes, a control character that has none,
@@ -210,6 +216,11 @@ static_assert(default_of<Defaults>("eighth") == "0.125");
 static_assert(default_of<Defaults>("fraction") == "-0.00390625");
 static_assert(default_of<Defaults>("billions") == "3000000000");
 static_assert(default_of<Defaults>("ten_billion") == "10000000000");
+static_assert(default_of<Defaults>("tenth") == "0.1");
+static_assert(default_of<Defaults>("thousandth") == "-0.001");
+static_assert(default_of<Defaults>("precise") == "16777216");
+static_assert(default_of<Defaults>("many") == "1234567936");
+static_assert(default_of<Defaults>("subnormal") == "1E-40");
 static_assert(default_of<Defaults>("name") == R"("Ada")");
 static_assert(default_of<Defaults>("empty") == R"("")");
 static_assert(default_of<Defaults>("escaped") == R"("say \"hi\"\\\n\t\b\f\r\u0001/)"
@@ -328,17 +339,12 @@ static_assert(
     R"("required":["kept"],"type":"object"})");
 
 // A number is left out where the schema could not be sure of spelling it as
-// encode() does: a float that is not exactly a decimal of six digits or fewer,
-// whose shortest decimal is then not that of the double it is; a double from
-// 2^53 up to 2^64, which std::to_chars may write as an integer; and a value
-// that is not finite, which encode() refuses.
+// encode() does: a double from 2^53 up to 2^64, which std::to_chars may write as
+// an integer; and a value that is not finite, which encode() refuses.
 struct Unspelled {
-  float tenth{0.1F};
-  float thousandth{0.001F};
-  float precise{16777217.0F};
-  float subnormal{1e-40F};
   double large{12345678901234567890.0};
   double beyond{1.8446744073709552e19};
+  float infinite_float{std::numeric_limits<float>::infinity()};
   double infinite{std::numeric_limits<double>::infinity()};
   double missing{std::numeric_limits<double>::quiet_NaN()};
   // One member with a default, so that the others are known to lack theirs for
@@ -346,17 +352,14 @@ struct Unspelled {
   double fine{0.1};
 };
 
-static_assert(default_of<Unspelled>("tenth").empty());
-static_assert(default_of<Unspelled>("thousandth").empty());
-static_assert(default_of<Unspelled>("precise").empty());
-static_assert(default_of<Unspelled>("subnormal").empty());
 static_assert(default_of<Unspelled>("large").empty());
 // From 2^64 up no text fits an integer, so the canonical spelling is encode()'s.
 static_assert(default_of<Unspelled>("beyond") == "1.8446744073709552E19");
+static_assert(default_of<Unspelled>("infinite_float").empty());
 static_assert(default_of<Unspelled>("infinite").empty());
 static_assert(default_of<Unspelled>("missing").empty());
 static_assert(default_of<Unspelled>("fine") == "0.1");
-static_assert(property(schemacpp::schema_v<Unspelled>, "tenth") ==
+static_assert(property(schemacpp::schema_v<Unspelled>, "large") ==
               R"({"type":"number"})");
 
 // A value that encode() refuses has no default: an enum value that is no
@@ -477,10 +480,8 @@ TEST_CASE("the default of an enum member is the name encode() writes") {
 
 TEST_CASE("a schema leaves out the default of a number it could misspell") {
   // The spelling a schema has at compile time is the canonical spelling of the
-  // number as a double, which is not what encode() writes for these.
+  // number as a double, which is not what encode() writes for this one.
   const Unspelled values{};
-  CHECK(encoded(values.tenth) == "0.1");
-  CHECK(canonical(static_cast<double>(values.tenth)) == "0.10000000149011612");
   CHECK(encoded(values.large) == "12345678901234567168");
   CHECK(canonical(values.large) == "1.2345678901234567E19");
   // And it is what encode() writes for one that has a default.
