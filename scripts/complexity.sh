@@ -9,7 +9,9 @@
 #
 # lizard counts decisions from tokens, so it reads `^^`, splices, and
 # `template for` like any other code; an `if constexpr` branch counts as a
-# decision, as it does for a reader. clang-tidy's cognitive-complexity check
+# decision, as it does for a reader. It takes an annotation on a function for
+# code outside any function, and reports the file as *global*, unless the name is
+# qualified: [[= schemacpp::tool{...}]]. clang-tidy's cognitive-complexity check
 # (.clang-tidy) applies on top of this to the C++23 code.
 
 set -euo pipefail
@@ -25,7 +27,7 @@ lizard=("${TOOL[@]}")
 readonly max_ccn=15
 readonly max_lines=80
 readonly max_parameters=6
-readonly sources=(include src examples tests)
+readonly sources=(include src apps examples tests)
 
 case "${1:-}" in
   "")
