@@ -98,15 +98,18 @@ API.** Step 4 should start there. What was decided:
 - **The model always supplies a member that has a default**, and the description says
   what the default is. `null` does not stand for the default: it would mean something
   else for an optional member, and `decode` would need a rule of its own.
-- **A default argument is refused** unless the parameter is a `std::optional`, because
-  reflection cannot read its value and so the model could not be told of it. Tools
+- **A default argument is refused**, because reflection cannot read its value and so the
+  model could not be told of it. That goes for a `std::optional` too: `limit = 10` looks
+  the same as `limit = std::nullopt`, and a model that sends `null` never gets the 10. Tools
   written for the standard form often have one, so watch in step 4 whether this gets
   in the way. The other choice is to require the argument and say nothing.
 - **Refused rather than approximated:** maps, `extra`, raw `Json`, recursion, tuples,
   patches, a root that is not an object. An array of key and value objects would
   express a map, but `decode` would then have to read a second shape of the same type.
 - **Every object is written where it is used**, because OpenAI allows nothing beside a
-  `$ref`, where a member's own description goes.
+  `$ref`, where a member's own description goes. The standard form does the same, so a
+  strict schema is no larger for it. If a real model outgrows this, allow a `$ref`
+  where a member has no description.
 - **A user's `keyword` goes into the description** by name and value. Claude models after
   5.5 return an error for most keywords they do not know.
 - **Output schemas stay standard.** The host writes a result.
