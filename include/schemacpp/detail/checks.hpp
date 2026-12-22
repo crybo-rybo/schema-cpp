@@ -70,13 +70,14 @@ compare_exactly(const Integer integer, const double number) noexcept {
 struct no_json {};
 
 // Floats from json_node check parsed value (schema parity) then converted value
-// (rounding); `[[maybe_unused]]` Source splits decode/validate specializations.
+// (rounding); `[[maybe_unused]]` Source splits decode/validate specializations. A
+// `float` and its limit compare as the numbers they are written as do.
 template <typename Number, typename Source>
 [[nodiscard]] constexpr bool
 meets_end(const Number value, const Number limit, const checked_end& end,
           [[maybe_unused]] const Source view, const auto& here) {
   if constexpr (std::floating_point<Number> && std::same_as<Source, json_node>) {
-    if (!within(compare_parsed(view, static_cast<double>(limit)), end)) {
+    if (!within(compare_parsed(view, end.value.floating), end)) {
       here.report(IssueKind::violated_constraint, end.reason);
       return false;
     }
@@ -137,6 +138,17 @@ template <std::meta::info Constraint, typename Number, typename Source>
   return std::fmod(*view.number(), factor) == 0.0;
 }
 
+// A float is a multiple if the number it is written as is one.
+template <std::floating_point Number>
+[[nodiscard]] constexpr bool is_floating_multiple(const Number value,
+                                                  const double factor) noexcept {
+  if constexpr (std::same_as<Number, float>) {
+    return std::fmod(written_number(value), factor) == 0.0;
+  } else {
+    return std::fmod(value, factor) == 0.0;
+  }
+}
+
 // Floats from json_node check parsed then converted; `[[maybe_unused]]` Source splits
 // decode/validate specializations (see meets_size).
 template <std::meta::info Constraint, typename Number, typename Source>
@@ -144,22 +156,21 @@ template <std::meta::info Constraint, typename Number, typename Source>
                                             [[maybe_unused]] const Source view,
                                             const auto& here) {
   constexpr checked_multiple multiple = checked_multiple_of(Constraint, ^^Number);
-  constexpr auto factor = bound_value<Number>(multiple.value);
   if constexpr (std::floating_point<Number> && std::same_as<Source, json_node>) {
-    if (!is_parsed_multiple(view, multiple, static_cast<double>(factor))) {
+    if (!is_parsed_multiple(view, multiple, multiple.value.floating)) {
       here.report(IssueKind::violated_constraint, multiple.reason);
       return false;
     }
-    if (std::fmod(value, factor) != Number{0}) {
+    if (!is_floating_multiple(value, multiple.value.floating)) {
       here.report(IssueKind::violated_constraint, multiple.rounded_reason);
       return false;
     }
   } else if constexpr (std::floating_point<Number>) {
-    if (std::fmod(value, factor) != Number{0}) {
+    if (!is_floating_multiple(value, multiple.value.floating)) {
       here.report(IssueKind::violated_constraint, multiple.reason);
       return false;
     }
-  } else if (value % factor != 0) {
+  } else if (value % bound_value<Number>(multiple.value) != 0) {
     here.report(IssueKind::violated_constraint, multiple.reason);
     return false;
   }

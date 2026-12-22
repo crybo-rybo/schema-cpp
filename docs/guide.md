@@ -1640,12 +1640,14 @@ status.error().message;
 `validate` goes through everything decoding goes through: optionals, vectors,
 arrays, maps, variants, nested and flattened members. It skips normalizers
 and checks every member, including one that still holds its default.
-It checks a `float` or a `double` once, as the value it is. Decoding also
-checks the number as its text spelled it unless a normalizer changes it.
-The two can differ for a `float` on its bound. With `range{.min = 0.1f}`, the
-bound is 0.10000000149011612. `0.1f` meets it, but `encode` writes that value as
-`0.1`, which decoding refuses. Use a `double`, or a bound that is short in
-binary, such as `0.25f`.
+A `double` is checked as the value it is, and a `float` as the number `encode`
+writes for it: `0.1f` is 0.10000000149011612, and is written `0.1`. A bound is
+that number too, so `range{.max = 0.1f}` publishes `"maximum":0.1`, and
+`validate`, decoding and the schema agree about every `float`. Decoding also
+checks the number as its text spelled it unless a normalizer changes it, so it
+refuses `0.10000000149011612` there. A large `float` has few digits left after the
+point: `2097152.25f` is written `2097152.2`, which is no `multiple_of{0.25}`. Use a
+`double` where that matters.
 
 `validate` accepts any type that `encode` takes. It checks constraints,
 validators and [domain conversions](#adapting-a-domain-type). It skips
