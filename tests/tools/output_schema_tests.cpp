@@ -162,8 +162,8 @@ TEST_CASE("a bound tool carries the schema of what it returns") {
   CHECK(
       tools[0].output_schema->text ==
       R"({"additionalProperties":false,"properties":{"degrees":{"type":"number"},)"
-      R"("label":{"anyOf":[{"type":"string"},{"type":"null"}]},)"
-      R"("unit":{"default":"celsius","enum":["celsius","fahrenheit"],"type":"string"}},)"
+      R"("unit":{"default":"celsius","enum":["celsius","fahrenheit"],"type":"string"},)"
+      R"("label":{"anyOf":[{"type":"string"},{"type":"null"}]}},)"
       R"("required":["degrees","label"],"type":"object"})");
 
   // The schema describes what a call answers with.

@@ -47,9 +47,10 @@ static_assert(!Clearable<std::optional<std::variant<int, std::string>>>);
 
 static_assert(
     schemacpp::schema_v<Update> ==
-    R"({"additionalProperties":false,"properties":{"nickName":{"anyOf":[)"
-    R"({"type":"string"},{"type":"null"}]},"rank":{"anyOf":[{"type":"integer"},)"
-    R"({"type":"null"}]},"userName":{"type":"string"}},"required":[],"type":"object"})");
+    R"({"additionalProperties":false,"properties":{"userName":{"type":"string"},)"
+    R"("nickName":{"anyOf":[{"type":"string"},{"type":"null"}]},)"
+    R"("rank":{"anyOf":[{"type":"integer"},{"type":"null"}]}},)"
+    R"("required":[],"type":"object"})");
 
 using Entries = std::vector<std::string>;
 

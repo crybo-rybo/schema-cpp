@@ -184,10 +184,10 @@ template <typename Type>
 static_assert(
     schemacpp::schema_v<Ages> ==
     R"({"additionalProperties":false,"properties":{)"
+    R"("inclusive":{"default":0,"maximum":150,"minimum":0,"type":"integer"},)"
+    R"("exclusive":{"default":0,"exclusiveMaximum":10,"exclusiveMinimum":0,"type":"integer"},)"
     R"("at_least":{"default":0,"minimum":1,"type":"integer"},)"
     R"("at_most":{"default":0,"maximum":10,"type":"integer"},)"
-    R"("exclusive":{"default":0,"exclusiveMaximum":10,"exclusiveMinimum":0,"type":"integer"},)"
-    R"("inclusive":{"default":0,"maximum":150,"minimum":0,"type":"integer"},)"
     R"("mixed":{"default":0,"exclusiveMaximum":5,"minimum":-5,"type":"integer"}},)"
     R"("required":[],"type":"object"})");
 
@@ -197,16 +197,17 @@ static_assert(
 static_assert(
     schemacpp::schema_v<OneSidedIntegerBounds> ==
     R"({"additionalProperties":false,"properties":{)"
-    R"("signed_emax":{"exclusiveMaximum":10,"type":"integer"},)"
-    R"("signed_emin":{"exclusiveMinimum":0,"type":"integer"},)"
-    R"("signed_max":{"maximum":10,"type":"integer"},)"
     R"("signed_min":{"minimum":1,"type":"integer"},)"
-    R"("unsigned_emax":{"exclusiveMaximum":100,"minimum":0,"type":"integer"},)"
-    R"("unsigned_emin":{"exclusiveMinimum":0,"type":"integer"},)"
+    R"("signed_max":{"maximum":10,"type":"integer"},)"
+    R"("signed_emin":{"exclusiveMinimum":0,"type":"integer"},)"
+    R"("signed_emax":{"exclusiveMaximum":10,"type":"integer"},)"
+    R"("unsigned_min":{"minimum":1,"type":"integer"},)"
     R"("unsigned_max":{"maximum":100,"minimum":0,"type":"integer"},)"
-    R"("unsigned_min":{"minimum":1,"type":"integer"}},)"
-    R"("required":["signed_emax","signed_emin","signed_max","signed_min",)"
-    R"("unsigned_emax","unsigned_emin","unsigned_max","unsigned_min"],)"
+    R"("unsigned_emin":{"exclusiveMinimum":0,"type":"integer"},)"
+    R"("unsigned_emax":{"exclusiveMaximum":100,"minimum":0,"type":"integer"}},)"
+    R"("required":["signed_min","signed_max","signed_emin","signed_emax",)"
+    R"("unsigned_min","unsigned_max","unsigned_emin",)"
+    R"("unsigned_emax"],)"
     R"("type":"object"})");
 
 // A floating-point bound is spelled as the encoder spells the double, a float
@@ -214,31 +215,31 @@ static_assert(
 static_assert(
     schemacpp::schema_v<Shares> ==
     R"({"additionalProperties":false,"properties":{)"
-    R"("celsius":{"default":0,"minimum":-273.15,"type":"number"},)"
     R"("share":{"default":0,"exclusiveMinimum":0,"maximum":1,"type":"number"},)"
+    R"("celsius":{"default":0,"minimum":-273.15,"type":"number"},)"
     R"("tiny":{"default":0,"exclusiveMaximum":0.10000000149011612,"type":"number"},)"
-    R"("whole":{"default":0,"maximum":100,"type":"integer"},)"
-    R"("wide":{"default":0,"maximum":1E300,"minimum":1E-7,"type":"number"}},)"
+    R"("wide":{"default":0,"maximum":1E300,"minimum":1E-7,"type":"number"},)"
+    R"("whole":{"default":0,"maximum":100,"type":"integer"}},)"
     R"("required":[],"type":"object"})");
 
 static_assert(
     schemacpp::schema_v<Steps> ==
     R"({"additionalProperties":false,"properties":{)"
-    R"("both":{"default":0,"maximum":20,"minimum":0,"multipleOf":3,"type":"integer"},)"
     R"("five":{"default":0,"multipleOf":5,"type":"integer"},)"
-    R"("quarter":{"default":0,"multipleOf":0.25,"type":"number"}},)"
+    R"("quarter":{"default":0,"multipleOf":0.25,"type":"number"},)"
+    R"("both":{"default":0,"maximum":20,"minimum":0,"multipleOf":3,"type":"integer"}},)"
     R"("required":[],"type":"object"})");
 
 // A pattern is written as a JSON string, escapes and all.
 static_assert(
     schemacpp::schema_v<Texts> ==
     R"({"additionalProperties":false,"properties":{)"
+    R"("short_name":{"maxLength":3,"minLength":1,"type":"string"},)"
     R"("at_least_two":{"minLength":2,"type":"string"},)"
     R"("at_most_one":{"maxLength":1,"type":"string"},)"
     R"("digits":{"pattern":"^\\d+$","type":"string"},)"
-    R"("short_name":{"maxLength":3,"minLength":1,"type":"string"},)"
     R"("slug":{"maxLength":8,"pattern":"^[a-z]+$","type":"string"}},)"
-    R"("required":["at_least_two","at_most_one","digits","short_name","slug"],)"
+    R"("required":["short_name","at_least_two","at_most_one","digits","slug"],)"
     R"("type":"object"})");
 
 static_assert(schemacpp::schema_v<Lists> ==
@@ -252,23 +253,23 @@ static_assert(schemacpp::schema_v<Lists> ==
 // null stays allowed; a description stays beside anyOf.
 static_assert(schemacpp::schema_v<Optionals> ==
               R"({"additionalProperties":false,"properties":{)"
-              R"("code":{"anyOf":[{"minLength":2,"type":"string"},{"type":"null"}]},)"
+              R"("percent":{"anyOf":[{"maximum":100,"minimum":0,"type":"integer"},)"
+              R"({"type":"null"}],"description":"Percent"},)"
               R"("flags":{"anyOf":[{"items":{"minimum":0,"type":"integer"},)"
               R"("maxItems":2,"minItems":1,"type":"array"},)"
               R"({"type":"null"}]},)"
-              R"("percent":{"anyOf":[{"maximum":100,"minimum":0,"type":"integer"},)"
-              R"({"type":"null"}],"description":"Percent"}},)"
+              R"("code":{"anyOf":[{"minLength":2,"type":"string"},{"type":"null"}]}},)"
               R"("required":[],"type":"object"})");
 
-static_assert(
-    schemacpp::schema_v<Mark> ==
-    R"({"anyOf":[{"additionalProperties":false,"properties":{)"
-    R"("radius":{"default":0,"exclusiveMinimum":0,"type":"number"},)"
-    R"("type":{"enum":["circle"],"type":"string"}},"required":["type"],"type":"object"},)"
-    R"({"additionalProperties":false,"properties":{)"
-    R"("text":{"minLength":1,"type":"string"},)"
-    R"("type":{"enum":["label"],"type":"string"}},"required":["text","type"],)"
-    R"("type":"object"}]})");
+static_assert(schemacpp::schema_v<Mark> ==
+              R"({"anyOf":[{"additionalProperties":false,"properties":{)"
+              R"("type":{"enum":["circle"],"type":"string"},)"
+              R"("radius":{"default":0,"exclusiveMinimum":0,"type":"number"}},)"
+              R"("required":["type"],"type":"object"},)"
+              R"({"additionalProperties":false,"properties":{)"
+              R"("type":{"enum":["label"],"type":"string"},)"
+              R"("text":{"minLength":1,"type":"string"}},"required":["type","text"],)"
+              R"("type":"object"}]})");
 
 // ---- Decoding ----------------------------------------------------------------
 
@@ -614,10 +615,10 @@ struct Book {
 // The keywords go to the owned value's schema, inside an optional's anyOf.
 static_assert(schemacpp::schema_v<constrained::Boxed> ==
               R"({"additionalProperties":false,"properties":{)"
+              R"("level":{"maximum":10,"minimum":0,"type":"integer"},)"
               R"("code":{"anyOf":[{"minLength":2,"type":"string"},{"type":"null"}]},)"
-              R"("gain":{"exclusiveMaximum":2.5,"type":"number"},)"
-              R"("level":{"maximum":10,"minimum":0,"type":"integer"}},)"
-              R"("required":["code","gain","level"],"type":"object"})");
+              R"("gain":{"exclusiveMaximum":2.5,"type":"number"}},)"
+              R"("required":["level","code","gain"],"type":"object"})");
 
 // An item bound sits beside "items", whatever its element's schema: here the
 // root's own "#".

@@ -124,15 +124,16 @@ static_assert(schemacpp::schema_v<std::map<std::string, Bytes>> ==
 static_assert(schemacpp::schema_v<Digest> ==
               R"({"contentEncoding":"base64","type":"string"})");
 
-static_assert(schemacpp::schema_v<ImageContent> ==
-              R"({"additionalProperties":false,"properties":{)"
-              R"("data":{"contentEncoding":"base64","contentMediaType":"image/png",)"
-              R"("description":"Raw PNG bytes","type":"string"},)"
-              R"("fallback":{"contentEncoding":"base64","default":"","type":"string"},)"
-              R"("tag":{"contentEncoding":"base64","default":"SGk=","type":"string"},)"
-              R"("thumbnail":{"anyOf":[{"contentEncoding":"base64","type":"string"},)"
-              R"({"type":"null"}]}},)"
-              R"("required":["data"],"type":"object"})");
+static_assert(
+    schemacpp::schema_v<ImageContent> ==
+    R"({"additionalProperties":false,"properties":{)"
+    R"("data":{"contentEncoding":"base64","contentMediaType":"image/png",)"
+    R"("description":"Raw PNG bytes","type":"string"},)"
+    R"("thumbnail":{"anyOf":[{"contentEncoding":"base64","type":"string"},)"
+    R"({"type":"null"}]},)"
+    R"("tag":{"contentEncoding":"base64","default":"SGk=","type":"string"},)"
+    R"("fallback":{"contentEncoding":"base64","default":"","type":"string"}},)"
+    R"("required":["data"],"type":"object"})");
 
 static_assert(schemacpp::fields_v<ImageContent>[0].key == "data");
 static_assert(schemacpp::fields_v<ImageContent>[0].schema ==

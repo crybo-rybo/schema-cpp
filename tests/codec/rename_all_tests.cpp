@@ -59,7 +59,7 @@ template <naming_rule Rule> struct[[= rename_all{Rule}]] Limits {
 
 static_assert(
     schemacpp::schema_v<Tool> ==
-    R"({"additionalProperties":false,"properties":{"_meta":{},"inputSchema":{},"name":{"type":"string"},"readOnlyHint":{"anyOf":[{"type":"boolean"},{"type":"null"}]}},"required":["_meta","inputSchema","name","readOnlyHint"],"type":"object"})");
+    R"({"additionalProperties":false,"properties":{"name":{"type":"string"},"inputSchema":{},"readOnlyHint":{"anyOf":[{"type":"boolean"},{"type":"null"}]},"_meta":{}},"required":["name","inputSchema","readOnlyHint","_meta"],"type":"object"})");
 static_assert(schemacpp::keys_v<Tool> ==
               std::array<std::string_view, 4>{"_meta", "inputSchema", "name",
                                               "readOnlyHint"});
@@ -249,7 +249,7 @@ struct[[= rename_all{camel_case}]] Settings {
 
 static_assert(
     schemacpp::schema_v<Settings> ==
-    R"({"additionalProperties":false,"properties":{"rateLimits":{"additionalProperties":false,"default":{"max-tokens":5,"model":"m","read-only-hint":null},"properties":{"max-tokens":{"default":0,"type":"integer"},"model":{"type":"string"},"read-only-hint":{"anyOf":[{"type":"boolean"},{"type":"null"}]}},"required":["model","read-only-hint"],"type":"object"},"retryPolicy":{"additionalProperties":false,"default":{"max_attempts":3},"properties":{"max_attempts":{"default":0,"type":"integer"}},"required":[],"type":"object"},"waterLevel":{"default":"HIGH_WATER","enum":["LOW_WATER","HIGH_WATER","OFF"],"type":"string"}},"required":[],"type":"object"})");
+    R"({"additionalProperties":false,"properties":{"waterLevel":{"default":"HIGH_WATER","enum":["LOW_WATER","HIGH_WATER","OFF"],"type":"string"},"rateLimits":{"additionalProperties":false,"default":{"max-tokens":5,"model":"m","read-only-hint":null},"properties":{"max-tokens":{"default":0,"type":"integer"},"model":{"type":"string"},"read-only-hint":{"anyOf":[{"type":"boolean"},{"type":"null"}]}},"required":["model","read-only-hint"],"type":"object"},"retryPolicy":{"additionalProperties":false,"default":{"max_attempts":3},"properties":{"max_attempts":{"default":0,"type":"integer"}},"required":[],"type":"object"}},"required":[],"type":"object"})");
 
 // Class annotations beside the rule read the members it renamed.
 struct[[ = rename_all{camel_case}, = schemacpp::skip_null ]] Sparse {
@@ -262,7 +262,7 @@ struct[[ = rename_all{camel_case}, = schemacpp::skip_null ]] Sparse {
 
 static_assert(
     schemacpp::schema_v<Sparse> ==
-    R"({"additionalProperties":false,"properties":{"pageIndex":{"type":"integer"},"pageSize":{"anyOf":[{"type":"integer"},{"type":"null"}]},"rowOffset":{"default":0,"description":"Rows to leave out","type":"integer"}},"required":["pageIndex"],"type":"object"})");
+    R"({"additionalProperties":false,"properties":{"pageSize":{"anyOf":[{"type":"integer"},{"type":"null"}]},"pageIndex":{"type":"integer"},"rowOffset":{"default":0,"description":"Rows to leave out","type":"integer"}},"required":["pageIndex"],"type":"object"})");
 
 // A field that reaches an object through a flattened member follows the class
 // that declares it: the flattened class's rule, and not the enclosing one's.
@@ -317,7 +317,7 @@ static_assert(schemacpp::tags_v<Block> ==
               std::array<std::string_view, 2>{"text_block", "image_block"});
 static_assert(
     schemacpp::schema_v<Block> ==
-    R"({"anyOf":[{"additionalProperties":false,"properties":{"bodyText":{"type":"string"},"type":{"enum":["text_block"],"type":"string"}},"required":["bodyText","type"],"type":"object"},{"additionalProperties":false,"properties":{"image_url":{"type":"string"},"type":{"enum":["image_block"],"type":"string"}},"required":["image_url","type"],"type":"object"}]})");
+    R"({"anyOf":[{"additionalProperties":false,"properties":{"type":{"enum":["text_block"],"type":"string"},"bodyText":{"type":"string"}},"required":["type","bodyText"],"type":"object"},{"additionalProperties":false,"properties":{"type":{"enum":["image_block"],"type":"string"},"image_url":{"type":"string"}},"required":["type","image_url"],"type":"object"}]})");
 
 // A class template states one rule for every specialization.
 template <typename Value> struct[[= rename_all{pascal_case}]] Tagged {
@@ -513,7 +513,9 @@ TEST_CASE("a class's rule names its members in JSON") {
   // The guide's value.
   const Tool guide{
       .name = "search", .input_schema = {"{}"}, .read_only_hint = true, .meta = {"{}"}};
-  CHECK(encoded(guide) ==
+  const auto verbatim = schemacpp::encode_verbatim(guide);
+  REQUIRE(verbatim);
+  CHECK(verbatim->text ==
         R"({"_meta":{},"inputSchema":{},"name":"search","readOnlyHint":true})");
 }
 

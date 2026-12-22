@@ -114,13 +114,13 @@ static_assert(schemacpp::schema_v<SchemaDoc> == R"({"type":"object"})");
 
 static_assert(schemacpp::input_schema_v<McpTool> ==
               R"({"additionalProperties":false,"properties":{)"
+              R"("name":{"type":"string"},)"
               R"("input_schema":{"description":"Tool parameter schema",)"
               R"("examples":[{"type":"object"}],"type":"object"},)"
-              R"("meta":{"type":"object"},)"
-              R"("name":{"type":"string"},)"
               R"("output_schema":{"anyOf":[{"type":"object"},{"type":"null"}]},)"
+              R"("meta":{"type":"object"},)"
               R"("tags":{"type":"array"}},)"
-              R"("required":["input_schema","name"],"type":"object"})");
+              R"("required":["name","input_schema"],"type":"object"})");
 
 static_assert(schemacpp::fields_v<McpTool>[0].key == "input_schema");
 static_assert(schemacpp::fields_v<McpTool>[0].schema ==
@@ -375,8 +375,8 @@ TEST_CASE("JsonObject and JsonArray work in variants, patches, and bound tools")
   REQUIRE(tools.size() == 1);
   CHECK(tools[0].input_schema.text ==
         R"({"additionalProperties":false,"properties":{)"
-        R"("filters":{"anyOf":[{"type":"array"},{"type":"null"}]},)"
-        R"("schema":{"description":"Schema object","type":"object"}},)"
+        R"("schema":{"description":"Schema object","type":"object"},)"
+        R"("filters":{"anyOf":[{"type":"array"},{"type":"null"}]}},)"
         R"("required":["schema"],"type":"object"})");
   REQUIRE(tools[0].output_schema.has_value());
   CHECK(tools[0].output_schema->text == R"({"type":"object"})");

@@ -203,8 +203,9 @@ TEST_CASE("a call ends after any of several trailing defaults") {
         R"({"additionalProperties":false,)"
         R"("dependentRequired":{"fourth":["third"],"third":["second"]},)"
         R"("properties":{)"
-        R"("first":{"type":"string"},"fourth":{"type":"string"},)"
-        R"("second":{"type":"string"},"third":{"type":"string"}},)"
+        R"("first":{"type":"string"},)"
+        R"("second":{"type":"string"},"third":{"type":"string"},)"
+        R"("fourth":{"type":"string"}},)"
         R"("required":["first"],"type":"object"})");
   CHECK(join(json(R"({"first":"1"})"))->text == R"("1bcd")");
   CHECK(join(json(R"({"first":"1","second":"2"})"))->text == R"("12cd")");
@@ -286,8 +287,8 @@ TEST_CASE("a defaulted parameter keeps its annotations and its passing conventio
       R"({"additionalProperties":false,)"
       R"("dependentRequired":{"margin":["fill"],"repeat":["margin"]},)"
       R"("properties":{)"
-      R"("fill":{"description":"What to pad with","maxLength":1,"minLength":1,"type":"string"},)"
       R"("line":{"type":"string"},)"
+      R"("fill":{"description":"What to pad with","maxLength":1,"minLength":1,"type":"string"},)"
       R"("margin":{"additionalProperties":false,"properties":{"width":{"default":2,"type":"integer"}},"required":[],"type":"object"},)"
       R"("repeat":{"maximum":4,"minimum":0,"type":"integer"}},)"
       R"("required":["line"],"type":"object"})");
@@ -335,8 +336,9 @@ TEST_CASE("a toolbox member function keeps its default arguments") {
 
   // After an explicit object parameter too.
   CHECK(tools[1].input_schema.text ==
-        R"({"additionalProperties":false,"properties":{"spaced":{"type":"boolean"},)"
-        R"("unit":{"type":"string"}},"required":["unit"],"type":"object"})");
+        R"({"additionalProperties":false,"properties":{)"
+        R"("unit":{"type":"string"},"spaced":{"type":"boolean"}},)"
+        R"("required":["unit"],"type":"object"})");
   CHECK(tools[1].invoke(json(R"({"unit":"m"})"))->text == R"("5m")");
   CHECK(tools[1].invoke(json(R"({"unit":"m","spaced":true})"))->text == R"("5 m")");
 }
@@ -435,8 +437,9 @@ TEST_CASE("the guide's parameter examples say what the code does") {
   REQUIRE(found.size() == 1);
   CHECK(found[0].input_schema.text ==
         R"({"additionalProperties":false,)"
-        R"("properties":{"limit":{"maximum":50,"minimum":1,"type":"integer"},)"
-        R"("query":{"description":"Title or author","type":"string"}},)"
+        R"("properties":{)"
+        R"("query":{"description":"Title or author","type":"string"},)"
+        R"("limit":{"maximum":50,"minimum":1,"type":"integer"}},)"
         R"("required":["query"],"type":"object"})");
   const auto ten = found[0].invoke(json(R"({"query":"dune"})"));
   REQUIRE(ten.has_value());

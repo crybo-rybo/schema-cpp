@@ -391,69 +391,71 @@ namespace flat {
 
 // The flattened member has no property of its own: its fields are the object's.
 static_assert(schemacpp::schema_v<ToolList> ==
-              R"({"additionalProperties":false,"properties":{"next_cursor":{"anyOf":[)"
-              R"({"type":"string"},{"type":"null"}]},"tools":{"items":{)"
+              R"({"additionalProperties":false,"properties":{"tools":{"items":{)"
               R"("additionalProperties":false,"properties":{"name":{"type":"string"}},)"
-              R"("required":["name"],"type":"object"},"type":"array"}},)"
-              R"("required":["next_cursor","tools"],"type":"object"})");
+              R"("required":["name"],"type":"object"},"type":"array"},)"
+              R"("next_cursor":{"anyOf":[{"type":"string"},{"type":"null"}]}},)"
+              R"("required":["tools","next_cursor"],"type":"object"})");
 
 static_assert(
     schemacpp::schema_v<Record> ==
-    R"({"additionalProperties":false,"properties":{"created_at":{"type":"string"},)"
-    R"("id":{"type":"integer"},)"
-    R"("next_cursor":{"anyOf":[{"type":"string"},{"type":"null"}]},)"
-    R"("updated_by":{"type":"string"}},)"
-    R"("required":["created_at","id","next_cursor","updated_by"],"type":"object"})");
+    R"({"additionalProperties":false,"properties":{)"
+    R"("id":{"type":"integer"},"created_at":{"type":"string"},)"
+    R"("updated_by":{"type":"string"},)"
+    R"("next_cursor":{"anyOf":[{"type":"string"},{"type":"null"}]}},)"
+    R"("required":["id","created_at","updated_by","next_cursor"],"type":"object"})");
 
 // A member's description and constraints go where its property does, and its
 // initializer keeps it out of `required`.
-static_assert(schemacpp::schema_v<Search> ==
-              R"({"additionalProperties":false,"properties":{"cursor":{"anyOf":[)"
-              R"({"type":"string"},{"type":"null"}]},"limit":{"default":10,)"
-              R"("description":"How many to return","maximum":100,"minimum":1,)"
-              R"("type":"integer"},"query":{"type":"string"}},)"
-              R"("required":["cursor","query"],"type":"object"})");
+static_assert(
+    schemacpp::schema_v<Search> ==
+    R"({"additionalProperties":false,"properties":{"query":{"type":"string"},)"
+    R"("limit":{"default":10,"description":"How many to return",)"
+    R"("maximum":100,"minimum":1,"type":"integer"},)"
+    R"("cursor":{"anyOf":[{"type":"string"},{"type":"null"}]}},)"
+    R"("required":["query","cursor"],"type":"object"})");
 
 // Cursor's skip_null leaves its `next_cursor` out of `required`, and Feed, which
 // has none, keeps its own optional member in.
-static_assert(
-    schemacpp::schema_v<Feed> ==
-    R"({"additionalProperties":false,"properties":{"next_cursor":{"anyOf":[)"
-    R"({"type":"string"},{"type":"null"}]},"title":{"anyOf":[{"type":"string"},)"
-    R"({"type":"null"}]},"total":{"anyOf":[{"type":"integer"},{"type":"null"}]}},)"
-    R"("required":["title","total"],"type":"object"})");
+static_assert(schemacpp::schema_v<Feed> ==
+              R"({"additionalProperties":false,"properties":{)"
+              R"("title":{"anyOf":[{"type":"string"},{"type":"null"}]},)"
+              R"("next_cursor":{"anyOf":[{"type":"string"},{"type":"null"}]},)"
+              R"("total":{"anyOf":[{"type":"integer"},{"type":"null"}]}},)"
+              R"("required":["title","total"],"type":"object"})");
 
-static_assert(
-    schemacpp::schema_v<Query> ==
-    R"({"additionalProperties":false,"properties":{"limit":{"type":"integer"},)"
-    R"("offset":{"type":"integer"},"text":{"type":"string"}},)"
-    R"("required":["text"],"type":"object"})");
+static_assert(schemacpp::schema_v<Query> ==
+              R"({"additionalProperties":false,"properties":{"text":{"type":"string"},)"
+              R"("limit":{"type":"integer"},"offset":{"type":"integer"}},)"
+              R"("required":["text"],"type":"object"})");
 
-// The tag's property and its place in `required` sort among the flattened keys.
+// The tag comes before the flattened keys, in the properties and in `required`.
 static_assert(
     schemacpp::schema_v<Outcome> ==
     R"({"anyOf":[{"additionalProperties":false,"properties":{)"
-    R"("created_at":{"type":"string"},"type":{"enum":["audited"],"type":"string"},)"
-    R"("updated_by":{"type":"string"}},"required":["created_at","type","updated_by"],)"
+    R"("type":{"enum":["audited"],"type":"string"},)"
+    R"("created_at":{"type":"string"},)"
+    R"("updated_by":{"type":"string"}},"required":["type","created_at","updated_by"],)"
     R"("type":"object"},{"additionalProperties":false,"properties":{)"
-    R"("label":{"type":"string"},"next_cursor":{"anyOf":[{"type":"string"},)"
-    R"({"type":"null"}]},"type":{"enum":["paged"],"type":"string"}},)"
-    R"("required":["label","next_cursor","type"],"type":"object"}]})");
+    R"("type":{"enum":["paged"],"type":"string"},)"
+    R"("next_cursor":{"anyOf":[{"type":"string"},{"type":"null"}]},)"
+    R"("label":{"type":"string"}},)"
+    R"("required":["type","next_cursor","label"],"type":"object"}]})");
 
 // A root that contains itself through a flattened member refers to itself, and
 // the flattened class, whose fields are written in place, is no definition.
-static_assert(
-    schemacpp::schema_v<Folder> ==
-    R"({"additionalProperties":false,"properties":{"folders":{"items":{"$ref":"#"},)"
-    R"("type":"array"},"name":{"type":"string"}},"required":["folders","name"],)"
-    R"("type":"object"})");
+static_assert(schemacpp::schema_v<Folder> ==
+              R"({"additionalProperties":false,"properties":{"name":{"type":"string"},)"
+              R"("folders":{"items":{"$ref":"#"},"type":"array"}},)"
+              R"("required":["name","folders"],"type":"object"})");
 
 // The flattened class is a value in its own right too, with its own schema.
 static_assert(
     schemacpp::schema_v<Children> ==
     R"({"$defs":{"flat.Folder":{"additionalProperties":false,"properties":{)"
-    R"("folders":{"items":{"$ref":"#/$defs/flat.Folder"},"type":"array"},)"
-    R"("name":{"type":"string"}},"required":["folders","name"],"type":"object"}},)"
+    R"("name":{"type":"string"},)"
+    R"("folders":{"items":{"$ref":"#/$defs/flat.Folder"},"type":"array"}},)"
+    R"("required":["name","folders"],"type":"object"}},)"
     R"("additionalProperties":false,"properties":{"folders":{"items":{)"
     R"("$ref":"#/$defs/flat.Folder"},"type":"array"}},"required":["folders"],)"
     R"("type":"object"})");

@@ -443,8 +443,9 @@ TEST_CASE("a patch distinguishes omission, replacement and explicit null") {
   static_assert(
       schemacpp::schema_v<Update> ==
       R"({"additionalProperties":false,"properties":{"from":{"type":"string"},)"
-      R"("passengers":{"anyOf":[{"type":"integer"},{"type":"null"}]},)"
-      R"("to":{"maxLength":4,"type":"string"}},"required":[],"type":"object"})");
+      R"("to":{"maxLength":4,"type":"string"},)"
+      R"("passengers":{"anyOf":[{"type":"integer"},{"type":"null"}]}},)"
+      R"("required":[],"type":"object"})");
   Trip trip{.from = "Lima", .to = "Oslo", .passengers = 4};
   auto patch = schemacpp::decode<Update>(R"({"passengers":null})");
   REQUIRE(patch);

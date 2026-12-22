@@ -6,6 +6,7 @@
 
 #include "mentions.hpp"
 
+#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
@@ -64,15 +65,15 @@ static_assert(schemacpp::schema_v<std::array<Option, 2>> ==
               R"("maxItems":2,"minItems":2,"type":"array"})");
 static_assert(schemacpp::schema_v<Choice> ==
               R"({"additionalProperties":false,"properties":{)"
+              R"("one":{"oneOf":[{"const":"value1","title":"First option"},)"
+              R"({"const":"value2","title":"Second option"}],"type":"string"},)"
               R"("many":{"items":{"anyOf":[{"const":"value1","title":"First option"},)"
               R"({"const":"value2","title":"Second option"}],"type":"string"},)"
               R"("type":"array"},)"
-              R"("one":{"oneOf":[{"const":"value1","title":"First option"},)"
-              R"({"const":"value2","title":"Second option"}],"type":"string"},)"
               R"("pair":{"items":{"anyOf":[{"const":"value1","title":"First option"},)"
               R"({"const":"value2","title":"Second option"}],"type":"string"},)"
               R"("maxItems":2,"minItems":2,"type":"array"}},)"
-              R"("required":["many","one","pair"],"type":"object"})");
+              R"("required":["one","many","pair"],"type":"object"})");
 
 // fields_v carries the exact same schemas as schema_v.
 static_assert(schemacpp::fields_v<Choice>.size() == 3);
@@ -173,25 +174,25 @@ static_assert(
     R"({"additionalProperties":false,"properties":{)"
     R"("defaulted":{"default":"value1","oneOf":[{"const":"value1","title":"First option"},)"
     R"({"const":"value2","title":"Second option"}],"type":"string"},)"
+    R"("renamed_default":{"default":"urgent",)"
+    R"("oneOf":[{"const":"low-priority","title":"Low priority"},)"
+    "{\"const\":\"urgent\",\"title\":\"Urgent \\\"now\\\" \\\\ \\t caf\xC3\xA9\"},"
+    R"({"const":"normal-priority"}],"type":"string"},)"
+    R"("nullable":{"anyOf":[{"oneOf":[{"const":"value1","title":"First option"},)"
+    R"({"const":"value2","title":"Second option"}],"type":"string"},{"type":"null"}]},)"
+    R"("omitted":{"anyOf":[{"oneOf":[{"const":"value1","title":"First option"},)"
+    R"({"const":"value2","title":"Second option"}],"type":"string"},{"type":"null"}]},)"
     R"("labeled":{"anyOf":[{"oneOf":[{"const":"value1","title":"First option"},)"
     R"({"const":"value2","title":"Second option"}],"title":"Chosen","type":"string"},)"
     R"({"type":"null"}],"default":"value2","description":"Pick an option"},)"
-    R"("nullable":{"anyOf":[{"oneOf":[{"const":"value1","title":"First option"},)"
-    R"({"const":"value2","title":"Second option"}],"type":"string"},{"type":"null"}]},)"
-    R"("nullable_list":{"items":{"anyOf":[{"oneOf":[{"const":"value1",)"
-    R"("title":"First option"},{"const":"value2","title":"Second option"}],)"
-    R"("type":"string"},{"type":"null"}]},"type":"array"},)"
-    R"("omitted":{"anyOf":[{"oneOf":[{"const":"value1","title":"First option"},)"
-    R"({"const":"value2","title":"Second option"}],"type":"string"},{"type":"null"}]},)"
     R"("overridden":{"deprecated":true,"description":"Member description",)"
     R"("oneOf":[{"const":"first","title":"First item"},)"
     R"({"const":"second_item","title":"Second item"}],)"
     R"("title":"Custom title","type":"string","x-group":"choices"},)"
-    R"("renamed_default":{"default":"urgent",)"
-    R"("oneOf":[{"const":"low-priority","title":"Low priority"},)"
-    "{\"const\":\"urgent\",\"title\":\"Urgent \\\"now\\\" \\\\ \\t caf\xC3\xA9\"},"
-    R"({"const":"normal-priority"}],"type":"string"}},)"
-    R"("required":["nullable","nullable_list","overridden"],"type":"object"})");
+    R"("nullable_list":{"items":{"anyOf":[{"oneOf":[{"const":"value1",)"
+    R"("title":"First option"},{"const":"value2","title":"Second option"}],)"
+    R"("type":"string"},{"type":"null"}]},"type":"array"}},)"
+    R"("required":["nullable","overridden","nullable_list"],"type":"object"})");
 
 // ---- Compositions: transparent, indirect, map, variant, nested sequences -----
 
@@ -366,7 +367,7 @@ TEST_CASE("titled enumerators encode, decode, and convert by JSON name unchanged
         "$.many[0] is not a declared enumerator; must be one of: value1, value2");
 }
 
-TEST_CASE("titled enumerator schemas are valid canonical JSON") {
+TEST_CASE("titled enumerator schemas are valid JSON in canonical spelling") {
   for (const std::string_view schema :
        {schemacpp::schema_v<Option>, schemacpp::schema_v<Choice>,
         schemacpp::schema_v<Partial>, schemacpp::schema_v<Priority>,
@@ -375,7 +376,8 @@ TEST_CASE("titled enumerator schemas are valid canonical JSON") {
     CAPTURE(schema);
     const auto parsed = schemacpp::JsonView::parse(schema);
     REQUIRE(parsed);
-    CHECK(parsed->to_json().text == schema);
+    // Sorting the properties moves text and changes none of it.
+    CHECK(std::ranges::is_permutation(parsed->to_json().text, schema));
   }
 }
 
@@ -384,10 +386,10 @@ TEST_CASE("titled enumerators work in tool parameter and output schemas") {
   REQUIRE(tools.size() == 1);
   CHECK(tools[0].input_schema.text ==
         R"({"additionalProperties":false,"properties":{)"
-        R"("many":{"items":)" +
-            std::string{option_any_of} + R"(,"type":"array"},"one":)" +
-            std::string{option_one_of} +
-            R"(},"required":["many","one"],"type":"object"})");
+        R"("one":)" +
+            std::string{option_one_of} + R"(,"many":{"items":)" +
+            std::string{option_any_of} +
+            R"(,"type":"array"}},"required":["one","many"],"type":"object"})");
   REQUIRE(tools[0].output_schema);
   CHECK(tools[0].output_schema->text == option_one_of);
 

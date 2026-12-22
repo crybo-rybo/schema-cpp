@@ -5,6 +5,7 @@
 
 #include "mentions.hpp"
 
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -45,14 +46,14 @@ struct Account {
 static_assert(
     schemacpp::schema_v<Account> ==
     R"({"additionalProperties":false,"properties":{)"
-    R"("active":{"title":"Is \"active\"","type":"boolean"},)"
-    R"("labels":{"items":{"type":"string"},"maxItems":3,"title":"Labels","type":"array"},)"
     R"("name":{"title":"Display name","type":"string"},)"
     R"("seats":{"minimum":1,"title":"Seats","type":"integer"},)"
     R"("tier":{"description":"What is paid for","enum":["free","paid"],)"
     R"("title":"Plan","type":"string"},)"
+    R"("labels":{"items":{"type":"string"},"maxItems":3,"title":"Labels","type":"array"},)"
+    R"("active":{"title":"Is \"active\"","type":"boolean"},)"
     R"("untitled":{"type":"string"}},)"
-    R"("required":["active","labels","name","seats","tier","untitled"],)"
+    R"("required":["name","seats","tier","labels","active","untitled"],)"
     R"("type":"object"})");
 
 // On an optional member the title is the engaged value's, as a constraint is,
@@ -69,10 +70,10 @@ struct Contact {
 static_assert(
     schemacpp::schema_v<Contact> ==
     R"({"additionalProperties":false,"properties":{)"
-    R"("extension":{"anyOf":[{"title":"Extension","type":"integer"},{"type":"null"}]},)"
-    R"("floor":{"title":"Floor","type":"integer"},)"
     R"("nickname":{"anyOf":[{"title":"Nickname","type":"string"},{"type":"null"}],)"
-    R"("default":null,"description":"If any"}},)"
+    R"("default":null,"description":"If any"},)"
+    R"("extension":{"anyOf":[{"title":"Extension","type":"integer"},{"type":"null"}]},)"
+    R"("floor":{"title":"Floor","type":"integer"}},)"
     R"("required":["extension","floor"],"type":"object"})");
 
 // ---- Titles on classes ---------------------------------------------------------
@@ -96,22 +97,23 @@ struct Customer {
 static_assert(
     schemacpp::schema_v<Customer> ==
     R"({"additionalProperties":false,"properties":{)"
-    R"("billing":{"additionalProperties":false,"properties":{"city":{"type":"string"}},)"
-    R"("required":["city"],"title":"Billing address","type":"object"},)"
-    R"("delivery":{"anyOf":[{"additionalProperties":false,)"
-    R"("properties":{"city":{"type":"string"}},"required":["city"],)"
-    R"("title":"Delivery address","type":"object"},{"type":"null"}]},)"
+    R"("home":{"additionalProperties":false,"properties":{"city":{"type":"string"}},)"
+    R"("required":["city"],"title":"Postal address","type":"object"},)"
+    R"("work":{"additionalProperties":false,"properties":{"city":{"type":"string"}},)"
+    R"("required":["city"],"title":"Postal address","type":"object"},)"
     R"("holiday":{"anyOf":[{"additionalProperties":false,)"
     R"("properties":{"city":{"type":"string"}},"required":["city"],)"
     R"("title":"Postal address","type":"object"},{"type":"null"}]},)"
-    R"("home":{"additionalProperties":false,"properties":{"city":{"type":"string"}},)"
-    R"("required":["city"],"title":"Postal address","type":"object"},)"
     R"("previous":{"items":{"additionalProperties":false,)"
     R"("properties":{"city":{"type":"string"}},"required":["city"],)"
     R"("title":"Postal address","type":"object"},"type":"array"},)"
-    R"("work":{"additionalProperties":false,"properties":{"city":{"type":"string"}},)"
-    R"("required":["city"],"title":"Postal address","type":"object"}},)"
-    R"("required":["billing","delivery","holiday","home","previous","work"],)"
+    R"("billing":{"additionalProperties":false,"properties":{)"
+    R"("city":{"type":"string"}},)"
+    R"("required":["city"],"title":"Billing address","type":"object"},)"
+    R"("delivery":{"anyOf":[{"additionalProperties":false,)"
+    R"("properties":{"city":{"type":"string"}},"required":["city"],)"
+    R"("title":"Delivery address","type":"object"},{"type":"null"}]}},)"
+    R"("required":["home","work","holiday","previous","billing","delivery"],)"
     R"("type":"object"})");
 
 // The root's own title is one more of its keywords.
@@ -135,11 +137,11 @@ struct[[= title{"Comment"}]] Comment {
 static_assert(
     schemacpp::schema_v<Comment> ==
     R"({"additionalProperties":false,"properties":{)"
-    R"("parent":{"anyOf":[{"$ref":"#","title":"In reply to"},{"type":"null"}],)"
-    R"("description":"The parent"},)"
+    R"("text":{"type":"string"},)"
     R"("replies":{"items":{"$ref":"#"},"title":"Replies","type":"array"},)"
-    R"("text":{"type":"string"}},)"
-    R"("required":["parent","replies","text"],"title":"Comment","type":"object"})");
+    R"("parent":{"anyOf":[{"$ref":"#","title":"In reply to"},{"type":"null"}],)"
+    R"("description":"The parent"}},)"
+    R"("required":["text","replies","parent"],"title":"Comment","type":"object"})");
 
 // A recursive class that is not the root is written once, under "$defs", with
 // its title; a reference to it carries only what the referring member states.
@@ -151,12 +153,12 @@ struct Thread {
 static_assert(
     schemacpp::schema_v<Thread> ==
     R"({"$defs":{"anonymous.Comment":{"additionalProperties":false,"properties":{)"
-    R"("parent":{"anyOf":[{"$ref":"#/$defs/anonymous.Comment","title":"In reply to"},)"
-    R"({"type":"null"}],"description":"The parent"},)"
+    R"("text":{"type":"string"},)"
     R"("replies":{"items":{"$ref":"#/$defs/anonymous.Comment"},)"
     R"("title":"Replies","type":"array"},)"
-    R"("text":{"type":"string"}},)"
-    R"("required":["parent","replies","text"],"title":"Comment","type":"object"}},)"
+    R"("parent":{"anyOf":[{"$ref":"#/$defs/anonymous.Comment","title":"In reply to"},)"
+    R"({"type":"null"}],"description":"The parent"}},)"
+    R"("required":["text","replies","parent"],"title":"Comment","type":"object"}},)"
     R"("additionalProperties":false,"properties":{)"
     R"("first":{"$ref":"#/$defs/anonymous.Comment"},)"
     R"("pinned":{"$ref":"#/$defs/anonymous.Comment","title":"Pinned comment"}},)"
@@ -182,14 +184,16 @@ static_assert(
     schemacpp::schema_v<Checkout> ==
     R"({"additionalProperties":false,"properties":{)"
     R"("payment":{"anyOf":[{"additionalProperties":false,"properties":{)"
-    R"("number":{"type":"string"},"type":{"enum":["card"],"type":"string"}},)"
-    R"("required":["number","type"],"title":"Card payment","type":"object"},)"
+    R"("type":{"enum":["card"],"type":"string"},)"
+    R"("number":{"type":"string"}},)"
+    R"("required":["type","number"],"title":"Card payment","type":"object"},)"
     R"({"additionalProperties":false,"properties":{)"
     R"("type":{"enum":["cash"],"type":"string"}},"required":["type"],"type":"object"}],)"
     R"("title":"Payment"},)"
     R"("refund":{"anyOf":[{"additionalProperties":false,"properties":{)"
-    R"("number":{"type":"string"},"type":{"enum":["card"],"type":"string"}},)"
-    R"("required":["number","type"],"title":"Card payment","type":"object"},)"
+    R"("type":{"enum":["card"],"type":"string"},)"
+    R"("number":{"type":"string"}},)"
+    R"("required":["type","number"],"title":"Card payment","type":"object"},)"
     R"({"additionalProperties":false,"properties":{)"
     R"("type":{"enum":["cash"],"type":"string"}},"required":["type"],"type":"object"},)"
     R"({"type":"null"}],"title":"Refund"}},)"
@@ -207,10 +211,10 @@ struct Query {
 
 static_assert(schemacpp::schema_v<Query> ==
               R"({"additionalProperties":false,"properties":{)"
-              R"("region":{"type":"string","x-header":"Region"},)"
               R"("since":{"format":"date-time","type":"string"},)"
+              R"("region":{"type":"string","x-header":"Region"},)"
               R"("zone":{"examples":["us-west1","eu-north1"],"type":"string"}},)"
-              R"("required":["region","since","zone"],"type":"object"})");
+              R"("required":["since","region","zone"],"type":"object"})");
 
 // A library's own annotation, which takes a plain name and spells no JSON.
 namespace http {
@@ -230,9 +234,9 @@ struct Routed {
 static_assert(schemacpp::schema_v<Routed> ==
               R"({"additionalProperties":false,"properties":{)"
               R"("region":{"type":"string","x-header":"Region"},)"
-              R"("since":{"format":"date-time","type":"string"},)"
-              R"("tenant":{"type":"string","x-header":"Tenant \"id\""}},)"
-              R"("required":["region","since","tenant"],"type":"object"})");
+              R"("tenant":{"type":"string","x-header":"Tenant \"id\""},)"
+              R"("since":{"format":"date-time","type":"string"}},)"
+              R"("required":["region","tenant","since"],"type":"object"})");
 
 // The same schema whichever of the pair spells a string.
 struct RoutedAsJson {
@@ -282,11 +286,11 @@ struct Window {
 
 static_assert(schemacpp::schema_v<Window> ==
               R"({"additionalProperties":false,"properties":{)"
-              R"("at":{"format":"time","type":"string"},)"
               R"("from":{"anyOf":[{"format":"date","minLength":10,"type":"string"},)"
               R"({"type":"null"}],"default":null,"description":"First day"},)"
-              R"("to":{"anyOf":[{"format":"date","type":"string"},{"type":"null"}]}},)"
-              R"("required":["at","to"],"type":"object"})");
+              R"("to":{"anyOf":[{"format":"date","type":"string"},{"type":"null"}]},)"
+              R"("at":{"format":"time","type":"string"}},)"
+              R"("required":["to","at"],"type":"object"})");
 
 // On a class a keyword joins the object schema wherever the class is written. A
 // member of that class's type that carries the same key shows its own value
@@ -368,16 +372,17 @@ struct Transfer {
 static_assert(
     schemacpp::schema_v<Transfer> ==
     R"({"additionalProperties":false,"properties":{)"
-    R"("back":{"anyOf":[{"additionalProperties":false,"properties":{)"
-    R"("type":{"enum":["wire"],"type":"string"}},"required":["type"],)"
-    R"("type":"object","x-fee":25},{"additionalProperties":false,"properties":{)"
-    R"("type":{"enum":["cash"],"type":"string"}},"required":["type"],"type":"object"},)"
-    R"({"type":"null"}],"x-audited":false},)"
     R"("by":{"anyOf":[{"additionalProperties":false,"properties":{)"
     R"("type":{"enum":["wire"],"type":"string"}},"required":["type"],)"
     R"("type":"object","x-fee":25},{"additionalProperties":false,"properties":{)"
     R"("type":{"enum":["cash"],"type":"string"}},"required":["type"],"type":"object"}],)"
-    R"("x-audited":true}},"required":["back","by"],"type":"object"})");
+    R"("x-audited":true},)"
+    R"("back":{"anyOf":[{"additionalProperties":false,"properties":{)"
+    R"("type":{"enum":["wire"],"type":"string"}},"required":["type"],)"
+    R"("type":"object","x-fee":25},{"additionalProperties":false,"properties":{)"
+    R"("type":{"enum":["cash"],"type":"string"}},"required":["type"],"type":"object"},)"
+    R"({"type":"null"}],"x-audited":false}},)"
+    R"("required":["by","back"],"type":"object"})");
 
 // ---- Tools ---------------------------------------------------------------------
 
@@ -570,8 +575,8 @@ TEST_CASE("a custom keyword is in the schema and nowhere else") {
       R"({"region":"eu","since":"now","tenant":"t","x-header":"Region"})"));
 }
 
-TEST_CASE("a schema with custom keywords is JSON, and canonical where their "
-          "values are") {
+TEST_CASE("a schema with custom keywords is JSON, and spelled canonically where "
+          "their values are") {
   for (const std::string_view schema :
        {schemacpp::schema_v<Query>, schemacpp::schema_v<Routed>,
         schemacpp::schema_v<Segment>, schemacpp::schema_v<Folder>,
@@ -580,7 +585,8 @@ TEST_CASE("a schema with custom keywords is JSON, and canonical where their "
     CAPTURE(schema);
     const auto parsed = schemacpp::JsonView::parse(schema);
     REQUIRE(parsed);
-    CHECK(parsed->to_json().text == schema);
+    // Sorting the properties moves text and changes none of it.
+    CHECK(std::ranges::is_permutation(parsed->to_json().text, schema));
   }
 
   // Gauge's values are not canonical, so its schema is JSON that the canonical
@@ -588,7 +594,7 @@ TEST_CASE("a schema with custom keywords is JSON, and canonical where their "
   const std::string_view gauge = schemacpp::schema_v<Gauge>;
   const auto parsed = schemacpp::JsonView::parse(gauge);
   REQUIRE(parsed);
-  CHECK(parsed->to_json().text != gauge);
+  CHECK_FALSE(std::ranges::is_permutation(parsed->to_json().text, gauge));
   const auto properties = parsed->find("properties");
   REQUIRE(properties);
   const auto pressure = properties->find("pressure");

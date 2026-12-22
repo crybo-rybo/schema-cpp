@@ -22,6 +22,8 @@ using ToolFunction = typename detail::tool_function<Context>::type;
 template <typename Context = void> struct BoundTool {
   std::string name{};
   std::string description{};
+  /// Generated input schema. Embed it with encode_verbatim(): encode() would sort
+  /// its properties.
   Json input_schema{};
   /// Generated output schema, or empty when the tool returns void or Status.
   std::optional<Json> output_schema{};

@@ -37,29 +37,22 @@ place to enjoy C++26. Three things follow:
 
 ## Next, in order
 
-### 1. Publish properties in declaration order
+### 1. Publish properties in declaration order: done
 
-Schemas list properties alphabetically today. With structured outputs, OpenAI
-models write keys in schema order, and Claude does for required properties. So
-this type makes the model answer before it reasons:
+`properties` and `required` list members as they are declared, so a `Verdict`
+with `reasoning` before `answer` is published that way round. Models generally
+write structured output in schema order. What was decided:
 
-```cpp
-struct Verdict {
-  std::string reasoning;
-  std::string answer; // published first today
-};
-```
-
-- `fields_of` in `detail/model.hpp` sorts by key. Each field already keeps its
-  `declared_index`, and `detail/schema.hpp` writes properties from one loop.
-- Change schemas only. `encode` keeps its canonical, sorted output.
-- The code change is small, but many expected schemas in the tests and the guide
-  will change with it.
-- Decide where a variant's tag goes. First is the likely answer, since the model
-  should pick the alternative before filling it in.
-
-Done when `properties` and `required` follow declaration order, including through
-`flatten` and for tool parameters, and a test pins the `Verdict` case.
+- **Schemas only.** `encode` still sorts keys, and `keys_v` and `fields_v` keep
+  that order. The schema writer puts the codec's cached fields back in
+  declaration order by their `declared_index`.
+- **A variant's tag comes first**, also under `default_tag`, where it is not
+  required. The model picks the alternative before filling it in, and a model
+  that has passed over an optional key may not go back to it.
+- **Nothing else moved.** Keywords, `$defs`, `dependentRequired` and the value of
+  a `default` are sorted as before.
+- **A host can still lose the order**, by embedding a schema with plain `encode`.
+  Step 5 has the decision.
 
 ### 2. Close the known test gaps
 
@@ -104,6 +97,12 @@ The idea, and the feature most worth building:
   map, which strict schemas cannot express".
 - Expose the reason as text too, as `<schemacpp/diagnostics.hpp>` does.
 
+Property order depends on the provider too, by the same docs on the same date.
+OpenAI writes keys in schema order. Recent Claude models keep that order for the
+required members of a structured output, but may put an optional member anywhere
+and the members of a strict tool input in any order. So a strict form that makes
+every member `required` also fixes the order of members with defaults.
+
 Open questions:
 
 - One form that both providers accept, or one for each? Start with one, and split
@@ -130,6 +129,13 @@ exists.
   `encode_checked`, `encode_verbatim_checked`, `encode_into`,
   `encode_verbatim_into`) could be `encode` and `encode_into` with
   `EncodeOptions`.
+- **Embedded `Json`.** By default `encode` sorts the keys of a `Json` it embeds.
+  A host that puts a tool's `input_schema` in a struct and calls `encode` gets
+  valid JSON with the properties back in alphabetical order, and nothing says so.
+  The guide warns about it and `declaration_order_tests.cpp` pins it. Decide
+  whether verbatim should be the default. The cost is that equal values with
+  differently spelled `Json` would no longer encode to equal bytes. Whatever the
+  default, `encode_pretty` needs `EncodeOptions`: today it cannot keep the order.
 - **Checked output.** `encode` does not check constraints unless asked. Decide
   whether that is the right default for a library about strictness.
 - **Tools.** `ToolSet::invoke` has six overloads. See whether fewer will do.
