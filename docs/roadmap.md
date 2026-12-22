@@ -54,17 +54,25 @@ write structured output in schema order. What was decided:
 - **A host can still lose the order**, by embedding a schema with plain `encode`.
   Step 5 has the decision.
 
-### 2. Close the known test gaps
+### 2. Close the known test gaps: done
 
-- **Fractional bounds against integer input.** `range{.min = 2.5}` on a `float`
-  given `2`, and on a coerced `double` given `"2"`. Both are rejected correctly
-  today, but breaking `compare_exactly` in `detail/checks.hpp` fails no test.
-- **Round trip of the reflected codec.** No test generates varied documents for a
-  model and checks that what `encode` writes, `decode` reads back to the same
-  value. Exclude models whose defaults break their own constraints, which is
-  documented behavior.
-- **Run the JSON fuzzer.** `tests/fuzz/json_fuzz.cpp` is a libFuzzer entry point,
-  but it only replays its seed files.
+- **Fractional bounds against integer input.** `constraint_tests.cpp` compares
+  integers with bounds that fall between two of them, on both sides of zero, and
+  with bounds that a `double` would round them onto. Rounding, or getting a
+  negative wrong, used to fail no test. `multiple_of` was covered already.
+- **Round trip of the reflected codec.** `round_trip_tests.cpp` generates values
+  through reflection, so a member added to its models is covered without more
+  code. It also damages the documents and checks that each is refused with a
+  reason or read as a value that encodes again. It cannot notice a decoder that
+  accepts too much, or a rule that `validate` and `decode` both get wrong.
+- **The JSON fuzzer runs.** `scripts/fuzz.sh` runs it for as long as you like. CI
+  tries a million inputs, the same ones for the same code, so a pull request
+  cannot fail for a bug it did not touch. In return CI finds nothing new while the
+  core stays the same: run the script for longer after changing `src/json/`.
+- **The seeds stay as they are.** Eighteen million inputs found no bug. Those
+  worth keeping reach 16% more code than the seeds do, but they are 604 files, and
+  the golden fixtures in `tests/fixtures/json/` already reach most of that code.
+- **One mismatch turned up**, in how a `float` meets its bound. Step 5 has it.
 
 ### 3. Strict schemas for model providers
 
@@ -138,6 +146,12 @@ exists.
   default, `encode_pretty` needs `EncodeOptions`: today it cannot keep the order.
 - **Checked output.** `encode` does not check constraints unless asked. Decide
   whether that is the right default for a library about strictness.
+- **Bounds of a `float`.** `encode_checked` can write a value that `decode` then
+  refuses, and that its own schema forbids. `range{.min = 0.1f}` publishes
+  0.10000000149011612, and `0.1f` is written `0.1`. A `multiple_of` can miss in the
+  same way on a large `float`. One fix is to publish and compare a `float` bound
+  as its shortest decimal, `0.1`. Step 3 writes bounds into descriptions, so
+  settle it by then.
 - **Tools.** `ToolSet::invoke` has six overloads. See whether fewer will do.
 - **Names.** The project is `schema-cpp`; the namespace, headers and original
   targets are `schemacpp`. Decide before 1.0 how long both spellings of the
@@ -165,7 +179,8 @@ Cleanup worth doing when nearby work touches it, not as a project of its own:
 - The boundary between the C++23 JSON core and the reflected layer.
 - Tests that catch real bugs. In a trial with 34 bugs seeded into the reverted
   `main`, its suite caught 29. Of the five it missed, only two were seen to change
-  a result: the fractional bound above, and one in code that is now gone.
+  a result: the fractional bound, which step 2 covered, and one in code that is
+  now gone.
 
 ## Decisions
 

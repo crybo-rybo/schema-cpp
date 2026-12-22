@@ -5,6 +5,7 @@
 #include "mentions.hpp"
 
 #include <array>
+#include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 #include <cstddef>
@@ -72,6 +73,33 @@ struct Narrowed {
   [[= range{.max = 9007199254740992.0}]] double big{};
   [[= range{.exclusive_max = 9007199254740996.0}]] double bigger{};
   [[= multiple_of{2}]] double even{};
+};
+
+// Bounds between two integers, on each side of zero. The schema's verdict on an
+// integer compares it with the bound itself, not with the bound as an integer.
+template <typename Number> struct BetweenIntegers {
+  [[= range{.min = 2.5}]] Number min{};
+  [[= range{.max = 2.5}]] Number max{};
+  [[= range{.exclusive_min = 2.5}]] Number above{};
+  [[= range{.exclusive_max = 2.5}]] Number below{};
+  [[= range{.min = -2.5}]] Number negative_min{};
+  [[= range{.max = -2.5}]] Number negative_max{};
+  [[= range{.exclusive_min = -2.5}]] Number negative_above{};
+  [[= range{.exclusive_max = -2.5}]] Number negative_below{};
+};
+
+// Bounds near and past the ends of the 64-bit integers, where doubles are hundreds
+// of integers apart, and a multiple that is not whole.
+struct Wide {
+  [[= range{.min = 0x1p63}]] double from_2_63{};
+  [[= range{.max = 0x1p63}]] double to_2_63{};
+  [[= range{.min = 0x1p64}]] double from_2_64{};
+  [[= range{.max = 0x1p64}]] double to_2_64{};
+  [[= range{.min = -0x1p62}]] double from_minus_2_62{};
+  [[= range{.max = -0x1p62}]] double to_minus_2_62{};
+  [[= range{.min = -0x1p64}]] double from_minus_2_64{};
+  [[= range{.max = -0x1p64}]] double to_minus_2_64{};
+  [[= multiple_of{0.75}]] double step{};
 };
 
 struct Steps {
@@ -400,6 +428,81 @@ TEST_CASE("a floating-point member's number is checked as parsed, then as stored
       decode_text<Narrowed>(R"({"exclusive":0.5000001,"inclusive":0.5,"step":-0.75})"));
   CHECK(decode_text<Narrowed>(
       R"({"big":9007199254740992,"bigger":9007199254740994,"even":9007199254740994})"));
+}
+
+// Checks that `integer` as the member `key` of a Type, written as a number and as
+// a string that is coerced, breaks the rule `reason` states, or that it is accepted
+// when `reason` is empty.
+template <typename Type>
+void check_integer(const std::string_view key, const std::string_view integer,
+                   const std::string_view reason) {
+  CAPTURE(key, integer);
+  const std::string member = R"({")" + std::string{key} + R"(":)";
+  const auto written = schemacpp::decode<Type>(member + std::string{integer} + "}");
+  const auto coerced = schemacpp::decode<Type>(
+      member + '"' + std::string{integer} + R"("})", {.coerce_scalars = true});
+  std::vector<std::string> expected{};
+  if (!reason.empty()) {
+    expected.push_back("violated_constraint $." + std::string{key} + " " +
+                       std::string{reason});
+  }
+  CHECK((written ? std::vector<std::string>{} : issue_lines(written.error())) ==
+        expected);
+  CHECK((coerced ? std::vector<std::string>{} : issue_lines(coerced.error())) ==
+        expected);
+}
+
+TEMPLATE_TEST_CASE("an integer is compared with a fractional bound exactly", "", float,
+                   double) {
+  const auto check = [](const std::string_view key, const int integer,
+                        const bool accepted, const std::string_view reason) {
+    check_integer<BetweenIntegers<TestType>>(key, std::to_string(integer),
+                                             accepted ? "" : reason);
+  };
+  for (int integer = -4; integer <= 4; ++integer) {
+    check("min", integer, integer >= 3, "must be at least 2.5");
+    check("max", integer, integer <= 2, "must be at most 2.5");
+    check("above", integer, integer >= 3, "must be greater than 2.5");
+    check("below", integer, integer <= 2, "must be less than 2.5");
+    check("negative_min", integer, integer >= -2, "must be at least -2.5");
+    check("negative_max", integer, integer <= -3, "must be at most -2.5");
+    check("negative_above", integer, integer >= -2, "must be greater than -2.5");
+    check("negative_below", integer, integer <= -3, "must be less than -2.5");
+  }
+}
+
+TEST_CASE("an integer that a double cannot hold is checked as the integer it is") {
+  // Each rejected integer is one past the bound, and rounds onto it.
+  check_integer<Wide>("from_2_63", "9223372036854775808", "");
+  check_integer<Wide>("from_2_63", "9223372036854775807",
+                      "must be at least 9.223372036854776E18");
+  check_integer<Wide>("to_2_63", "9223372036854775808", "");
+  check_integer<Wide>("to_2_63", "9223372036854775809",
+                      "must be at most 9.223372036854776E18");
+  check_integer<Wide>("from_2_64", "18446744073709551615",
+                      "must be at least 1.8446744073709552E19");
+  check_integer<Wide>("from_minus_2_62", "-4611686018427387904", "");
+  check_integer<Wide>("from_minus_2_62", "-4611686018427387905",
+                      "must be at least -4.611686018427388E18");
+  check_integer<Wide>("to_minus_2_62", "-4611686018427387904", "");
+  check_integer<Wide>("to_minus_2_62", "-4611686018427387903",
+                      "must be at most -4.611686018427388E18");
+
+  // Bounds that no integer of the parser's reaches.
+  check_integer<Wide>("to_2_64", "18446744073709551615", "");
+  check_integer<Wide>("to_2_64", "-1", "");
+  check_integer<Wide>("from_minus_2_64", "-9223372036854775808", "");
+  check_integer<Wide>("from_minus_2_64", "0", "");
+  check_integer<Wide>("to_minus_2_64", "-9223372036854775808",
+                      "must be at most -1.8446744073709552E19");
+
+  // 2^53 + 3 rounds to 2^53 + 4, which is a multiple of 0.75.
+  check_integer<Wide>("step", "3", "");
+  check_integer<Wide>("step", "-3", "");
+  check_integer<Wide>("step", "4", "must be a multiple of 0.75");
+  check_integer<Wide>("step", "-4", "must be a multiple of 0.75");
+  check_integer<Wide>("step", "9007199254740995", "must be a multiple of 0.75");
+  check_integer<Wide>("step", "9007199254740996", "");
 }
 
 TEST_CASE("multiple_of accepts exact multiples only") {

@@ -111,6 +111,7 @@ catch_discover_tests(
 # over the checked-in seed corpus under fuzz/corpus/json. fuzz/replay_main.cpp
 # runs every seed through it once, so the corpus is an ordinary regression test
 # that a sanitizer build also runs under ASan and UBSan.
+# scripts/fuzz.sh fuzzes the same entry point with libFuzzer.
 add_executable(
   schemacpp_json_fuzz_replay
   fuzz/replay_main.cpp
@@ -165,6 +166,7 @@ add_executable(
   codec/patch_tests.cpp
   codec/rename_all_tests.cpp
   codec/require_all_members_tests.cpp
+  codec/round_trip_tests.cpp
   codec/schema_annotation_tests.cpp
   codec/schema_default_tests.cpp
   codec/schema_keyword_tests.cpp
