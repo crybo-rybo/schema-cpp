@@ -1293,8 +1293,7 @@ TEST_CASE("public decoding reports path-based messages") {
         std::vector<Role>{Role::user, Role::assistant});
   const auto role = decode_text<Role>(R"("system")");
   REQUIRE_FALSE(role);
-  CHECK(role.error().model_message ==
-        "$ is not a declared enumerator; must be one of: user, assistant");
+  CHECK(role.error().model_message == "$ must be one of: user, assistant");
 }
 
 TEST_CASE("decode() reads the value its view shows and owns what it returns") {
@@ -1446,30 +1445,28 @@ TEST_CASE("decoding reports every issue in an object, in declaration order") {
       R"({"active":"yes","age":70000,"extra":1,"name":7,"role":"admin"})");
   REQUIRE_FALSE(decoded);
   // Unknown members are found before the declared ones are read.
-  CHECK(decoded.error().issues ==
-        Issues{
-            {.kind = IssueKind::unknown_member,
-             .reason = R"(contains unknown member "extra")",
-             .unknown_key = "extra"},
-            {.kind = IssueKind::wrong_type,
-             .path = {"name"},
-             .reason = "must be a string"},
-            {.kind = IssueKind::out_of_range,
-             .path = {"age"},
-             .reason = "must be at most 32767"},
-            {.kind = IssueKind::wrong_type,
-             .path = {"active"},
-             .reason = "must be a boolean"},
-            {.kind = IssueKind::unknown_enumerator,
-             .path = {"role"},
-             .reason = "is not a declared enumerator; must be one of: user, assistant"},
-        });
-  constexpr std::string_view message =
-      "$ contains unknown member \"extra\"\n"
-      "$.name must be a string\n"
-      "$.age must be at most 32767\n"
-      "$.active must be a boolean\n"
-      "$.role is not a declared enumerator; must be one of: user, assistant";
+  CHECK(decoded.error().issues == Issues{
+                                      {.kind = IssueKind::unknown_member,
+                                       .reason = R"(contains unknown member "extra")",
+                                       .unknown_key = "extra"},
+                                      {.kind = IssueKind::wrong_type,
+                                       .path = {"name"},
+                                       .reason = "must be a string"},
+                                      {.kind = IssueKind::out_of_range,
+                                       .path = {"age"},
+                                       .reason = "must be at most 32767"},
+                                      {.kind = IssueKind::wrong_type,
+                                       .path = {"active"},
+                                       .reason = "must be a boolean"},
+                                      {.kind = IssueKind::unknown_enumerator,
+                                       .path = {"role"},
+                                       .reason = "must be one of: user, assistant"},
+                                  });
+  constexpr std::string_view message = "$ contains unknown member \"extra\"\n"
+                                       "$.name must be a string\n"
+                                       "$.age must be at most 32767\n"
+                                       "$.active must be a boolean\n"
+                                       "$.role must be one of: user, assistant";
   CHECK(decoded.error().message == message);
   CHECK(decoded.error().model_message == message);
 

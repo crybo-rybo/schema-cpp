@@ -583,13 +583,12 @@ TEST_CASE("an enum's rule names its enumerators in JSON") {
   const auto identifier = schemacpp::decode<Gauge>(
       R"({"access":["read_only","read_write"],"level":"high_water"})");
   REQUIRE_FALSE(identifier);
-  CHECK(identifier.error().model_message ==
-        "$.level is not a declared enumerator; must be one of: LOW_WATER, "
-        "HIGH_WATER, OFF\n"
-        "$.access[0] is not a declared enumerator; must be one of: public, "
-        "read-only, rw\n"
-        "$.access[1] is not a declared enumerator; must be one of: public, "
-        "read-only, rw");
+  CHECK(identifier.error().model_message == "$.level must be one of: LOW_WATER, "
+                                            "HIGH_WATER, OFF\n"
+                                            "$.access[0] must be one of: public, "
+                                            "read-only, rw\n"
+                                            "$.access[1] must be one of: public, "
+                                            "read-only, rw");
 }
 
 TEST_CASE("a rule stops at the class that states it") {

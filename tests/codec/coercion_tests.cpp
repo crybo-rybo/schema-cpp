@@ -572,7 +572,7 @@ TEST_CASE("nothing but a string is coerced, and never to a string or to null") {
               "wrong_type $.unit must be an enumerator name",
               "wrong_type $.maybe must be a string"});
   CHECK(rejection<Untouched>(R"({"unit":"0"})", both) ==
-        Lines{"unknown_enumerator $.unit is not a declared enumerator; must be one of: "
+        Lines{"unknown_enumerator $.unit must be one of: "
               "celsius, fahrenheit"});
 
   // A number is no boolean, and a boolean no number.

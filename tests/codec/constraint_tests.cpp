@@ -360,6 +360,55 @@ TEST_CASE("integer ranges accept their bounds and reject the values past them") 
                                  "out_of_range $.at_least must be at most 4294967295"});
 }
 
+// The nearest value that the type holds need not be in the range, so an error that
+// named it would send a model from one refusal to the next.
+TEST_CASE("an integer outside both its type and its range is told of the range") {
+  struct[[= schemacpp::transparent]] Port {
+    [[= schemacpp::range{.min = 1024}]] std::uint16_t number{1024};
+  };
+  struct Query {
+    [[= schemacpp::range{.min = 1}]] std::size_t limit{1};
+    [[= schemacpp::range{.max = 50}]] std::int32_t count{};
+    [[= schemacpp::range{.exclusive_min = 0, .exclusive_max = 9}]] std::uint16_t digit{
+        1};
+    [[= schemacpp::range{.min = 5}]] std::optional<std::uint32_t> from{};
+    Port port{};
+    std::size_t bare{};
+  };
+  using Lines = std::vector<std::string>;
+  CHECK(
+      rejection<Query>(
+          R"({"limit":-1,"count":2147483648,"digit":-1,"from":-1,"port":-1,"bare":-1})") ==
+      Lines{"out_of_range $.limit must be at least 1",
+            "out_of_range $.count must be at most 50",
+            "out_of_range $.digit must be greater than 0",
+            "out_of_range $.from must be at least 5",
+            "out_of_range $.port must be at least 1024",
+            "out_of_range $.bare must be at least 0"});
+  // The range has no end on the other side, or a closer one.
+  CHECK(rejection<Query>(
+            R"({"count":-2147483649,"digit":65536,"from":4294967296,"port":65536})") ==
+        Lines{"out_of_range $.count must be at least -2147483648",
+              "out_of_range $.digit must be less than 9",
+              "out_of_range $.from must be at most 4294967295",
+              "out_of_range $.port must be at most 65535"});
+  CHECK(rejection<Query>(R"({"limit":0})") ==
+        Lines{"violated_constraint $.limit must be at least 1"});
+
+  // A full report has no issue for the limit, and the last one stays as it was.
+  struct Batch {
+    std::vector<std::size_t> sizes{};
+    [[= schemacpp::range{.min = 1}]] std::size_t limit{1};
+  };
+  std::string sizes{"-1"};
+  for (std::size_t index = 1; index < schemacpp::max_issues; ++index) {
+    sizes += ",-1";
+  }
+  const auto full = rejection<Batch>(R"({"sizes":[)" + sizes + R"(],"limit":-1})");
+  REQUIRE(full.size() == schemacpp::max_issues);
+  CHECK(full.back() == "out_of_range $.sizes[63] must be at least 0");
+}
+
 TEST_CASE("floating-point ranges compare the decoded value with the exact bound") {
   // The double next to a bound, towards `direction`, as a one-member object.
   const auto next_to = [](const std::string_view key, const double bound,

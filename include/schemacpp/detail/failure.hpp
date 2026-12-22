@@ -237,6 +237,15 @@ public:
         .kind = IssueKind::failed_check, .path = path(), .reason = std::string{model}});
   }
 
+  [[nodiscard]] std::size_t issue_count() const noexcept {
+    return report_->issues.size();
+  }
+
+  // For the caller of a read that has just reported an issue.
+  [[nodiscard]] std::string& last_reason() const noexcept {
+    return report_->issues.back().reason;
+  }
+
   [[nodiscard]] std::unexpected<decode_failure>
   fail(const IssueKind kind, const std::string_view reason) const {
     report(kind, reason);

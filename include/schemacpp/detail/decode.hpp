@@ -95,9 +95,9 @@ template <typename Type>
   return check_spelling(view, here);
 }
 
-template <typename Integer>
-consteval std::string_view integer_limit_reason(const bool lower) {
-  const auto limit = type_limit(^^Integer, lower);
+consteval std::string_view integer_limit_reason(const std::meta::info type,
+                                                const bool lower) {
+  const auto limit = type_limit(type, lower);
   return static_string(keyword_rule(limit.key, limit.value));
 }
 
@@ -106,10 +106,10 @@ template <typename Integer>
                                                   const decode_cursor& here) {
   const auto narrow = [&here](const auto value) -> decode_result<Integer> {
     if (std::cmp_less(value, std::numeric_limits<Integer>::min())) {
-      return here.fail(IssueKind::out_of_range, integer_limit_reason<Integer>(true));
+      return here.fail(IssueKind::out_of_range, integer_limit_reason(^^Integer, true));
     }
     if (std::cmp_greater(value, std::numeric_limits<Integer>::max())) {
-      return here.fail(IssueKind::out_of_range, integer_limit_reason<Integer>(false));
+      return here.fail(IssueKind::out_of_range, integer_limit_reason(^^Integer, false));
     }
     return static_cast<Integer>(value);
   };
@@ -180,7 +180,7 @@ template <typename Enum>
     return *value;
   }
   return here.fail(IssueKind::unknown_enumerator,
-                   std::string{"is not a declared enumerator; must be one of: "} +
+                   std::string{"must be one of: "} +
                        std::string{enumerator_names(^^Enum)});
 }
 
@@ -398,6 +398,28 @@ template <typename Type, bool Tagged>
   return keys;
 }
 
+// Where a member's range sets an end that its integer type has as well, a number
+// outside both has to meet the range, so that is the end to report.
+struct narrower_end {
+  std::string_view type_reason{};
+  std::string_view range_reason{};
+};
+
+consteval std::array<narrower_end, 2> narrower_ends_of(const std::meta::info member) {
+  if (member != std::meta::info{} &&
+      kind_of(constrained_type(member)) == value_kind::integer) {
+    const auto type = constrained_type(member);
+    for (const auto annotation : std::meta::annotations_of(member)) {
+      if (annotation_matches(annotation, ^^range)) {
+        const auto ends = checked_range_of(annotation, type);
+        return {{{integer_limit_reason(type, true), ends.lower.reason},
+                 {integer_limit_reason(type, false), ends.upper.reason}}};
+      }
+    }
+  }
+  return {};
+}
+
 // Bound work on untrusted maps and arrays before allocating storage or reading
 // any values, so that no element or adapter conversion runs past a maximum.
 // The regular member check still enforces both bounds on the decoded value.
@@ -415,7 +437,22 @@ template <std::meta::info Member, typename Value>
       }
     }
   }
-  return read_value<Value>(view, here);
+  constexpr auto ends = narrower_ends_of(Member);
+  if constexpr (ends[0].range_reason.empty() && ends[1].range_reason.empty()) {
+    return read_value<Value>(view, here);
+  } else {
+    const auto reported = here.issue_count();
+    auto decoded = read_value<Value>(view, here);
+    if (!decoded && here.issue_count() > reported) {
+      for (const auto& [type_reason, range_reason] : ends) {
+        if (!range_reason.empty() && here.last_reason() == type_reason) {
+          here.last_reason() = range_reason;
+          break;
+        }
+      }
+    }
+    return decoded;
+  }
 }
 
 template <std::meta::info Member, typename Value, typename Target>
