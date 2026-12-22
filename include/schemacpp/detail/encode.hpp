@@ -9,14 +9,17 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <meta>
 #include <optional>
 #include <schemacpp/detail/failure.hpp>
+#include <schemacpp/detail/json_compact.hpp>
 #include <schemacpp/detail/json_number.hpp>
 #include <schemacpp/detail/json_string.hpp>
 #include <schemacpp/detail/json_text.hpp>
 #include <schemacpp/detail/model.hpp>
+#include <schemacpp/encode_options.hpp>
 #include <schemacpp/error.hpp>
 #include <schemacpp/json.hpp>
 #include <span>
@@ -71,33 +74,37 @@ template <typename Type>
 
 template <typename Number>
 [[nodiscard]] bool write_number(encode_sink& sink, const Number value) {
+  // 32 bytes fits any 64-bit integer or shortest round-trip double (<= 24 chars).
+  std::array<char, 32> buffer{};
+  const auto spelled = [&](const auto number, const auto... format) {
+    const auto written =
+        std::to_chars(buffer.data(), buffer.data() + buffer.size(), number, format...);
+    return std::string_view{buffer.data(), written.ptr};
+  };
   if constexpr (std::floating_point<Number>) {
     if (!std::isfinite(value)) {
       return sink.fail("must be finite");
     }
-    if (sink.spelling.canonical_numbers) {
-      if constexpr (std::same_as<Number, float>) {
-        append_canonical_json_number(sink.output, written_number(value));
-        return true;
-      } else if (std::fabs(value) < 0x1p53) {
-        // Below 2^53, format once without to_chars + respell.
-        append_canonical_json_number(sink.output, value);
-        return true;
-      }
+    const auto magnitude = std::fabs(value);
+    constexpr auto limit =
+        static_cast<Number>(std::uint64_t{1} << std::numeric_limits<Number>::digits);
+    if (magnitude >= static_cast<Number>(1e-4) && magnitude < limit) {
+      // Most numbers: here the shortest fixed form is the canonical one.
+      const auto whole = static_cast<std::int64_t>(value);
+      sink.output.append(static_cast<Number>(whole) == value
+                             ? spelled(whole)
+                             : spelled(value, std::chars_format::fixed));
+      return true;
     }
-  }
-  // 32 bytes fits any 64-bit integer or shortest round-trip double (<= 24 chars).
-  std::array<char, 32> buffer{};
-  const auto written =
-      std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
-  const std::string_view text{buffer.data(), written.ptr};
-  if constexpr (std::same_as<Number, double>) {
-    if (sink.spelling.canonical_numbers && !reads_as_integer(text)) {
+    if constexpr (std::same_as<Number, float>) {
+      append_canonical_json_number(sink.output, written_number(value));
+      return true;
+    } else if (magnitude < limit || !reads_as_integer(spelled(value))) {
       append_canonical_json_number(sink.output, value);
       return true;
     }
   }
-  sink.output.append(text);
+  sink.output.append(spelled(value));
   return true;
 }
 
@@ -142,6 +149,23 @@ template <typename Enum>
   return first != std::string_view::npos && text[first] == opening;
 }
 
+[[nodiscard]] inline json_validity
+append_json(encode_sink& sink, const std::string_view text, const std::size_t depth) {
+  if (sink.json == JsonSpelling::canonical) {
+    return append_canonical_json(sink.output, text, depth);
+  }
+  const auto validity = check_json(text, depth);
+  if (validity != json_validity::valid) {
+    return validity;
+  }
+  if (sink.json == JsonSpelling::verbatim) {
+    sink.output.append(text);
+  } else {
+    append_compact(sink.output, text);
+  }
+  return json_validity::valid;
+}
+
 template <typename RawJson>
 [[nodiscard]] bool write_json_value(encode_sink& sink, const RawJson& value,
                                     const std::size_t depth) {
@@ -153,15 +177,7 @@ template <typename RawJson>
                            : "is not valid JSON");
     }
   }
-  json_validity validity{};
-  if (sink.spelling.canonical_json) {
-    validity = append_canonical_json(sink.output, value.text, depth);
-  } else {
-    validity = check_json(value.text, depth);
-    if (validity == json_validity::valid) {
-      sink.output.append(value.text);
-    }
-  }
+  const auto validity = append_json(sink, value.text, depth);
   if (validity == json_validity::valid) [[likely]] {
     return true;
   }
@@ -233,7 +249,7 @@ template <typename Set, typename Write>
     std::vector<std::string> encoded;
     encoded.reserve(values.size());
     for (const auto& item : values) {
-      encode_sink part{.output = encoded.emplace_back(), .spelling = sink.spelling};
+      encode_sink part{.output = encoded.emplace_back(), .json = sink.json};
       if (!write_value<Item>(part, item, depth)) {
         sink.failure = std::move(part.failure);
         return sink.at_element(encoded.size() - 1);
@@ -523,17 +539,21 @@ bool write_value(encode_sink& sink, const Type& value, const std::size_t depth) 
 // `Type` is cv/ref-stripped for value writers; failures are host-only.
 template <typename Type>
 [[nodiscard]] Result<Json> encode_value(const Type& value,
-                                        const encode_spelling spelling = {}) {
+                                        const EncodeOptions& options = {}) {
   using Value = std::remove_cvref_t<Type>;
   std::string output{};
   if constexpr (kind_of(^^Value) == value_kind::aggregate) {
     output.reserve(minimum_object_size<Value>());
   }
-  encode_sink sink{.output = output, .spelling = spelling};
+  encode_sink sink{.output = output, .json = options.json};
+  if (options.indent && options.json == JsonSpelling::verbatim) {
+    sink.json = JsonSpelling::compact;
+  }
   if (!write_value<Value>(sink, value, 0)) [[unlikely]] {
     return std::unexpected(std::move(sink).error());
   }
-  return Json{.text = std::move(output)};
+  Json written{.text = std::move(output)};
+  return options.indent ? pretty_json(std::move(written), *options.indent) : written;
 }
 
 // A later member can refer to the buffer or view its old storage. Check
@@ -615,10 +635,10 @@ template <typename Type>
 
 template <typename Type>
 [[nodiscard]] Status append_value(const Type& value, std::string& output,
-                                  const encode_spelling spelling = {}) {
+                                  const EncodeOptions& options) {
   using Value = std::remove_cvref_t<Type>;
-  if (references_output(value, output, 0)) [[unlikely]] {
-    auto encoded = encode_value<Value>(value, spelling);
+  if (options.indent || references_output(value, output, 0)) [[unlikely]] {
+    auto encoded = encode_value<Value>(value, options);
     if (!encoded) {
       return std::unexpected(std::move(encoded).error());
     }
@@ -627,7 +647,7 @@ template <typename Type>
   }
 
   const auto start = output.size();
-  encode_sink sink{.output = output, .spelling = spelling};
+  encode_sink sink{.output = output, .json = options.json};
   try {
     if (write_value<Value>(sink, value, 0)) [[likely]] {
       return {};

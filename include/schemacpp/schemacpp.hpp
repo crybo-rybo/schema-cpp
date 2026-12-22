@@ -7,6 +7,7 @@
 #include <schemacpp/codec.hpp>
 #include <schemacpp/decode_options.hpp>
 #include <schemacpp/diagnostics.hpp>
+#include <schemacpp/encode_options.hpp>
 #include <schemacpp/error.hpp>
 #include <schemacpp/field_descriptor.hpp>
 #include <schemacpp/json.hpp>

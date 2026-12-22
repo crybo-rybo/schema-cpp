@@ -336,10 +336,13 @@ TEST_CASE("reflected codec", "[codec]") {
     return value && value->messages.size() == message_count &&
            encoded(schemacpp::encode(*value));
   };
+  measure("encode", [&] { return schemacpp::encode(conversation); }, encoded);
   measure(
-      "encode (canonical)", [&] { return schemacpp::encode(conversation); }, encoded);
-  measure(
-      "encode_verbatim", [&] { return schemacpp::encode_verbatim(conversation); },
+      "encode, canonical Json",
+      [&] {
+        return schemacpp::encode(conversation,
+                                 {.json = schemacpp::JsonSpelling::canonical});
+      },
       encoded);
   std::string buffer{};
   buffer.reserve(text.text.size());
@@ -351,13 +354,6 @@ TEST_CASE("reflected codec", "[codec]") {
       [&] {
         buffer.clear();
         return schemacpp::encode_into(conversation, buffer);
-      },
-      appended);
-  measure(
-      "encode_verbatim_into",
-      [&] {
-        buffer.clear();
-        return schemacpp::encode_verbatim_into(conversation, buffer);
       },
       appended);
   measure(

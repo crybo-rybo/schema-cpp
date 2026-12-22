@@ -341,9 +341,10 @@ TEST_CASE("a custom executor encodes results exactly like a bound tool") {
   REQUIRE(plain);
   CHECK(plain->text == R"({"v":4})");
   const schemacpp::Result<schemacpp::Json> raw{schemacpp::Json{.text = " [ 1 ] "}};
-  const auto verbatim = encode_tool_result(raw);
-  REQUIRE(verbatim);
-  CHECK(verbatim->text == raw->text);
+  const auto written = encode_tool_result(raw);
+  REQUIRE(written);
+  CHECK(written->text == "[1]");
+  CHECK(encode_tool_result(100000.0)->text == "100000");
   const auto ack = encode_tool_result();
   const auto status = encode_tool_result(schemacpp::Status{});
   REQUIRE(ack);

@@ -270,8 +270,7 @@ TEST_CASE("JsonObject and JsonArray honor canonicalize_json, default_on_error, a
   CHECK(coerced->tags.text == "[1, 2]");
 }
 
-TEST_CASE("JsonObject and JsonArray encoding, verbatim spelling, validation, and "
-          "encode_checked") {
+TEST_CASE("JsonObject and JsonArray in each spelling, and checked") {
   using namespace json_kind_tests;
 
   const McpTool tool{
@@ -280,23 +279,31 @@ TEST_CASE("JsonObject and JsonArray encoding, verbatim spelling, validation, and
       .tags = JsonArray{R"([ 1.00 , 2 ])"},
   };
 
-  const auto canonical = schemacpp::encode(tool);
+  const auto compact = schemacpp::encode(tool);
+  REQUIRE(compact);
+  CHECK(compact->text ==
+        R"({"input_schema":{"z":1.00,"a":2},"meta":{},"name":"t","tags":[1.00,2]})");
+
+  const auto canonical =
+      schemacpp::encode(tool, {.json = schemacpp::JsonSpelling::canonical});
   REQUIRE(canonical);
   CHECK(canonical->text ==
         R"({"input_schema":{"a":2,"z":1},"meta":{},"name":"t","tags":[1,2]})");
 
-  const auto verbatim = schemacpp::encode_verbatim(tool);
+  const auto verbatim =
+      schemacpp::encode(tool, {.json = schemacpp::JsonSpelling::verbatim});
   REQUIRE(verbatim);
   CHECK(verbatim->text ==
         R"({"input_schema":{ "z" : 1.00 , "a" : 2 },"meta":{},"name":"t",)"
         R"("tags":[ 1.00 , 2 ]})");
 
   CHECK(schemacpp::validate(tool));
-  const auto checked_verbatim = schemacpp::encode_verbatim_checked(tool);
+  const auto checked_verbatim = schemacpp::encode(
+      tool, {.json = schemacpp::JsonSpelling::verbatim, .validate = true});
   REQUIRE(checked_verbatim);
   CHECK(checked_verbatim->text == verbatim->text);
 
-  // Wrong kind fails validate(), encode(), encode_verbatim(), and encode_checked().
+  // The wrong kind fails validate(), and encode() in every spelling.
   const McpTool wrong_kind{
       .name = "t",
       .input_schema = JsonObject{"[1,2]"},
@@ -317,12 +324,13 @@ TEST_CASE("JsonObject and JsonArray encoding, verbatim spelling, validation, and
   CHECK(bad_encode.error().message == "$.input_schema must be an object");
   CHECK(bad_encode.error().issues.empty());
 
-  const auto bad_verbatim = schemacpp::encode_verbatim(wrong_kind);
+  const auto bad_verbatim =
+      schemacpp::encode(wrong_kind, {.json = schemacpp::JsonSpelling::verbatim});
   REQUIRE_FALSE(bad_verbatim);
   CHECK(bad_verbatim.error().message == "$.input_schema must be an object");
   CHECK(bad_verbatim.error().issues.empty());
 
-  const auto bad_checked = schemacpp::encode_checked(wrong_kind);
+  const auto bad_checked = schemacpp::encode(wrong_kind, {.validate = true});
   REQUIRE_FALSE(bad_checked);
   CHECK(bad_checked.error().issues == invalid.error().issues);
 
@@ -334,7 +342,8 @@ TEST_CASE("JsonObject and JsonArray encoding, verbatim spelling, validation, and
   CHECK(bad_json.error().issues[0].kind == schemacpp::IssueKind::invalid_json);
   CHECK(schemacpp::json_path(bad_json.error().issues[0].path) == "$.input_schema");
   CHECK_FALSE(schemacpp::encode(malformed));
-  CHECK_FALSE(schemacpp::encode_verbatim(malformed));
+  CHECK_FALSE(
+      schemacpp::encode(malformed, {.json = schemacpp::JsonSpelling::verbatim}));
 
   // encode_into handles aliasing the destination buffer.
   JsonObject aliased{.text = R"({"a":1})"};

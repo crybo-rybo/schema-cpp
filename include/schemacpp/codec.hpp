@@ -5,7 +5,6 @@
 #endif
 
 #include <cstddef>
-#include <cstdint>
 #include <meta>
 #include <optional>
 #include <schemacpp/annotations.hpp>
@@ -18,6 +17,7 @@
 #include <schemacpp/detail/patch.hpp>
 #include <schemacpp/detail/schema.hpp>
 #include <schemacpp/detail/validate.hpp>
+#include <schemacpp/encode_options.hpp>
 #include <schemacpp/error.hpp>
 #include <schemacpp/field_descriptor.hpp>
 #include <schemacpp/json.hpp>
@@ -40,8 +40,8 @@ template <typename Type>
 concept SupportedValue =
     detail::value_problem_v<std::remove_cvref_t<Type>, detail::value_family::supported>.empty();
 
-/// Types accepted by encode() and encode_verbatim() (includes std::string_view,
-/// std::span and reference members).
+/// Types accepted by encode() (includes std::string_view, std::span and reference
+/// members).
 template <typename Type>
 concept Encodable =
     detail::value_problem_v<std::remove_cvref_t<Type>, detail::value_family::encodable>.empty();
@@ -66,104 +66,78 @@ template <typename Args, SchemaMode Mode = SchemaMode::standard>
 inline constexpr std::string_view input_schema_v =
     detail::checked_input_schema<Args, Mode>();
 
-/// How typed floating-point values are spelled during encoding.
-enum class NumberSpelling : std::uint8_t {
-  /// Uses the same spelling as encode(value).
-  canonical,
-  /// Shortest round-trip std::to_chars spelling.
-  shortest,
-};
-
-/// How embedded `Json` values are written during encoding.
-enum class JsonSpelling : std::uint8_t {
-  /// Re-spells embedded `Json` canonically (sorted keys, no whitespace). An
-  /// embedded schema loses the order of its properties.
-  canonical,
-  /// Validates and copies embedded `Json` bytes verbatim.
-  verbatim,
-};
-
-/// Independent spelling policies for encode() and encode_into().
-struct EncodeOptions {
-  NumberSpelling numbers{NumberSpelling::canonical};
-  JsonSpelling json{JsonSpelling::canonical};
-};
-
-namespace detail {
-
-[[nodiscard]] constexpr encode_spelling
-to_encode_spelling(const EncodeOptions options) noexcept {
-  return encode_spelling{
-      .canonical_numbers = options.numbers == NumberSpelling::canonical,
-      .canonical_json = options.json == JsonSpelling::canonical,
-  };
-}
-
-} // namespace detail
-
-/// Encodes a reflected value as JSON without checking constraints or
-/// validators. Defaults to canonical numbers and canonical embedded `Json`.
-template <typename Type>
-[[nodiscard]] Result<Json> encode(const Type& value, const EncodeOptions options) {
+/// Checks constraints and validators on a complete value, including defaults.
+template <typename Type> [[nodiscard]] Status validate(const Type& value) {
   constexpr std::string_view problem = detail::encodable_diagnostic<Type>();
   static_assert(problem.empty(), problem);
   if constexpr (!problem.empty()) {
     return {};
   } else {
-    return detail::encode_value<Type>(value, detail::to_encode_spelling(options));
+    return detail::validate_root<std::remove_cvref_t<Type>>(value);
   }
 }
 
-/// Encodes a reflected value as canonical JSON.
+/// Encodes a value as JSON on one line, with sorted keys, and with embedded `Json` in
+/// the order its author wrote. Checks no constraints or validators.
 template <typename Type> [[nodiscard]] Result<Json> encode(const Type& value) {
-  return schemacpp::encode<Type>(value, {});
-}
-
-/// Encodes canonical JSON with line breaks and indent spaces per level.
-template <typename Type>
-[[nodiscard]] Result<Json> encode_pretty(const Type& value,
-                                         const std::size_t indent = 2) {
-  return schemacpp::encode(value).transform([indent](Json&& compact) {
-    return detail::pretty_json(std::move(compact), indent);
-  });
-}
-
-/// Encodes a reflected value as JSON with shortest floating-point spelling and
-/// keeping spliced `Json` payloads byte for byte.
-template <typename Type> [[nodiscard]] Result<Json> encode_verbatim(const Type& value) {
-  return schemacpp::encode<Type>(value,
-                                 EncodeOptions{.numbers = NumberSpelling::shortest,
-                                               .json = JsonSpelling::verbatim});
-}
-
-/// Appends JSON without running validators. Defaults to canonical numbers and
-/// canonical embedded `Json`. On failure the original contents of `output` are
-/// restored. Clear it first to reuse its capacity.
-template <typename Type>
-[[nodiscard]] Status encode_into(const Type& value, std::string& output,
-                                 const EncodeOptions options) {
   constexpr std::string_view problem = detail::encodable_diagnostic<Type>();
   static_assert(problem.empty(), problem);
-  if constexpr (problem.empty()) {
-    return detail::append_value<Type>(value, output,
-                                      detail::to_encode_spelling(options));
+  if constexpr (!problem.empty()) {
+    return {};
+  } else {
+    return detail::encode_value<Type>(value);
   }
-  return {};
 }
 
-/// Appends canonical JSON, restoring the original buffer on failure.
+// An overload rather than a default argument, so that encode(value) does not compile
+// the checks, and is a function of one argument to code that takes its address.
+
+/// Encodes a value as JSON as `options` say.
+template <typename Type>
+[[nodiscard]] Result<Json> encode(const Type& value, const EncodeOptions& options) {
+  constexpr std::string_view problem = detail::encodable_diagnostic<Type>();
+  static_assert(problem.empty(), problem);
+  if constexpr (!problem.empty()) {
+    return {};
+  } else {
+    if (options.validate) {
+      if (auto valid = schemacpp::validate(value); !valid) {
+        return std::unexpected(std::move(valid).error());
+      }
+    }
+    return detail::encode_value<Type>(value, options);
+  }
+}
+
+/// Appends what encode(value) returns. On failure `output` is as it was. Clear it
+/// first to reuse its capacity.
 template <typename Type>
 [[nodiscard]] Status encode_into(const Type& value, std::string& output) {
-  return schemacpp::encode_into<Type>(value, output, {});
+  constexpr std::string_view problem = detail::encodable_diagnostic<Type>();
+  static_assert(problem.empty(), problem);
+  if constexpr (!problem.empty()) {
+    return {};
+  } else {
+    return detail::append_value<Type>(value, output, {});
+  }
 }
 
-/// Like encode_into(), with shortest floating-point spelling and preserving the
-/// original spelling of embedded `Json`.
+/// Appends what encode(value, options) returns, as encode_into(value, output) does.
 template <typename Type>
-[[nodiscard]] Status encode_verbatim_into(const Type& value, std::string& output) {
-  return schemacpp::encode_into<Type>(value, output,
-                                      EncodeOptions{.numbers = NumberSpelling::shortest,
-                                                    .json = JsonSpelling::verbatim});
+[[nodiscard]] Status encode_into(const Type& value, std::string& output,
+                                 const EncodeOptions& options) {
+  constexpr std::string_view problem = detail::encodable_diagnostic<Type>();
+  static_assert(problem.empty(), problem);
+  if constexpr (!problem.empty()) {
+    return {};
+  } else {
+    if (options.validate) {
+      if (auto valid = schemacpp::validate(value); !valid) {
+        return valid;
+      }
+    }
+    return detail::append_value<Type>(value, output, options);
+  }
 }
 
 namespace detail {
@@ -217,40 +191,6 @@ template <typename Type>
 decode(const Json& json, const DecodeOptions& options = {},
        std::optional<RecoveryHandler> on_recovery = {}) {
   return decode<Type>(std::string_view{json.text}, options, on_recovery);
-}
-
-/// Checks constraints and validators on a complete value, including defaults.
-template <typename Type> [[nodiscard]] Status validate(const Type& value) {
-  constexpr std::string_view problem = detail::encodable_diagnostic<Type>();
-  static_assert(problem.empty(), problem);
-  if constexpr (!problem.empty()) {
-    return {};
-  } else {
-    return detail::validate_root<std::remove_cvref_t<Type>>(value);
-  }
-}
-
-/// Validates a complete value before writing JSON. Defaults to canonical
-/// numbers and canonical embedded `Json`.
-template <typename Type>
-[[nodiscard]] Result<Json> encode_checked(const Type& value,
-                                          const EncodeOptions options) {
-  return schemacpp::validate(value).and_then(
-      [&] { return schemacpp::encode<Type>(value, options); });
-}
-
-/// Validates a complete value before writing canonical JSON.
-template <typename Type> [[nodiscard]] Result<Json> encode_checked(const Type& value) {
-  return schemacpp::encode_checked<Type>(value, {});
-}
-
-/// Validates a complete value before writing JSON with shortest floating-point
-/// spelling and verbatim `Json` payloads.
-template <typename Type>
-[[nodiscard]] Result<Json> encode_verbatim_checked(const Type& value) {
-  return schemacpp::encode_checked<Type>(
-      value, EncodeOptions{.numbers = NumberSpelling::shortest,
-                           .json = JsonSpelling::verbatim});
 }
 
 /// An aggregate with one independently omittable replacement per JSON field.

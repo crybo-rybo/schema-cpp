@@ -324,10 +324,8 @@ TEST_CASE("a field validator sees only a decoded value from the input") {
   CHECK(schedule->slots == 3);
   CHECK(calls.even == 0);
 
-  // Encoding checks nothing, verbatim or canonical.
+  // Encoding checks nothing.
   CHECK(schemacpp::encode(Trip{.from = "Atlantis", .to = "Mu", .passengers = 5}));
-  CHECK(schemacpp::encode_verbatim(
-      Trip{.from = "Atlantis", .to = "Mu", .passengers = 5}));
   CHECK(calls.even == 0);
 }
 

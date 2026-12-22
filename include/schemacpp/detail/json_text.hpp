@@ -6,8 +6,9 @@
 #include <expected>
 #include <memory>
 #include <optional>
-#include <schemacpp/detail/json_utf.hpp>   // IWYU pragma: export
-#include <schemacpp/detail/json_value.hpp> // IWYU pragma: export
+#include <schemacpp/detail/json_compact.hpp> // IWYU pragma: export
+#include <schemacpp/detail/json_utf.hpp>     // IWYU pragma: export
+#include <schemacpp/detail/json_value.hpp>   // IWYU pragma: export
 #include <schemacpp/json.hpp>
 #include <string>
 #include <string_view>
@@ -121,7 +122,7 @@ private:
   alignas(std::max_align_t) std::array<char, 1024> local_;
 };
 
-// Add whitespace to canonical JSON produced by either writer.
+// Lays out valid JSON that has no whitespace between its tokens.
 [[nodiscard]] Json pretty_json(Json compact, std::size_t indent);
 
 // Canonical double format: positional for decimal exponents -4..15, else `1E-7`;

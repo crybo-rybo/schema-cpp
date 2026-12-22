@@ -75,22 +75,6 @@ void append_canonical_json_number(std::string& output, const double value) {
   json::append_double(output, value);
 }
 
-namespace {
-
-// The input comes from one of the canonical writers. Skip quoted spans
-// without interpreting escapes or changing the spelling of any token.
-[[nodiscard]] std::size_t closing_quote(const std::string_view text,
-                                        std::size_t index) noexcept {
-  for (++index; index < text.size() && text[index] != '"'; ++index) {
-    if (text[index] == '\\') {
-      ++index;
-    }
-  }
-  return index;
-}
-
-} // namespace
-
 Json pretty_json(Json compact, const std::size_t indent) {
   const std::string_view text = compact.text;
   if (text.size() <= 2 || (text.front() != '[' && text.front() != '{')) {

@@ -1,6 +1,6 @@
 // Tools that take and return a Json: the parameter lists the empty schema and
 // receives the source text of the argument, and a returned Json reaches the
-// caller as the tool wrote it.
+// caller as the tool wrote it, on one line.
 
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
@@ -31,7 +31,7 @@ struct Stored {
 }
 
 [[= schemacpp::tool{"Return a stored document"}]] inline Json load() {
-  return Json{.text = R"({ "title" : "Draft", "pages" : 2 })"};
+  return Json{.text = "{\n  \"title\": \"Draft\",\n  \"pages\": 2\n}"};
 }
 
 [[= schemacpp::tool{"Wrap a document"}]] inline Stored wrap(Json document,
@@ -112,7 +112,7 @@ TEST_CASE("a Json parameter receives the source text of its argument") {
   CHECK(labelled->text == R"("[ 1 ]/0")");
 }
 
-TEST_CASE("a tool returns a Json, or an aggregate holding one, as it wrote it") {
+TEST_CASE("a tool returns a Json, or an aggregate holding one, on one line") {
   const auto tools = schemacpp::bind<^^document_tools>();
 
   const auto forwarded = tools[1].invoke(
@@ -120,10 +120,10 @@ TEST_CASE("a tool returns a Json, or an aggregate holding one, as it wrote it") 
   REQUIRE(forwarded);
   CHECK(forwarded->text == R"({"z":123456789012345678901234567890,"a":2.50})");
 
-  // The tool's own text, whitespace and key order included.
+  // The tool's own keys in the order it wrote them, and none of its line ends.
   const auto loaded = tools[2].invoke(document_json("{}"));
   REQUIRE(loaded);
-  CHECK(loaded->text == R"({ "title" : "Draft", "pages" : 2 })");
+  CHECK(loaded->text == R"({"title":"Draft","pages":2})");
 
   const auto wrapped =
       tools[3].invoke(document_json(R"({"document":[true],"revision":4})"));
@@ -155,7 +155,7 @@ TEST_CASE("a typed handler takes and returns a Json") {
   const auto document =
       handler(document_json(R"({"document":{"k": "v"},"revision":1})"));
   REQUIRE(document);
-  CHECK(document->text == R"({"k": "v"})");
+  CHECK(document->text == R"({"k":"v"})");
 }
 
 TEST_CASE("bound tools honor DecodeOptions::canonicalize_json") {

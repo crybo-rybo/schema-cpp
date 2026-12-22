@@ -167,39 +167,39 @@ struct Checked {
 // ---- Properties --------------------------------------------------------------
 
 // Every spelling of `value` reads back as an equal value, which is written as `value`
-// was. Text tells -0 from 0, and the shortest numbers one double from the next.
+// was. Text tells -0 from 0.
 template <typename Type> void check_round_trip(const Type& value) {
-  constexpr schemacpp::EncodeOptions shortest{.numbers =
-                                                  schemacpp::NumberSpelling::shortest};
-  const auto text = schemacpp::encode(value);
+  using enum schemacpp::JsonSpelling;
+  const auto text = schemacpp::encode(value, {.json = canonical});
   REQUIRE(text);
   CAPTURE(text->text);
-  const auto verbatim = schemacpp::encode_verbatim(value);
-  REQUIRE(verbatim);
-  for (const auto& written : {text, verbatim, schemacpp::encode_pretty(value)}) {
+  const auto written_verbatim = schemacpp::encode(value, {.json = verbatim});
+  REQUIRE(written_verbatim);
+  for (const auto& written : {text, written_verbatim, schemacpp::encode(value),
+                              schemacpp::encode(value, {.indent = 2})}) {
     REQUIRE(written);
     const auto decoded = schemacpp::decode<Type>(*written);
     INFO((decoded ? "" : decoded.error().message));
     REQUIRE(decoded);
-    REQUIRE(schemacpp::encode(*decoded).value().text == text->text);
-    REQUIRE(schemacpp::encode(*decoded, shortest).value().text ==
-            schemacpp::encode(value, shortest).value().text);
+    REQUIRE(schemacpp::encode(*decoded, {.json = canonical}).value().text ==
+            text->text);
     REQUIRE((*decoded == value));
   }
   // Raw JSON comes back byte for byte.
-  const auto kept = schemacpp::encode_verbatim(*schemacpp::decode<Type>(*verbatim));
+  const auto kept = schemacpp::encode(*schemacpp::decode<Type>(*written_verbatim),
+                                      {.json = verbatim});
   REQUIRE(kept);
-  REQUIRE(kept->text == verbatim->text);
+  REQUIRE(kept->text == written_verbatim->text);
 }
 
-// Whether the rules on `value` hold, on which validate, encode_checked and decode must
-// agree down to the issues.
+// Whether the rules on `value` hold, on which validate, a checked encode and decode
+// must agree down to the issues.
 template <typename Type> bool check_rules(const Type& value) {
   const auto text = schemacpp::encode(value);
   REQUIRE(text);
   CAPTURE(text->text);
   const auto valid = schemacpp::validate(value);
-  const auto checked = schemacpp::encode_checked(value);
+  const auto checked = schemacpp::encode(value, {.validate = true});
   const auto decoded = schemacpp::decode<Type>(*text);
   REQUIRE(checked.has_value() == valid.has_value());
   REQUIRE(decoded.has_value() == valid.has_value());
@@ -255,7 +255,7 @@ TEST_CASE("generated values read back as they were written") {
   }
 }
 
-TEST_CASE("validate, encode_checked and decode agree about generated values") {
+TEST_CASE("validate, a checked encode and decode agree about generated values") {
   Tally tally{};
   for (std::uint64_t seed = 1; seed <= 4000; ++seed) {
     CAPTURE(seed);

@@ -55,13 +55,10 @@ template <typename Type>
 // program's own value, so a failure carries nothing for a model.
 template <typename Type> [[nodiscard]] std::string encode_rejection(const Type& value) {
   const auto encoded = schemacpp::encode(value);
-  const auto verbatim = schemacpp::encode_verbatim(value);
-  REQUIRE(encoded.has_value() == verbatim.has_value());
   if (encoded) {
     return "accepted";
   }
   CHECK(encoded.error().model_message.empty());
-  CHECK(verbatim.error().message == encoded.error().message);
   return encoded.error().message;
 }
 
@@ -198,12 +195,9 @@ TEST_CASE("a float's range ends at its largest and smallest values") {
   for (const float largest :
        {std::numeric_limits<float>::max(), std::numeric_limits<float>::lowest()}) {
     CAPTURE(largest);
-    const auto canonical = schemacpp::encode(largest);
-    const auto verbatim = schemacpp::encode_verbatim(largest);
-    REQUIRE(canonical);
-    REQUIRE(verbatim);
-    CHECK(decoded<float>(canonical->text) == largest);
-    CHECK(decoded<float>(verbatim->text) == largest);
+    const auto encoded = schemacpp::encode(largest);
+    REQUIRE(encoded);
+    CHECK(decoded<float>(encoded->text) == largest);
   }
   CHECK(schemacpp::encode(std::numeric_limits<float>::max())->text == "3.4028235E38");
   CHECK(decoded<float>("3.4028235e38") == std::numeric_limits<float>::max());
@@ -285,15 +279,13 @@ TEST_CASE("encode() spells numbers canonically") {
         "-9223372036854775808");
 }
 
-TEST_CASE("canonical encoders retain their original callback signatures") {
+TEST_CASE("an encoder without options is a function of the value") {
   using Writer = schemacpp::Result<schemacpp::Json> (*)(const double&);
   using Appender = schemacpp::Status (*)(const double&, std::string&);
   constexpr Writer write = &schemacpp::encode<double>;
-  constexpr Writer checked = &schemacpp::encode_checked<double>;
   constexpr Appender append = &schemacpp::encode_into<double>;
 
   CHECK(write(1e-7)->text == "1E-7");
-  CHECK(checked(1e-7)->text == "1E-7");
   std::string buffer;
   REQUIRE(append(1e-7, buffer));
   CHECK(buffer == "1E-7");

@@ -157,7 +157,7 @@ static_assert(schemacpp::schema_v<Repeated<ScopedLeaf>, compact> ==
     add(*target);
   }
   add(value);
-  const auto encoded = schemacpp::encode_verbatim(fields);
+  const auto encoded = schemacpp::encode(fields);
   REQUIRE(encoded);
   return encoded->text;
 }

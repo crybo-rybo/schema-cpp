@@ -272,7 +272,7 @@ TEST_CASE(
   auto flat = schemacpp::decode<FlatExtra>(flat_wire);
   REQUIRE(flat);
   CHECK(flat->more.begin()->first == "z");
-  CHECK(schemacpp::encode_checked(*flat)->text == flat_wire);
+  CHECK(schemacpp::encode(*flat, {.validate = true})->text == flat_wire);
   flat->more.at("z").amount = 0;
   CHECK(schemacpp::json_path(schemacpp::validate(*flat).error().issues[0].path) ==
         "$.z.amount");
@@ -291,8 +291,11 @@ TEST_CASE(
   CHECK_FALSE(schemacpp::decode<Patch>(R"({"z":4})"));
   REQUIRE(
       schemacpp::apply_patch(*record, schemacpp::decode<Patch>(R"({"id":6})").value()));
-  CHECK(schemacpp::encode(*record)->text == R"({"a":{"x":1,"z":3},"id":6,"z":[2,1]})");
-  CHECK(schemacpp::encode_verbatim(*record)->text ==
+  CHECK(schemacpp::encode(*record)->text == R"({"a":{"z":3,"x":1},"id":6,"z":[2,1]})");
+  CHECK(
+      schemacpp::encode(*record, {.json = schemacpp::JsonSpelling::canonical})->text ==
+      R"({"a":{"x":1,"z":3},"id":6,"z":[2,1]})");
+  CHECK(schemacpp::encode(*record, {.json = schemacpp::JsonSpelling::verbatim})->text ==
         R"({"a":{"z":3, "x": 1},"id":6,"z":[ 2, 1 ]})");
   record->unknown["a"].text = "[bad";
   CHECK(schemacpp::encode(*record).error().message == "$.a is not valid JSON");
@@ -312,7 +315,7 @@ TEST_CASE(
             R"({"displayName":"api","q/r":[{"amount":1},{"amount":0}]})")
             .error()
             .issues == validation.error().issues);
-  CHECK_FALSE(schemacpp::encode_checked(*service));
+  CHECK_FALSE(schemacpp::encode(*service, {.validate = true}));
   CHECK_FALSE(schemacpp::apply_patch(*service, schemacpp::patch_t<Service>{}));
   CHECK_FALSE(schemacpp::decode<Service>(R"({"displayName":0,"x":[]})"));
   CHECK(checks == 2);
@@ -368,7 +371,7 @@ TEST_CASE("extra maps handle tags, extension-only objects, comparators and alias
   const Borrowed aliased{.a = std::string(256, 'a'),
                          .views = {{"z", std::string_view{output}.substr(3)}}};
   const auto expected = output + schemacpp::encode(aliased)->text;
-  REQUIRE(schemacpp::encode_verbatim_into(aliased, output));
+  REQUIRE(schemacpp::encode_into(aliased, output));
   CHECK(output == expected);
 }
 

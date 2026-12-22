@@ -45,7 +45,7 @@ TEST_CASE("encode sorts keys, whatever order the schema lists them in") {
   CHECK(encoded->text == R"({"answer":"a","reasoning":"r"})");
 }
 
-TEST_CASE("a schema in a larger document keeps its order when written verbatim") {
+TEST_CASE("a schema in a larger document keeps its order unless it is respelled") {
   using namespace declaration_order;
   const auto tools = schemacpp::bind<^^record>();
   REQUIRE(tools.size() == 1);
@@ -53,16 +53,13 @@ TEST_CASE("a schema in a larger document keeps its order when written verbatim")
 
   const std::string kept =
       R"({"input_schema":)" + std::string{verdict_schema} + R"(,"name":"record"})";
-  const auto verbatim = schemacpp::encode_verbatim(listed);
-  REQUIRE(verbatim);
-  CHECK(verbatim->text == kept);
-  const auto chosen =
-      schemacpp::encode(listed, {.json = schemacpp::JsonSpelling::verbatim});
-  REQUIRE(chosen);
-  CHECK(chosen->text == kept);
+  const auto encoded = schemacpp::encode(listed);
+  REQUIRE(encoded);
+  CHECK(encoded->text == kept);
 
-  // Plain encode() sorts the properties, and the model would answer first.
-  const auto sorted = schemacpp::encode(listed);
+  // The canonical spelling sorts the properties, and the model would answer first.
+  const auto sorted =
+      schemacpp::encode(listed, {.json = schemacpp::JsonSpelling::canonical});
   REQUIRE(sorted);
   CHECK(sorted->text ==
         R"({"input_schema":{"additionalProperties":false,"properties":{)"

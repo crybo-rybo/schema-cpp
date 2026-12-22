@@ -863,7 +863,7 @@ TEST_CASE("a scalar variant at the JSON depth limit still has its checks") {
   REQUIRE(json);
   const auto decoded = schemacpp::decode<Branch>(*json);
   REQUIRE_FALSE(decoded);
-  const auto checked = schemacpp::encode_checked(root);
+  const auto checked = schemacpp::encode(root, {.validate = true});
   REQUIRE_FALSE(checked);
   CHECK(checked.error().issues == decoded.error().issues);
   leaf->values.at("weight") = Weight{1};
@@ -1172,13 +1172,13 @@ TEST_CASE("failed recovery keeps client issues separate from invalid defaults") 
   CHECK_FALSE(tools[1].invoke(R"({"count":0})"));
 }
 
-TEST_CASE("encode_checked validates once and preserves either JSON spelling") {
+TEST_CASE("EncodeOptions::validate checks once and leaves the spelling alone") {
   using namespace checked_defaults;
-  const auto bad = schemacpp::encode_checked(BadDefault{});
+  const auto bad = schemacpp::encode(BadDefault{}, {.validate = true});
   REQUIRE_FALSE(bad);
   test_helpers::expect_one_issue(bad.error(), IssueKind::violated_constraint,
                                  "$.count");
-  CHECK(schemacpp::encode_checked(BadDefault{.count = 1}));
+  CHECK(schemacpp::encode(BadDefault{.count = 1}, {.validate = true}));
 
   struct Reply {
     Policy policy;
@@ -1188,34 +1188,33 @@ TEST_CASE("encode_checked validates once and preserves either JSON spelling") {
   Reply reply{
       .policy = {.count = 2, .skipped = {}}, .step = 1e-7, .raw = {.text = "[ 1.0 ]"}};
   checks = {};
-  const auto canonical = schemacpp::encode_checked(reply);
-  const auto verbatim = schemacpp::encode_verbatim_checked(reply);
-  const auto mixed =
-      schemacpp::encode_checked(reply, {.json = schemacpp::JsonSpelling::verbatim});
-  REQUIRE(canonical);
+  const auto checked = schemacpp::encode(reply, {.validate = true});
+  const auto verbatim = schemacpp::encode(
+      reply, {.json = schemacpp::JsonSpelling::verbatim, .validate = true});
+  std::string appended;
+  REQUIRE(schemacpp::encode_into(reply, appended, {.validate = true}));
+  REQUIRE(checked);
   REQUIRE(verbatim);
-  REQUIRE(mixed);
   CHECK(checks.member == 3);
   CHECK(checks.inner == 3);
-  CHECK(canonical->text == schemacpp::encode(reply).value().text);
-  CHECK(verbatim->text == schemacpp::encode_verbatim(reply).value().text);
-  CHECK(mixed->text ==
-        schemacpp::encode(reply, {.json = schemacpp::JsonSpelling::verbatim})
-            .value()
-            .text);
-  CHECK(canonical->text != verbatim->text);
-  CHECK(mixed->text != canonical->text);
-  CHECK(mixed->text != verbatim->text);
+  CHECK(checked->text == schemacpp::encode(reply)->text);
+  CHECK(appended == checked->text);
+  CHECK(verbatim->text.ends_with(R"("raw":[ 1.0 ],"step":1E-7})"));
+
   reply.policy.count = -1;
-  const auto rejected = schemacpp::encode_checked(reply);
+  CHECK(schemacpp::encode(reply));
+  std::string output{"prefix"};
+  CHECK_FALSE(schemacpp::encode_into(reply, output, {.validate = true}));
+  CHECK(output == "prefix");
+  const auto rejected = schemacpp::encode(reply, {.validate = true});
   REQUIRE_FALSE(rejected);
   CHECK(rejected.error().message == "$.policy.count environment setting is invalid");
   CHECK(rejected.error().model_message == "$.policy.count must be positive");
 
   for (const auto& result :
-       {schemacpp::encode_checked(std::numeric_limits<double>::quiet_NaN()),
-        schemacpp::encode_checked(std::string{"\xFF"}),
-        schemacpp::encode_checked(schemacpp::Json{.text = "["})}) {
+       {schemacpp::encode(std::numeric_limits<double>::quiet_NaN(), {.validate = true}),
+        schemacpp::encode(std::string{"\xFF"}, {.validate = true}),
+        schemacpp::encode(schemacpp::Json{.text = "["}, {.validate = true})}) {
     REQUIRE_FALSE(result);
     CHECK(result.error().issues.empty());
     CHECK(result.error().model_message.empty());

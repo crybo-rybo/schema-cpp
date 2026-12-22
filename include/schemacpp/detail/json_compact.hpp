@@ -9,10 +9,41 @@
 #include <schemacpp/detail/json_utf.hpp>
 #include <string>
 #include <string_view>
-#include <utility>
 
-// Constexpr JSON whitespace stripper matching JsonView::parse() grammar/UTF-8/depth.
+// A constexpr check that matches JsonView::parse() in grammar, UTF-8 and depth, and
+// the removal of whitespace from text that has passed one.
 namespace schemacpp::detail {
+
+// The index of the quote that closes the string opened at `index` in valid JSON: the
+// first one that an even number of backslashes precedes.
+[[nodiscard]] constexpr std::size_t closing_quote(const std::string_view text,
+                                                  std::size_t index) noexcept {
+  std::size_t escapes = 0;
+  do {
+    index = text.find('"', index + 1);
+    for (escapes = 0; text[index - 1 - escapes] == '\\';) {
+      ++escapes;
+    }
+  } while (escapes % 2 != 0);
+  return index;
+}
+
+// Appends valid JSON without the whitespace between its tokens. `text` must not view
+// `output`.
+constexpr void append_compact(std::string& output, const std::string_view text) {
+  std::size_t kept = 0;
+  for (std::size_t index = 0; index < text.size(); ++index) {
+    const char character = text[index];
+    if (character == '"') {
+      index = closing_quote(text, index);
+    } else if (character == ' ' || character == '\t' || character == '\n' ||
+               character == '\r') {
+      output.append(text.substr(kept, index - kept));
+      kept = index + 1;
+    }
+  }
+  output.append(text.substr(kept));
+}
 
 [[nodiscard]] constexpr bool is_json_digit(const char character) noexcept {
   return character >= '0' && character <= '9';
@@ -94,24 +125,21 @@ exponent_of(const std::string_view spelling) noexcept {
   return compare(value, dyadic_decimal(1, -1075)) > 0;
 }
 
-struct compact_json_reader {
+struct json_reader {
   std::string_view text{};
   std::size_t max_depth{};
   std::size_t position{};
-  std::string output{};
 
   // NUL sentinel at end; unescaped NUL is invalid in JSON strings.
   [[nodiscard]] constexpr char peek() const noexcept {
     return position < text.size() ? text[position] : '\0';
   }
 
-  constexpr void take() { output.push_back(text[position++]); }
-
-  constexpr bool take_if(const char character) {
+  constexpr bool take_if(const char character) noexcept {
     if (peek() != character) {
       return false;
     }
-    take();
+    ++position;
     return true;
   }
 
@@ -125,7 +153,6 @@ struct compact_json_reader {
     if (!text.substr(position).starts_with(word)) {
       return false;
     }
-    output.append(word);
     position += word.size();
     return true;
   }
@@ -135,7 +162,7 @@ struct compact_json_reader {
       return false;
     }
     while (is_json_digit(peek())) {
-      take();
+      ++position;
     }
     return true;
   }
@@ -174,7 +201,7 @@ struct compact_json_reader {
       } else {
         return false;
       }
-      take();
+      ++position;
     }
     return true;
   }
@@ -186,7 +213,7 @@ struct compact_json_reader {
       if (!short_escapes.contains(peek())) {
         return false;
       }
-      take();
+      ++position;
       return true;
     }
     unsigned unit{};
@@ -210,7 +237,7 @@ struct compact_json_reader {
       if (static_cast<unsigned char>(character) < 0x20U) {
         return false;
       }
-      take();
+      ++position;
       if (character == '"') {
         return true;
       }
@@ -222,7 +249,7 @@ struct compact_json_reader {
 
   constexpr bool read_container(const char open, const std::size_t depth) {
     const char close = open == '[' ? ']' : '}';
-    take();
+    ++position;
     skip_whitespace();
     if (take_if(close)) {
       return true;
@@ -273,23 +300,18 @@ struct compact_json_reader {
 
 [[nodiscard]] constexpr std::optional<std::string>
 compact_json(const std::string_view text, const std::size_t max_depth) {
-  if (!is_utf8(text)) {
-    return std::nullopt;
-  }
-  compact_json_reader reader{.text = text, .max_depth = max_depth};
-  reader.skip_whitespace();
-  if (reader.position == text.size()) {
-    return std::nullopt;
-  }
-  reader.output.reserve(text.size() - reader.position);
-  if (!reader.read_value(0)) {
+  json_reader reader{.text = text, .max_depth = max_depth};
+  if (!is_utf8(text) || !reader.read_value(0)) {
     return std::nullopt;
   }
   reader.skip_whitespace();
   if (reader.position != text.size()) {
     return std::nullopt;
   }
-  return std::move(reader.output);
+  std::string output;
+  output.reserve(text.size());
+  append_compact(output, text);
+  return output;
 }
 
 } // namespace schemacpp::detail

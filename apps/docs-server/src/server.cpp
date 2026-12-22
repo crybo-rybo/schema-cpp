@@ -44,9 +44,8 @@ std::unexpected<RpcError> refusal(const int code, std::string message) {
   return std::unexpected{RpcError{.code = code, .message = std::move(message)}};
 }
 
-// Verbatim, because the canonical form sorts the properties of an embedded schema.
 Reply written(const auto& result) {
-  auto json = schemacpp::encode_verbatim(result);
+  auto json = schemacpp::encode(result);
   if (!json) {
     std::cerr << "a result cannot be written: " << json.error().message << '\n';
     return refusal(internal_error, "the result cannot be written as JSON");
@@ -268,9 +267,7 @@ std::optional<std::string> Server::answer(const std::string_view message) {
       dispatch(*request, tools_, info_, initialized_).and_then([&](Json result) {
         return written(ResultResponse{.id = *request->id, .result = std::move(result)});
       });
-  // A tool may return raw JSON with line ends in it, and a message is one line.
-  return line ? schemacpp::compact_json(line->text)
-              : error_line(request->id, line.error());
+  return line ? line->text : error_line(request->id, line.error());
 }
 
 void Server::serve(std::istream& in, std::ostream& out) {

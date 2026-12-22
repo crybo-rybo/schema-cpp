@@ -416,7 +416,7 @@ template <auto Member> bool accepts_float(const float value) {
   const auto text = schemacpp::encode(bounds).value().text;
   CAPTURE(text);
   const auto valid = schemacpp::validate(bounds);
-  const auto checked = schemacpp::encode_checked(bounds);
+  const auto checked = schemacpp::encode(bounds, {.validate = true});
   const auto decoded = schemacpp::decode<FloatBounds>(text);
   REQUIRE(checked.has_value() == valid.has_value());
   REQUIRE(decoded.has_value() == valid.has_value());
@@ -756,11 +756,10 @@ TEST_CASE("constraints check decoded input, not the program's own values") {
   CHECK(rejection<Counter>(R"({"count":0})") ==
         std::vector<std::string>{"violated_constraint $.count must be at least 1"});
 
-  // Encoding writes the program's values as they are, verbatim or canonical.
+  // Encoding writes the program's values as they are.
   constexpr std::string_view written =
       R"({"at_least":0,"at_most":0,"exclusive":0,"inclusive":1000,"mixed":0})";
   CHECK(schemacpp::encode(Ages{.inclusive = 1000})->text == written);
-  CHECK(schemacpp::encode_verbatim(Ages{.inclusive = 1000})->text == written);
 }
 
 // The wire names of constrained types are the codec's own.

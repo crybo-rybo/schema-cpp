@@ -501,12 +501,9 @@ TEST_CASE("tagged variants encode the tag at its canonical position") {
       R"({"highlight":{"height":4,"type":"rectangle","width":5},)"
       R"("shapes":[{"radius":1.5,"type":"circle"},{"height":2,"type":"rectangle","width":3}]})"};
 
-  const auto direct = schemacpp::encode_verbatim(drawing);
-  REQUIRE(direct);
-  CHECK(direct->text == expected);
-  const auto canonical = schemacpp::encode(drawing);
-  REQUIRE(canonical);
-  CHECK(canonical->text == expected);
+  const auto encoded = schemacpp::encode(drawing);
+  REQUIRE(encoded);
+  CHECK(encoded->text == expected);
 
   CHECK(schemacpp::encode(Edge{EmptyAlternative{}})->text == R"({"type":"empty"})");
   CHECK(schemacpp::encode(Edge{LateAlternative{.zulu = 1}})->text ==
@@ -711,14 +708,16 @@ TEST_CASE("encode-only values borrow text and splice JSON verbatim") {
       }},
   };
 
-  const auto direct = schemacpp::encode_verbatim(body);
+  const auto direct =
+      schemacpp::encode(body, {.json = schemacpp::JsonSpelling::verbatim});
   REQUIRE(direct);
   CHECK(direct->text ==
         R"({"max_tokens":1024,"model":"model-name","stream":true,"temperature":0.7,)"
         R"("tools":[{"description":"Tab\there","input_schema":{"type":"object", )"
         R"("properties":{}},"name":"lookup"}]})");
 
-  const auto canonical = schemacpp::encode(body);
+  const auto canonical =
+      schemacpp::encode(body, {.json = schemacpp::JsonSpelling::canonical});
   REQUIRE(canonical);
   CHECK(canonical->text ==
         R"({"max_tokens":1024,"model":"model-name","stream":true,"temperature":0.7,)"
@@ -730,58 +729,59 @@ TEST_CASE("encode-only values borrow text and splice JSON verbatim") {
         R"({"model":"m","stream":true,"system":"s","temperature":0,"top_p":0.5})");
 }
 
-TEST_CASE("encode_verbatim() keeps payload text that encode() respells") {
+TEST_CASE("encode() respells a payload only when it is asked to") {
   // Wider than any 64-bit integer, so canonical form reads it as a double.
   const Payload wide{.body = {.text = R"({"z": 12345678901234567890123, "a": 1.50})"}};
-  const auto verbatim = schemacpp::encode_verbatim(wide);
+  const auto compact = schemacpp::encode(wide);
+  REQUIRE(compact);
+  CHECK(compact->text == R"({"body":{"z":12345678901234567890123,"a":1.50}})");
+  const auto verbatim =
+      schemacpp::encode(wide, {.json = schemacpp::JsonSpelling::verbatim});
   REQUIRE(verbatim);
   CHECK(verbatim->text == R"({"body":{"z": 12345678901234567890123, "a": 1.50}})");
-  const auto canonical = schemacpp::encode(wide);
+  const auto canonical =
+      schemacpp::encode(wide, {.json = schemacpp::JsonSpelling::canonical});
   REQUIRE(canonical);
   CHECK(canonical->text == R"({"body":{"a":1.5,"z":1.2345678901234568E22}})");
-
-  // Numbers take std::to_chars' shortest text; keys and escapes stay canonical.
-  CHECK(schemacpp::encode_verbatim(1e-7)->text == "1e-07");
-  CHECK(schemacpp::encode(1e-7)->text == "1E-7");
-  CHECK(schemacpp::encode_verbatim(Renamed{.limit = 3, .zed = "a\nb"})->text ==
-        R"({"a_first":"a\nb","max_tokens":3})");
 }
 
-TEST_CASE("encode_verbatim() fails where encode() fails") {
-  const auto non_finite =
-      schemacpp::encode_verbatim(std::vector<double>{1.0, std::nan("")});
-  REQUIRE_FALSE(non_finite);
-  CHECK(non_finite.error().message == "$[1] must be finite");
-  CHECK(non_finite.error().model_message.empty());
-
-  const auto invalid = schemacpp::encode_verbatim(Payload{.body = {.text = "{"}});
-  REQUIRE_FALSE(invalid);
-  CHECK(invalid.error().message == "$.body is not valid JSON");
-
-  const auto bad_text = schemacpp::encode_verbatim(DocText{.text = "bad \xff byte"});
-  REQUIRE_FALSE(bad_text);
-  CHECK(bad_text.error().message ==
-        "the value holds a string that is not valid UTF-8, so it cannot be JSON");
+TEST_CASE("the default spelling of a payload drops whitespace and nothing else") {
+  const auto encoded = [](const std::string_view payload) {
+    const auto text = schemacpp::encode(schemacpp::Json{std::string{payload}});
+    return text ? text->text : text.error().message;
+  };
+  CHECK(encoded(" \t\r\n[ 1 ,\t{ \"b\" : null } ]\n") == R"([1,{"b":null}])");
+  // Within a string whitespace stays, however the string's last characters are escaped.
+  CHECK(encoded(R"([ " a  b " , "\"" , "\\" , " \\\" , " , "" ])") ==
+        R"([" a  b ","\"","\\"," \\\" , ",""])");
+  CHECK(encoded(R"({ "\u0041 " : 1.0e+0 , "\u0041 " : -0 })") ==
+        R"({"\u0041 ":1.0e+0,"\u0041 ":-0})");
+  CHECK(encoded(" 1.50 ") == "1.50");
+  CHECK(encoded(" ") == "$ is not valid JSON");
+  CHECK(encoded("[1 2]") == "$ is not valid JSON");
 }
 
 // ---- Canonical spelling ------------------------------------------------------
 
 namespace {
 
-// encode() writes canonical text directly. It must write exactly the bytes that
-// canonicalizing the verbatim writer's text writes, so the two spellings agree.
+// Each spelling is written directly. Rewriting the whole of the verbatim text must give
+// the others, byte for byte.
 template <typename Type>
 [[nodiscard]] std::optional<std::string> spelling_mismatch(const Type& value) {
-  const auto direct = schemacpp::encode(value);
-  const auto verbatim = schemacpp::encode_verbatim(value);
-  if (!direct || !verbatim) {
-    return direct ? "the verbatim writer failed" : "encode() failed";
+  using enum schemacpp::JsonSpelling;
+  const auto whole = schemacpp::encode(value, {.json = verbatim});
+  const auto respelled = schemacpp::encode(value, {.json = canonical});
+  const auto stripped = schemacpp::encode(value);
+  if (!whole || !respelled || !stripped) {
+    return "an encoder failed";
   }
-  const auto parsed = schemacpp::JsonView::parse(*verbatim);
-  const auto canonical = parsed ? parsed->to_json().text : "nothing";
-  if (canonical != direct->text) {
-    return "verbatim " + verbatim->text + " canonicalizes to " + canonical +
-           " but encode() wrote " + direct->text;
+  const auto parsed = schemacpp::JsonView::parse(*whole);
+  if (!parsed || parsed->to_json().text != respelled->text) {
+    return whole->text + " was respelled as " + respelled->text;
+  }
+  if (schemacpp::compact_json(whole->text) != stripped->text) {
+    return whole->text + " was compacted to " + stripped->text;
   }
   return std::nullopt;
 }
@@ -791,8 +791,15 @@ template <typename Float>
 float_spelling_mismatches(const std::vector<Float>& values) {
   std::vector<std::string> mismatches{};
   for (const Float value : values) {
-    if (const auto mismatch = spelling_mismatch(value)) {
-      mismatches.push_back(*mismatch);
+    std::array<char, 32> buffer{};
+    const auto end =
+        std::to_chars(buffer.data(), buffer.data() + buffer.size(), value).ptr;
+    const std::string_view shortest{buffer.data(), end};
+    const auto expected = schemacpp::JsonView::parse(shortest).value().to_json().text;
+    const auto written = schemacpp::encode(value).value().text;
+    if (written != expected) {
+      mismatches.push_back(std::string{shortest} + " was written " + written +
+                           " and not " + expected);
     }
   }
   return mismatches;
@@ -862,7 +869,7 @@ template <typename Float> [[nodiscard]] std::vector<Float> spelling_cases() {
 
 } // namespace
 
-TEST_CASE("encode() spells doubles as canonicalizing the verbatim text would") {
+TEST_CASE("encode() spells doubles as canonicalizing their shortest text would") {
   const auto mismatches = float_spelling_mismatches(spelling_cases<double>());
   for (std::size_t index = 0; index < mismatches.size() && index < 5; ++index) {
     UNSCOPED_INFO(mismatches[index]);
@@ -870,7 +877,7 @@ TEST_CASE("encode() spells doubles as canonicalizing the verbatim text would") {
   CHECK(mismatches.empty());
 }
 
-TEST_CASE("encode() spells floats as canonicalizing the verbatim text would") {
+TEST_CASE("encode() spells floats as canonicalizing their shortest text would") {
   const auto mismatches = float_spelling_mismatches(spelling_cases<float>());
   for (std::size_t index = 0; index < mismatches.size() && index < 5; ++index) {
     UNSCOPED_INFO(mismatches[index]);
@@ -878,7 +885,7 @@ TEST_CASE("encode() spells floats as canonicalizing the verbatim text would") {
   CHECK(mismatches.empty());
 }
 
-TEST_CASE("encode() canonicalizes spliced payloads as a whole-text pass would") {
+TEST_CASE("encode() rewrites spliced payloads as a whole-text pass would") {
   for (const std::string_view payload : {
            R"( { "b" : [ 1.0 , -0 , 1e2 , 2.50 ] , "a" : null , "b" : true } )",
            R"({"Aé😀":"\/\u001f\b\t"})",
@@ -912,7 +919,6 @@ TEST_CASE("strings are escaped as the canonical writer escapes them") {
   const auto expected =
       std::string{R"("\"\\/\b\f\n\r\t\u0001\u001F)"} + "\x7f\xc3\xa9\"";
   CHECK(schemacpp::encode(text)->text == expected);
-  CHECK(schemacpp::encode_verbatim(text)->text == expected);
   CHECK(schemacpp::escape_json_string(text) == expected);
   CHECK(decode_text<std::string>(expected).value() == text);
 }
@@ -942,17 +948,20 @@ TEST_CASE("encode() reports spliced payloads that nest too deep together") {
   CHECK(encoded.error().message == reason);
   CHECK(encoded.error().model_message.empty());
 
-  const auto verbatim = schemacpp::encode_verbatim(deep);
-  REQUIRE_FALSE(verbatim);
-  CHECK(verbatim.error().message == reason);
+  for (const auto spelling :
+       {schemacpp::JsonSpelling::canonical, schemacpp::JsonSpelling::verbatim}) {
+    const auto chosen = schemacpp::encode(deep, {.json = spelling});
+    REQUIRE_FALSE(chosen);
+    CHECK(chosen.error().message == reason);
+  }
 
   CHECK(schemacpp::encode(DocToolResult{.result = nest(255), .tool_call_id = "c"}));
 }
 
-TEST_CASE("encode_verbatim() checks the depth of the text it writes") {
-  // The earlier `x` sits at the parser's limit within the payload. encode() drops
-  // it as a duplicate key; encode_verbatim() keeps it, one level deeper inside the
-  // enclosing object.
+TEST_CASE("encode() checks the depth of the text it writes") {
+  // The earlier `x` sits at the parser's limit within the payload. The canonical
+  // spelling drops it as a duplicate key; the others keep it, one level deeper inside
+  // the enclosing object.
   const schemacpp::Json payload{
       .text = R"({"x":)" + std::string(255, '[') + "0" + std::string(255, ']') +
               R"(,"x":0})",
@@ -960,20 +969,23 @@ TEST_CASE("encode_verbatim() checks the depth of the text it writes") {
   REQUIRE(schemacpp::is_valid_json(payload.text));
   const DocToolResult value{.result = payload, .tool_call_id = "c"};
 
-  const auto encoded = schemacpp::encode(value);
-  REQUIRE(encoded);
-  CHECK(encoded->text == R"({"is_error":false,"result":{"x":0},"tool_call_id":"c"})");
+  using enum schemacpp::JsonSpelling;
+  const auto respelled = schemacpp::encode(value, {.json = canonical});
+  REQUIRE(respelled);
+  CHECK(respelled->text == R"({"is_error":false,"result":{"x":0},"tool_call_id":"c"})");
 
-  const auto verbatim = schemacpp::encode_verbatim(value);
-  REQUIRE_FALSE(verbatim);
-  CHECK(verbatim.error().message ==
-        "the value nests arrays and objects more than 256 deep, so it cannot be JSON");
+  for (const auto spelling : {compact, verbatim}) {
+    const auto kept = schemacpp::encode(value, {.json = spelling});
+    REQUIRE_FALSE(kept);
+    CHECK(kept.error().message == "the value nests arrays and objects more than 256 "
+                                  "deep, so it cannot be JSON");
+  }
 }
 
 // ---- The writer's text, held to the parser's rules ----------------------------
 //
-// Neither encoder reads its finished text back: each part is checked as it is
-// written. These tests hold the text to what the parser accepts all the same.
+// No spelling reads its finished text back: each part is checked as it is written.
+// These tests hold the text to what the parser accepts all the same.
 
 namespace {
 
@@ -1002,20 +1014,23 @@ struct Texts {
 constexpr std::string_view not_utf8 =
     "the value holds a string that is not valid UTF-8, so it cannot be JSON";
 
-// What both encoders make of `value`: "accepted" when both write text that the
-// parser reads, or the failure both report.
+// What every spelling makes of `value`: "accepted" when each writes text that the
+// parser reads, or the failure all report.
 template <typename Type> [[nodiscard]] std::string written(const Type& value) {
-  const auto canonical = schemacpp::encode(value);
-  const auto verbatim = schemacpp::encode_verbatim(value);
-  REQUIRE(canonical.has_value() == verbatim.has_value());
-  if (!canonical) {
-    CHECK(canonical.error().model_message.empty());
-    CHECK(canonical.error().issues.empty());
-    CHECK(verbatim.error().message == canonical.error().message);
-    return canonical.error().message;
+  const auto encoded = schemacpp::encode(value);
+  for (const auto spelling :
+       {schemacpp::JsonSpelling::canonical, schemacpp::JsonSpelling::verbatim}) {
+    const auto other = schemacpp::encode(value, {.json = spelling});
+    REQUIRE(other.has_value() == encoded.has_value());
+    CHECK((other ? schemacpp::is_valid_json(other->text)
+                 : other.error().message == encoded.error().message));
   }
-  CHECK(schemacpp::is_valid_json(canonical->text));
-  CHECK(schemacpp::is_valid_json(verbatim->text));
+  if (!encoded) {
+    CHECK(encoded.error().model_message.empty());
+    CHECK(encoded.error().issues.empty());
+    return encoded.error().message;
+  }
+  CHECK(schemacpp::is_valid_json(encoded->text));
   return "accepted";
 }
 
@@ -1166,7 +1181,7 @@ TEST_CASE("encode() takes a reference or cv-qualified type argument") {
   CHECK(schemacpp::encode<const std::optional<int>>(value)->text == "42");
   const DocText text{.text = "hi"};
   CHECK(schemacpp::encode<const DocText&>(text)->text == R"({"text":"hi"})");
-  CHECK(schemacpp::encode_verbatim<std::optional<int>&>(value)->text == "42");
+  CHECK(schemacpp::encode<std::optional<int>&>(value, {})->text == "42");
 }
 
 TEST_CASE("an invalid spliced JSON payload fails encoding at its path") {
@@ -1175,7 +1190,7 @@ TEST_CASE("an invalid spliced JSON payload fails encoding at its path") {
         .model = "m",
         .tools = std::vector<BorrowedTool>{{.input_schema = {.text = text}}},
     };
-    const auto encoded = schemacpp::encode_verbatim(body);
+    const auto encoded = schemacpp::encode(body);
     REQUIRE_FALSE(encoded);
     CHECK(encoded.error().message == "$.tools[0].input_schema is not valid JSON");
     CHECK(encoded.error().model_message.empty());
@@ -1200,12 +1215,10 @@ TEST_CASE("document-like values round trip byte for byte") {
   const auto& result = std::get<DocToolResult>(decoded->messages[2].content[0]);
   CHECK(result.result.text == R"({"summary":"sunny","temperature_c":21.5})");
 
-  const auto direct = schemacpp::encode_verbatim(*decoded);
-  REQUIRE(direct);
-  CHECK(direct->text == text);
-  const auto canonical = schemacpp::encode(*decoded);
-  REQUIRE(canonical);
-  CHECK(canonical->text == text);
+  using enum schemacpp::JsonSpelling;
+  for (const auto spelling : {compact, canonical, verbatim}) {
+    CHECK(schemacpp::encode(*decoded, {.json = spelling})->text == text);
+  }
 }
 
 TEST_CASE("decoding a JSON member captures the source text of any value") {
@@ -1217,12 +1230,18 @@ TEST_CASE("decoding a JSON member captures the source text of any value") {
   REQUIRE(decoded);
   CHECK(decoded->body.text == raw_body);
 
-  // encode_verbatim() preserves the decoded payload byte for byte, while
-  // encode() still canonicalizes it.
-  const auto verbatim = schemacpp::encode_verbatim(*decoded);
+  // The payload can be written byte for byte, as the default writes it but for its
+  // whitespace, or canonically.
+  const auto verbatim =
+      schemacpp::encode(*decoded, {.json = schemacpp::JsonSpelling::verbatim});
   REQUIRE(verbatim);
   CHECK(verbatim->text == R"({"body":)" + std::string{raw_body} + "}");
-  const auto canonical = schemacpp::encode(*decoded);
+  CHECK(
+      schemacpp::encode(*decoded)->text ==
+      R"({"body":{"b":[1,2.50,1e2,-0,123456789012345678901234567890,0.10000000000000000001],)"
+      R"("s":"\u0041","dup":1,"dup":2,"a":null}})");
+  const auto canonical =
+      schemacpp::encode(*decoded, {.json = schemacpp::JsonSpelling::canonical});
   REQUIRE(canonical);
   CHECK(
       canonical->text ==
@@ -2651,28 +2670,15 @@ TEST_CASE("recursion nests as deep as the parser reads and no deeper") {
                "cannot be JSON");
 }
 
-TEST_CASE("encode_verbatim() writes a recursive value as encode() does") {
-  // A literal deep in the tree takes the number spelling of each writer.
+TEST_CASE("a recursive value is written alike at every depth") {
   const recursive::Expression expression{recursive::Negate{
       .operand = std::indirect<recursive::Expression>(recursive::Expression{
           recursive::Sum{.terms = {recursive::Literal{.value = 1e-7}}}}),
   }};
-  CHECK(schemacpp::encode_verbatim(expression)->text ==
-        R"({"operand":{"terms":[{"type":"literal","value":1e-07}],"type":"sum"},)"
-        R"("type":"negate"})");
   CHECK(schemacpp::encode(expression)->text ==
         R"({"operand":{"terms":[{"type":"literal","value":1E-7}],"type":"sum"},)"
         R"("type":"negate"})");
   CHECK(spelling_mismatch(expression) == std::nullopt);
-
-  // Both spellings stop at the same depth, with the same failure.
-  CHECK(schemacpp::encode_verbatim(chain_of(256))->text == chain_text(256));
-  const auto encoded = schemacpp::encode(chain_of(257));
-  const auto verbatim = schemacpp::encode_verbatim(chain_of(257));
-  REQUIRE_FALSE(encoded);
-  REQUIRE_FALSE(verbatim);
-  CHECK(verbatim.error().message == encoded.error().message);
-  CHECK(verbatim.error().model_message.empty());
 }
 
 TEST_CASE("payloads in a recursive value count toward its nesting") {
@@ -2681,23 +2687,22 @@ TEST_CASE("payloads in a recursive value count toward its nesting") {
           .next = std::nullopt, .note = {.text = R"({"b": 2, "a": 1.50})"}}),
       .note = {.text = "[ 1 ]"},
   };
-  CHECK(schemacpp::encode_verbatim(noted)->text ==
+  using enum schemacpp::JsonSpelling;
+  CHECK(schemacpp::encode(noted, {.json = verbatim})->text ==
         R"({"next":{"note":{"b": 2, "a": 1.50}},"note":[ 1 ]})");
-  CHECK(schemacpp::encode(noted)->text ==
+  CHECK(schemacpp::encode(noted, {.json = canonical})->text ==
         R"({"next":{"note":{"a":1.5,"b":2}},"note":[1]})");
 
   // 256 links nest 256 objects, which the writer accepts. A payload that is an
   // array in the last link is one level more than the text may nest.
-  CHECK(schemacpp::encode(noted_chain(256, "0")));
-  CHECK(schemacpp::encode_verbatim(noted_chain(256, "0")));
   constexpr std::string_view reason =
       "the value nests arrays and objects more than 256 deep, so it cannot be JSON";
-  const auto encoded = schemacpp::encode(noted_chain(256, "[0]"));
-  REQUIRE_FALSE(encoded);
-  CHECK(encoded.error().message == reason);
-  const auto verbatim = schemacpp::encode_verbatim(noted_chain(256, "[0]"));
-  REQUIRE_FALSE(verbatim);
-  CHECK(verbatim.error().message == reason);
+  for (const auto spelling : {compact, canonical, verbatim}) {
+    CHECK(schemacpp::encode(noted_chain(256, "0"), {.json = spelling}));
+    const auto encoded = schemacpp::encode(noted_chain(256, "[0]"), {.json = spelling});
+    REQUIRE_FALSE(encoded);
+    CHECK(encoded.error().message == reason);
+  }
 }
 
 namespace {
@@ -2771,15 +2776,16 @@ private:
   std::minstd_rand random_{20261110};
 };
 
-// Counts what the two encoders make of `value`, and fails a success whose text
-// the parser does not read.
+// Counts what the spellings make of `value`, and fails a success whose text the parser
+// does not read.
 struct Tally {
   std::size_t accepted{};
   std::size_t refused{};
 
   template <typename Type> void encode(const Type& value) {
-    for (const auto& result :
-         {schemacpp::encode(value), schemacpp::encode_verbatim(value)}) {
+    using enum schemacpp::JsonSpelling;
+    for (const auto spelling : {compact, canonical, verbatim}) {
+      const auto result = schemacpp::encode(value, {.json = spelling});
       if (!result) {
         ++refused;
       } else if (++accepted; !schemacpp::is_valid_json(result->text)) {
@@ -2991,16 +2997,31 @@ struct DeepNode {
 };
 } // namespace encode_into_cases
 
-TEST_CASE("encode_pretty indents canonical model and raw JSON output") {
+TEST_CASE("EncodeOptions::indent lays out a value with its embedded Json") {
   using encode_into_cases::Event;
   const Event event{.label = "Ada", .payload = {.text = R"({"z":[],"a":1.50})"}};
-  const auto pretty = schemacpp::encode_pretty(event);
-  REQUIRE(pretty);
-  CHECK(pretty->text == "{\n  \"label\": \"Ada\",\n  \"payload\": {\n    \"a\": 1.5,\n "
-                        "   \"z\": []\n  }\n}");
-  CHECK(schemacpp::compact_json(pretty->text) == schemacpp::encode(event)->text);
-  CHECK(schemacpp::encode_pretty(std::vector{1, 2}, 4)->text == "[\n    1,\n    2\n]");
-  CHECK(schemacpp::encode_pretty(Event{.label = "", .payload = {.text = "{"}})
+  using enum schemacpp::JsonSpelling;
+  const std::string kept =
+      "{\n  \"label\": \"Ada\",\n  \"payload\": {\n    \"z\": [],\n "
+      "   \"a\": 1.50\n  }\n}";
+  CHECK(schemacpp::encode(event, {.indent = 2})->text == kept);
+  CHECK(schemacpp::compact_json(kept) == schemacpp::encode(event)->text);
+  CHECK(schemacpp::encode(event, {.json = canonical, .indent = 2})->text ==
+        "{\n  \"label\": \"Ada\",\n  \"payload\": {\n    \"a\": 1.5,\n "
+        "   \"z\": []\n  }\n}");
+  // The whitespace of the source would break the layout, so not even verbatim keeps it.
+  const Event spaced{.label = "Ada",
+                     .payload = {.text = "{ \"z\" : [\n] , \"a\":1.50 }"}};
+  CHECK(schemacpp::encode(spaced, {.json = verbatim, .indent = 2})->text == kept);
+
+  CHECK(schemacpp::encode(std::vector{1, 2}, {.indent = 4})->text ==
+        "[\n    1,\n    2\n]");
+  CHECK(schemacpp::encode(std::vector{1, 2}, {.indent = 0})->text == "[\n1,\n2\n]");
+  // The text that was there is not laid out again.
+  std::string buffer{"[1]\n"};
+  REQUIRE(schemacpp::encode_into(std::vector{1}, buffer, {.indent = 1}));
+  CHECK(buffer == "[1]\n[\n 1\n]");
+  CHECK(schemacpp::encode(Event{.label = "", .payload = {.text = "{"}}, {.indent = 2})
             .error()
             .message == "$.payload is not valid JSON");
 }
@@ -3014,10 +3035,11 @@ TEST_CASE("encode_into preserves spellings, tag placement and error rollback") {
   const auto capacity = buffer.capacity();
   REQUIRE(schemacpp::encode_into(event, buffer));
   buffer += ',';
-  REQUIRE(schemacpp::encode_verbatim_into(event, buffer));
+  REQUIRE(schemacpp::encode_into(event, buffer,
+                                 {.json = schemacpp::JsonSpelling::canonical}));
   buffer += ']';
-  CHECK(buffer == "[" + schemacpp::encode(event)->text + "," +
-                      schemacpp::encode_verbatim(event)->text + "]");
+  CHECK(buffer == R"([{"label":"Ada","payload":{"z":[],"a":1.50}},)"
+                  R"({"label":"Ada","payload":{"a":1.5,"z":[]}}])");
   buffer.clear();
   REQUIRE(schemacpp::encode_into(event, buffer));
   CHECK(buffer == schemacpp::encode(event)->text);
@@ -3043,10 +3065,10 @@ TEST_CASE("encode_into preserves spellings, tag placement and error rollback") {
   }
 
   const auto check_rollback = [](const auto& value, const std::string_view message) {
-    for (const bool verbatim : {false, true}) {
+    using enum schemacpp::JsonSpelling;
+    for (const auto spelling : {compact, canonical, verbatim}) {
       std::string out{"prefix"};
-      const auto status = verbatim ? schemacpp::encode_verbatim_into(value, out)
-                                   : schemacpp::encode_into(value, out);
+      const auto status = schemacpp::encode_into(value, out, {.json = spelling});
       REQUIRE_FALSE(status);
       CHECK(out == "prefix");
       CHECK(status.error().message == message);
@@ -3083,9 +3105,8 @@ TEST_CASE("encode_into handles aliased strings, views and raw JSON buffers") {
   REQUIRE(schemacpp::encode_into(self, self));
   CHECK(self == R"(short"short")");
   Event aliased{.label = std::string(100, 'x'), .payload = {.text = "[ 1 ]"}};
-  const auto expected_alias =
-      aliased.payload.text + schemacpp::encode_verbatim(aliased)->text;
-  REQUIRE(schemacpp::encode_verbatim_into(aliased, aliased.payload.text));
+  const auto expected_alias = aliased.payload.text + schemacpp::encode(aliased)->text;
+  REQUIRE(schemacpp::encode_into(aliased, aliased.payload.text));
   CHECK(aliased.payload.text == expected_alias);
   struct Borrowed {
     std::string first;
@@ -3106,21 +3127,13 @@ TEST_CASE("encode_into handles aliased strings, views and raw JSON buffers") {
   CHECK(name == R"(Ada{"label":"Ada"})");
   // A flat map's key storage survives the move, so a caller can still hold
   // the destination as a reference to one of its keys.
-  for (const auto verbatim : {false, true}) {
-    std::vector<std::string> keys{"x"};
-    auto& key = keys.front();
-    std::flat_map<std::string, int> keyed(std::sorted_unique, std::move(keys),
-                                          std::vector<int>{1});
-    REQUIRE(std::addressof(keyed.keys().front()) == std::addressof(key));
-    const auto separate = verbatim ? schemacpp::encode_verbatim(keyed)->text
-                                   : schemacpp::encode(keyed)->text;
-    const auto prefixed = key + separate;
-    const auto status = verbatim ? schemacpp::encode_verbatim_into(keyed, key)
-                                 : schemacpp::encode_into(keyed, key);
-    REQUIRE(status);
-    CHECK(key == prefixed);
-    CHECK(key == R"(x{"x":1})");
-  }
+  std::vector<std::string> keys{"x"};
+  auto& key = keys.front();
+  std::flat_map<std::string, int> keyed(std::sorted_unique, std::move(keys),
+                                        std::vector<int>{1});
+  REQUIRE(std::addressof(keyed.keys().front()) == std::addressof(key));
+  REQUIRE(schemacpp::encode_into(keyed, key));
+  CHECK(key == R"(x{"x":1})");
   schemacpp::Json bad_alias{.text = "[1"};
   const auto bad_status = schemacpp::encode_into(bad_alias, bad_alias.text);
   REQUIRE_FALSE(bad_status);
@@ -3461,92 +3474,40 @@ template <> struct schemacpp::adapter<encode_options_cases::ScaledDouble> {
   }
 };
 
-TEST_CASE("EncodeOptions selects number and embedded Json spellings independently") {
+TEST_CASE("EncodeOptions selects the spelling of embedded Json alone") {
   using encode_options_cases::Sample;
-  using schemacpp::EncodeOptions;
-  using schemacpp::JsonSpelling;
-  using schemacpp::NumberSpelling;
-
-  constexpr EncodeOptions defaults{};
-  static_assert(defaults.numbers == NumberSpelling::canonical);
-  static_assert(defaults.json == JsonSpelling::canonical);
+  using enum schemacpp::JsonSpelling;
 
   const Sample sample{
       .value = 1e-7,
       .payload = {.text = R"({ "z" : 12345678901234567890123 , "a" : 1.50 })"},
   };
-  constexpr std::string_view canonical_json = R"({"a":1.5,"z":1.2345678901234568E22})";
-  constexpr std::string_view verbatim_json =
-      R"({ "z" : 12345678901234567890123 , "a" : 1.50 })";
-
   struct Expectation {
-    EncodeOptions options;
-    std::string expected;
+    schemacpp::EncodeOptions options;
+    std::string_view expected;
   };
-  const std::array cases{
-      Expectation{{NumberSpelling::canonical, JsonSpelling::canonical},
-                  std::string{R"({"payload":)"} + std::string{canonical_json} +
-                      R"(,"value":1E-7})"},
-      Expectation{{NumberSpelling::canonical, JsonSpelling::verbatim},
-                  std::string{R"({"payload":)"} + std::string{verbatim_json} +
-                      R"(,"value":1E-7})"},
-      Expectation{{NumberSpelling::shortest, JsonSpelling::canonical},
-                  std::string{R"({"payload":)"} + std::string{canonical_json} +
-                      R"(,"value":1e-07})"},
-      Expectation{{NumberSpelling::shortest, JsonSpelling::verbatim},
-                  std::string{R"({"payload":)"} + std::string{verbatim_json} +
-                      R"(,"value":1e-07})"},
-  };
-
-  for (const auto& [options, expected] : cases) {
-    const auto encoded = schemacpp::encode(sample, options);
-    REQUIRE(encoded);
-    CHECK(encoded->text == expected);
-
+  for (
+      const auto& [options, expected] : {
+          Expectation{
+              {}, R"({"payload":{"z":12345678901234567890123,"a":1.50},"value":1E-7})"},
+          Expectation{
+              {.json = canonical},
+              R"({"payload":{"a":1.5,"z":1.2345678901234568E22},"value":1E-7})"},
+          Expectation{
+              {.json = verbatim},
+              R"({"payload":{ "z" : 12345678901234567890123 , "a" : 1.50 },"value":1E-7})"},
+      }) {
+    CHECK(schemacpp::encode(sample, options)->text == expected);
     std::string buffer{"["};
     REQUIRE(schemacpp::encode_into(sample, buffer, options));
-    CHECK(buffer == "[" + expected);
+    CHECK(buffer == "[" + std::string{expected});
   }
-
-  // Existing v0.9.0 entry points preserve their exact defaults.
-  CHECK(schemacpp::encode(sample)->text == cases[0].expected);
-  CHECK(schemacpp::encode_verbatim(sample)->text == cases[3].expected);
-  std::string out{};
-  REQUIRE(schemacpp::encode_into(sample, out));
-  CHECK(out == cases[0].expected);
-  out.clear();
-  REQUIRE(schemacpp::encode_verbatim_into(sample, out));
-  CHECK(out == cases[3].expected);
+  CHECK(schemacpp::encode(sample)->text == schemacpp::encode(sample, {})->text);
 }
 
-TEST_CASE("EncodeOptions canonical numbers match encode() across boundaries and "
-          "nested types") {
+TEST_CASE("verbatim Json lies among numbers in their one spelling") {
   using namespace encode_options_cases;
-  using schemacpp::EncodeOptions;
-  using schemacpp::JsonSpelling;
-  using schemacpp::NumberSpelling;
-
-  constexpr EncodeOptions canonical_typed{.numbers = NumberSpelling::canonical,
-                                          .json = JsonSpelling::verbatim};
-  constexpr EncodeOptions shortest_canonical_json{.numbers = NumberSpelling::shortest,
-                                                  .json = JsonSpelling::canonical};
-
-  for (const double value : {1e-7, 1e16, 1e-5, 0.0001, -0.0, 0.0, 0x1p53, 1e20,
-                             std::numeric_limits<double>::max(),
-                             std::numeric_limits<double>::denorm_min()}) {
-    CHECK(schemacpp::encode(value, canonical_typed)->text ==
-          schemacpp::encode(value)->text);
-    CHECK(schemacpp::encode(value, shortest_canonical_json)->text ==
-          schemacpp::encode_verbatim(value)->text);
-  }
-  for (const float value : {1e-7f, 1e16f, 1e-5f, 0.0001f, -0.0f, 0x1p24f,
-                            std::numeric_limits<float>::max()}) {
-    CHECK(schemacpp::encode(value, canonical_typed)->text ==
-          schemacpp::encode(value)->text);
-    CHECK(schemacpp::encode(value, shortest_canonical_json)->text ==
-          schemacpp::encode_verbatim(value)->text);
-  }
-
+  using enum schemacpp::JsonSpelling;
   const RichEnvelope envelope{
       .neg_zero = -0.0,
       .small_float = 1e-7f,
@@ -3561,7 +3522,7 @@ TEST_CASE("EncodeOptions canonical numbers match encode() across boundaries and 
       .payload = {.text = R"({ "b" : 2.50 , "a" : 12345678901234567890123 })"},
       .extras = {{"z_raw", schemacpp::Json{.text = R"([ 1.0 , 2.00 ])"}}},
   };
-  const auto encoded = schemacpp::encode(envelope, canonical_typed);
+  const auto encoded = schemacpp::encode(envelope, {.json = verbatim});
   REQUIRE(encoded);
   const std::string expected =
       R"({"choice":1E-5,"maybe":1E16,"metrics":{"big":)" +
@@ -3573,33 +3534,33 @@ TEST_CASE("EncodeOptions canonical numbers match encode() across boundaries and 
       R"(,"values":[1E-7,1E16,1E-5,0.0001,9007199254740992,1E20],"z_raw":[ 1.0 , 2.00 ]})";
   CHECK(encoded->text == expected);
 
-  // Set deduplication follows the chosen JsonSpelling while keeping canonical floats.
+  // Two elements are one when their texts in the chosen spelling are.
   const std::set<SetEntry> equivalent_json{
       SetEntry{.value = 1e-7, .note = {.text = R"({ "a" : 1 })"}},
       SetEntry{.value = 1e-7, .note = {.text = R"({"a":1})"}},
   };
   CHECK_FALSE(schemacpp::encode(equivalent_json));
-  const auto kept = schemacpp::encode(equivalent_json, canonical_typed);
+  const auto kept = schemacpp::encode(equivalent_json, {.json = verbatim});
   REQUIRE(kept);
   CHECK(kept->text ==
         R"([{"note":{ "a" : 1 },"value":1E-7},{"note":{"a":1},"value":1E-7}])");
 }
 
-TEST_CASE("EncodeOptions rejects invalid Json, excessive depth, and non-finite "
-          "numbers with rollback") {
+TEST_CASE("whatever the options, a value that is not JSON fails and leaves the buffer "
+          "as it was") {
   using encode_options_cases::Sample;
   using schemacpp::EncodeOptions;
-  using schemacpp::JsonSpelling;
-  using schemacpp::NumberSpelling;
+  using enum schemacpp::JsonSpelling;
 
   const std::array all_options{
-      EncodeOptions{NumberSpelling::canonical, JsonSpelling::canonical},
-      EncodeOptions{NumberSpelling::canonical, JsonSpelling::verbatim},
-      EncodeOptions{NumberSpelling::shortest, JsonSpelling::canonical},
-      EncodeOptions{NumberSpelling::shortest, JsonSpelling::verbatim},
+      EncodeOptions{},
+      EncodeOptions{.json = canonical},
+      EncodeOptions{.json = verbatim},
+      EncodeOptions{.indent = 2},
+      EncodeOptions{.validate = true},
   };
   const auto check_failure = [&](const auto& value, const std::string_view message) {
-    for (const auto options : all_options) {
+    for (const auto& options : all_options) {
       const auto result = schemacpp::encode(value, options);
       REQUIRE_FALSE(result);
       CHECK(result.error().message == message);
@@ -3635,12 +3596,11 @@ TEST_CASE("EncodeOptions rejects invalid Json, excessive depth, and non-finite "
 TEST_CASE("encode_into with EncodeOptions handles aliased output buffers safely") {
   using encode_options_cases::Sample;
   using schemacpp::EncodeOptions;
-  using schemacpp::JsonSpelling;
-  using schemacpp::NumberSpelling;
+  using enum schemacpp::JsonSpelling;
 
-  for (const auto options :
-       {EncodeOptions{NumberSpelling::canonical, JsonSpelling::verbatim},
-        EncodeOptions{NumberSpelling::shortest, JsonSpelling::canonical}}) {
+  for (const auto& options :
+       {EncodeOptions{}, EncodeOptions{.json = canonical},
+        EncodeOptions{.json = verbatim}, EncodeOptions{.indent = 2}}) {
     Sample aliased{.value = 1e-7, .payload = {.text = R"({ "z" : 1.50 })"}};
     const auto expected =
         aliased.payload.text + schemacpp::encode(aliased, options)->text;
@@ -3648,19 +3608,15 @@ TEST_CASE("encode_into with EncodeOptions handles aliased output buffers safely"
     CHECK(aliased.payload.text == expected);
   }
 
-  constexpr EncodeOptions canonical_typed{.numbers = NumberSpelling::canonical,
-                                          .json = JsonSpelling::verbatim};
   Sample bad_json{.value = 1e-7, .payload = {.text = "[1"}};
-  const auto bad_json_status =
-      schemacpp::encode_into(bad_json, bad_json.payload.text, canonical_typed);
+  const auto bad_json_status = schemacpp::encode_into(bad_json, bad_json.payload.text);
   REQUIRE_FALSE(bad_json_status);
   CHECK(bad_json.payload.text == "[1");
   CHECK(bad_json_status.error().message == "$.payload is not valid JSON");
 
   Sample bad_num{.value = std::numeric_limits<double>::quiet_NaN(),
                  .payload = {.text = R"({ "ok" : true })"}};
-  const auto bad_num_status =
-      schemacpp::encode_into(bad_num, bad_num.payload.text, canonical_typed);
+  const auto bad_num_status = schemacpp::encode_into(bad_num, bad_num.payload.text);
   REQUIRE_FALSE(bad_num_status);
   CHECK(bad_num.payload.text == R"({ "ok" : true })");
   CHECK(bad_num_status.error().message == "$.value must be finite");
