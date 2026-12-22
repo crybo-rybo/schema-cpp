@@ -1908,10 +1908,9 @@ std::vector<schemacpp::BoundTool<>> tools = schemacpp::bind<^^weather>();
 ```
 
 Each `BoundTool` has a `name`, a `description`, an `input_schema`, an
-`output_schema`, and an `invoke` handler. Two optional function annotations
-give the host a display `title` and a `deprecated` flag for its catalog.
-They default to an empty string and `false`. They leave the tool name,
-schemas and invocation unchanged. To send the schemas on, put them in a struct of
+`output_schema`, and an `invoke` handler. Two function annotations give the host a
+display `title`, which is empty without one, and a `deprecated` flag for its catalog.
+They leave the tool name, schemas and invocation unchanged. To send the schemas on, put them in a struct of
 your own and `encode` it ([Schemas in a larger document](#encoding)).
 
 ```cpp
@@ -1921,8 +1920,8 @@ std::string lookup(int id);
 ```
 
 The handler takes the arguments as
-JSON text (a `std::string_view`, string literal, `std::string`, or `Json`), or
-as a `JsonView` that is already parsed (see **Parsed arguments**), and returns
+JSON text (a `std::string_view`, string literal, `std::string`, `Json` or
+`JsonObject`), or as a `JsonView` that is already parsed (see **Parsed arguments**), and returns
 a `Result<Json>`:
 
 ```cpp
@@ -2086,6 +2085,11 @@ take. It is a `std::optional<Json>`, and it is empty for a tool that returns
 `void` or `Status`: the `{}` such a tool answers with says only that the call
 succeeded. A tool that returns `Json` has the output schema `{}`.
 
+`output_kind` is the `type` of that schema as a `JsonKind`, with `JsonKind::number`
+for integers too. It is empty when the schema has no single type, as for an optional
+or a variant. A host needs it where a protocol treats kinds of results differently,
+such as the structured content of MCP.
+
 Before it encodes a result, the handler checks it as `validate` does, so a tool
 cannot answer with a value that misses a `range`, `multiple_of`, `length`,
 `items` or `properties` bound in its output schema, or that a validator rejects. A
@@ -2093,29 +2097,32 @@ result that fails is a bug in the tool, which the model cannot fix, so `invoke`
 reports it to the host alone: see **Failures**. A result type with no
 constraints and no validators is not checked, and costs nothing.
 
-**Failures.** Route a bound call by `error.stage` (an `ErrorStage`).
-A handler may itself return a decode error with a full set of issues.
-The outer stage is still `handler`. Its issues, host message and truncation
-flag remain available, but such issues describe host data, so a `handler` or
-`supplier` error with issues has an empty `model_message`. A refusal from
-`fail` or `tool_error` keeps its model message. Every stage leaves
-`model_message` empty when the caller cannot act on it, so one rule suffices,
-as in `examples/tool_host.cpp`: send it for `arguments`, and for
-`unknown_tool`, `supplier` and `handler` when it is not empty.
+**Failures.** Send the model `error.model_message` whenever it is not empty. It says
+what the model can act on: its own mistake in the arguments, a tool that does not
+exist, or a refusal from `fail` or `tool_error`. Otherwise the fault is in the
+program. The model gets a fixed text, and `error.message`, which can include private
+details, goes to the log:
 
-| Stage | What failed |
-|---|---|
-| `unknown_tool` | Name lookup in the set. |
-| `arguments` | Parsing, decoding or checking the arguments. |
-| `invalid_default` | Checking an initializer while decoding the arguments. |
-| `supplier` | A context supplier returned a failure. |
-| `handler` | The function or callable returned a failure. |
-| `result_validation` | A constraint or validator rejected the return value. |
-| `result_encoding` | Writing the return value as JSON failed. |
-| `unspecified` | No stage was set, as for an ordinary `Error` built by hand. |
+```cpp
+struct Reply {
+  std::string text;
+  bool is_error{};
+};
 
-Only send `model_message` to the caller, and only when the host permits it.
-`message` can include private details. For example, consider this tool.
+Reply call(const schemacpp::ToolSet<>& tools, std::string_view name,
+           const schemacpp::JsonObject& arguments) {
+  auto result = tools.invoke(name, arguments);
+  if (result) {
+    return {.text = std::move(result->text)};
+  }
+  const schemacpp::Error& error = result.error();
+  std::clog << name << " failed: " << error.message << '\n';
+  return {.text = error.model_message.empty() ? "the tool failed" : error.model_message,
+          .is_error = true};
+}
+```
+
+For example, consider this tool.
 
 ```cpp
 namespace notes {
@@ -2136,59 +2143,37 @@ arguments     stage            model_message            message
 {"id":1}      result_encoding                           the value holds a string that is not valid UTF-8, so it cannot be JSON
 ```
 
-Invalid defaults and result failures have no model message. A result that
-breaks its own constraints has a host message with the path and reason,
-for example `result $.guests must be at most 8`.
+`error.stage` says where a call failed, for a protocol that treats one of these
+differently, as MCP does an unknown tool:
 
-Exceptions thrown by tools or suppliers propagate through `invoke`. A host
-can catch around the call and send a fixed failure message. Keep the text
-of an exception in the log too.
+| `ErrorStage` | What failed | `model_message` |
+|---|---|---|
+| `unknown_tool` | Name lookup in the set. | The names of the tools |
+| `arguments` | Parsing, decoding or checking the arguments. | What is wrong with them |
+| `invalid_default` | Checking an initializer while decoding the arguments. | Empty |
+| `supplier` | A context supplier returned a failure. | That of a refusal |
+| `handler` | The function or callable returned a failure. | That of a refusal |
+| `result_validation` | A constraint or validator rejected the return value. | Empty |
+| `result_encoding` | Writing the return value as JSON failed. | Empty |
+| `exception` | A `std::exception` was thrown in the call. | Empty |
+| `unspecified` | No stage was set, as for an ordinary `Error` built by hand. | |
 
-```cpp
-struct Reply {
-  std::string text;
-  bool is_error{};
-};
+A tool or a supplier may return the error of its own `decode`, `validate` or
+`JsonView::parse`. Its issues and its `message` stay, but they describe the host's
+data, so `model_message` is empty. A result that breaks its own constraints has a
+host message with the path and reason, for example
+`result $.guests must be at most 8`.
 
-Reply call(const schemacpp::BoundTool<>& tool, schemacpp::Json arguments) {
-  schemacpp::Result<schemacpp::Json> result;
-  try {
-    result = tool.invoke(std::move(arguments));
-  } catch (const std::exception& thrown) {
-    // The tool threw. The log gets the exception's text, the model a fixed one.
-    std::cerr << "tool threw: " << thrown.what() << '\n';
-    return {.text = "the tool failed", .is_error = true};
-  }
-  if (result) {
-    return {.text = result->text};
-  }
-  const schemacpp::Error& error = result.error();
-  using schemacpp::ErrorStage;
-  if (error.stage == ErrorStage::arguments) {
-    return {.text = error.model_message, .is_error = true};
-  }
-  if ((error.stage == ErrorStage::supplier || error.stage == ErrorStage::handler) &&
-      !error.model_message.empty()) {
-    std::clog << "refused: " << error.message << '\n';
-    return {.text = error.model_message, .is_error = true};
-  }
-  std::cerr << "tool failed: " << error.message << '\n';
-  return {.text = "the tool failed", .is_error = true};
-}
-```
-
-A tool may throw a type that does not derive from `std::exception`. A host that
-runs tools it did not write adds `catch (...)`.
+**Exceptions.** `ToolSet::invoke` turns a `std::exception` that is thrown in the call
+into a failure. What is thrown and does not derive from `std::exception` passes
+through, so a host can cancel a call by throwing a type of its own. `BoundTool::invoke`
+catches nothing: call `tools.find(name)->invoke(arguments)` to handle exceptions
+yourself.
 
 A custom raw handler that accepts a `JsonView` directly owns its failure
 policy. schema-cpp can identify a text parse failure before calling it.
 Once called, the handler chooses its own stage or leaves it `unspecified`.
 `bind` and `bind_handler` assign the stages for their typed calls.
-
-The new `Error` and `Issue` members have trailing defaults. Short aggregate
-initializers still work. Update structured bindings that list every field
-and rebuild consumers with the matching JSON library. Issue equality
-compares the new fields too.
 
 **Toolboxes.** `bind(std::shared_ptr<T>)` binds the tool member functions of
 an object. Each handler keeps the object alive:
@@ -2797,6 +2782,7 @@ everything in the second.
 | Before | Now | To keep the old behavior |
 |---|---|---|
 | `encode(value)` sorted the keys of embedded `Json` and respelled its numbers and strings | It drops the whitespace and changes nothing else | `encode(value, {.json = schemacpp::JsonSpelling::canonical})`, also for `encode_into`. Needed only where text is compared, hashed or signed |
+| `ToolSet::invoke` let the exceptions of tools and suppliers through | It returns a `std::exception` as an `Error` with `ErrorStage::exception` and an empty `model_message` | `tools.find(name)->invoke(...)`. Remove a `try` around `invoke` that only turned the exception into a failure. A type that is thrown to cancel a call must not derive from `std::exception` |
 | A tool's result had `Json` byte for byte, and numbers such as `1e+05` and `1e-07` | `Json` without its whitespace, and `100000` and `1E-7`, as `encode` writes them | None. The values are the same |
 
 **No longer compiles**
@@ -2810,3 +2796,6 @@ everything in the second.
 | `encode_checked(value, options)` | `encode(value, options)` with `options.validate = true` |
 | `encode_verbatim_checked(value)` | `encode(value, {.validate = true})`, with `.json` as above |
 | `EncodeOptions::numbers`, `NumberSpelling` | Remove them. There is one spelling, the former `canonical` |
+| `tool.title.empty()`, `std::string title = tool.title` | `!tool.title`, `tool.title.value_or("")`. `BoundTool::title` is an optional |
+| `tools.invoke(name, {.text = text})` | `tools.invoke(name, text)`. The arguments are JSON text, a `Json`, a `JsonObject` or a `JsonView` |
+| `switch` over `ErrorStage` without a `default` | Handle `ErrorStage::exception` |
