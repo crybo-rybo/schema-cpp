@@ -72,7 +72,12 @@ write structured output in schema order. What was decided:
 - **The seeds stay as they are.** Eighteen million inputs found no bug. Those
   worth keeping reach 16% more code than the seeds do, but they are 604 files, and
   the golden fixtures in `tests/fixtures/json/` already reach most of that code.
-- **One mismatch turned up**, in how a `float` meets its bound. Step 5 has it.
+- **One mismatch turned up**, in how a `float` meets its bound, and is fixed. A `float`
+  is checked as the number that `encode` writes for it, its shortest decimal, and a
+  bound that is a `float` is published and compared as that number too. So
+  `range{.min = 0.1f}` publishes `"minimum":0.1`, and `encode_checked` cannot write a
+  value that `decode` refuses. The compiler works the decimal out, at about 35 ms for
+  each such bound. A `float` default can now be published as well.
 
 ### 3. Strict schemas for model providers
 
@@ -146,12 +151,6 @@ exists.
   default, `encode_pretty` needs `EncodeOptions`: today it cannot keep the order.
 - **Checked output.** `encode` does not check constraints unless asked. Decide
   whether that is the right default for a library about strictness.
-- **Bounds of a `float`.** `encode_checked` can write a value that `decode` then
-  refuses, and that its own schema forbids. `range{.min = 0.1f}` publishes
-  0.10000000149011612, and `0.1f` is written `0.1`. A `multiple_of` can miss in the
-  same way on a large `float`. One fix is to publish and compare a `float` bound
-  as its shortest decimal, `0.1`. Step 3 writes bounds into descriptions, so
-  settle it by then.
 - **Tools.** `ToolSet::invoke` has six overloads. See whether fewer will do.
 - **Names.** The project is `schema-cpp`; the namespace, headers and original
   targets are `schemacpp`. Decide before 1.0 how long both spellings of the
