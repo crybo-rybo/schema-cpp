@@ -197,6 +197,8 @@ public:
   }
 
 private:
+  friend class strict_checker;
+
   struct reached_aggregate {
     std::meta::info type{};
     std::string path{};

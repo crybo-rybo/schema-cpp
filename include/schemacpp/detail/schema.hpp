@@ -12,6 +12,7 @@
 #include <schemacpp/detail/keywords.hpp>
 #include <schemacpp/detail/meta.hpp>
 #include <schemacpp/detail/model.hpp>
+#include <schemacpp/detail/strict.hpp>
 #include <schemacpp/field_descriptor.hpp>
 #include <span>
 #include <string>
@@ -19,10 +20,24 @@
 #include <utility>
 #include <vector>
 
+namespace schemacpp {
+
+/// Which form of JSON Schema to generate.
+enum class SchemaMode {
+  /// References only recursive objects.
+  standard,
+  /// Also shares repeated submodels in local $defs.
+  compact,
+  /// For the strict modes of Claude and OpenAI. Every member is required, and
+  /// what those modes have no keyword for is said in `description`. A type they
+  /// cannot describe does not compile.
+  strict,
+};
+
+} // namespace schemacpp
+
 // Consteval JSON Schema generator. Each document owns its references and inline cache.
 namespace schemacpp::detail {
-
-using schema_keywords = std::vector<schema_keyword>;
 
 struct schema_definition {
   schema_node node{};
@@ -35,6 +50,7 @@ struct schema_references {
   std::vector<schema_definition> definitions{};
   // Inline schemas may contain references to this root. Never reuse them across roots.
   std::vector<std::pair<schema_node, std::string>> inlined{};
+  bool strict{};
 };
 
 // Sorts keywords canonically; throws if reserved_keywords missed a collision.
@@ -78,25 +94,43 @@ consteval void append_schema(std::vector<char>& output, std::meta::info type,
                              schema_references& references,
                              bool in_sequence_items = false);
 
-consteval void append_typed_schema(std::vector<char>& output,
-                                   const std::string_view type,
-                                   schema_keywords keywords) {
-  keywords.push_back({.key = "type", .value = string_value(type)});
-  append_schema_object(output, std::move(keywords));
+// The last step for each schema, once it has all its keywords.
+consteval void append_finished_schema(std::vector<char>& output,
+                                      schema_keywords keywords,
+                                      const schema_references& references) {
+  append_schema_object(output, references.strict ? strict_keywords(std::move(keywords))
+                                                 : std::move(keywords));
 }
 
-// Unsigned ints default to "minimum":0; C++ width limits are omitted (JS doubles).
+consteval void append_typed_schema(std::vector<char>& output,
+                                   const std::string_view type,
+                                   schema_keywords keywords,
+                                   const schema_references& references) {
+  keywords.push_back({.key = "type", .value = string_value(type)});
+  append_finished_schema(output, std::move(keywords), references);
+}
+
+// Unsigned ints default to "minimum":0; C++ width limits are omitted (JS doubles). A
+// strict schema states those of 16 bits, which ordinary numbers go past.
 consteval void append_integer_schema(std::vector<char>& output,
                                      const std::meta::info type,
-                                     schema_keywords keywords) {
-  const bool has_lower_bound =
-      std::ranges::any_of(keywords, [](const schema_keyword& keyword) {
-        return keyword.key == "minimum" || keyword.key == "exclusiveMinimum";
-      });
-  if (!std::meta::is_signed_type(type) && !has_lower_bound) {
-    keywords.push_back({.key = "minimum", .value = "0"});
+                                     schema_keywords keywords,
+                                     const schema_references& references) {
+  const bool narrow = references.strict && std::meta::size_of(type) == 2;
+  const auto add_limit = [&](const bool lower, const std::string_view inclusive,
+                             const std::string_view exclusive) {
+    if (!std::ranges::contains(keywords, inclusive, &schema_keyword::key) &&
+        !std::ranges::contains(keywords, exclusive, &schema_keyword::key)) {
+      keywords.push_back(type_limit(type, lower));
+    }
+  };
+  if (narrow || !std::meta::is_signed_type(type)) {
+    add_limit(true, "minimum", "exclusiveMinimum");
   }
-  append_typed_schema(output, "integer", std::move(keywords));
+  if (narrow) {
+    add_limit(false, "maximum", "exclusiveMaximum");
+  }
+  append_typed_schema(output, "integer", std::move(keywords), references);
 }
 
 consteval void append_enumerator_names(std::vector<char>& output,
@@ -156,12 +190,30 @@ consteval void append_titled_enumerators(std::vector<char>& output,
   output.push_back(']');
 }
 
+// A strict schema has no place for an enumerator's title but the description.
+consteval std::string enumerator_titles(const std::meta::info type) {
+  std::string titles{};
+  for (const auto enumerator : std::meta::enumerators_of(type)) {
+    if (const auto label = annotated_text(enumerator, ^^title)) {
+      titles += (titles.empty() ? "" : ", ") +
+                described_value(string_value(json_name_of(enumerator))) + " means " +
+                described_value(string_value(*label));
+    }
+  }
+  return titles;
+}
+
 consteval void append_enum_schema(std::vector<char>& output, const std::meta::info type,
                                   schema_keywords keywords,
-                                  const bool in_sequence_items = false) {
+                                  const schema_references& references,
+                                  const bool in_sequence_items) {
   append_type_keywords(keywords, type);
+  const bool titled = has_titled_enumerators(type);
+  if (titled && references.strict) {
+    describe(keywords, enumerator_titles(type));
+  }
   // Titled enums use "oneOf", or "anyOf" directly under sequence "items" (MCP forms).
-  if (has_titled_enumerators(type)) {
+  if (titled && !references.strict) {
     keywords.push_back(written_keyword(in_sequence_items ? "anyOf" : "oneOf",
                                        [type](std::vector<char>& entries) {
                                          append_titled_enumerators(entries, type);
@@ -171,7 +223,7 @@ consteval void append_enum_schema(std::vector<char>& output, const std::meta::in
       append_enumerator_names(names, type);
     }));
   }
-  append_typed_schema(output, "string", std::move(keywords));
+  append_typed_schema(output, "string", std::move(keywords), references);
 }
 
 consteval void append_sequence_schema(std::vector<char>& output,
@@ -182,6 +234,12 @@ consteval void append_sequence_schema(std::vector<char>& output,
     append_schema(items, element_of(type), {}, {}, references, true);
   }));
   const auto kind = sequence_kind_of(type);
+  if (kind == sequence_kind::exact && references.strict) {
+    describe(keywords, fixed_size_rule(sequence_extent(type)));
+    keywords.push_back(
+        {.key = "minItems", .value = sequence_extent(type) == 0 ? "0" : "1"});
+    return append_typed_schema(output, "array", std::move(keywords), references);
+  }
   if (kind == sequence_kind::exact) {
     keywords.push_back({.key = "minItems", .value = decimal(sequence_extent(type))});
   }
@@ -193,7 +251,7 @@ consteval void append_sequence_schema(std::vector<char>& output,
                              &schema_keyword::key)) {
     keywords.push_back({.key = "maxItems", .value = decimal(sequence_extent(type))});
   }
-  append_typed_schema(output, "array", std::move(keywords));
+  append_typed_schema(output, "array", std::move(keywords), references);
 }
 
 consteval void append_tuple_schema(std::vector<char>& output,
@@ -216,7 +274,7 @@ consteval void append_tuple_schema(std::vector<char>& output,
   keywords.push_back({.key = "items", .value = "false"});
   keywords.push_back({.key = "minItems", .value = decimal(elements.size())});
   keywords.push_back({.key = "maxItems", .value = decimal(elements.size())});
-  append_typed_schema(output, "array", std::move(keywords));
+  append_typed_schema(output, "array", std::move(keywords), references);
 }
 
 consteval void append_map_schema(std::vector<char>& output, const std::meta::info type,
@@ -226,7 +284,7 @@ consteval void append_map_schema(std::vector<char>& output, const std::meta::inf
       written_keyword("additionalProperties", [&](std::vector<char>& values) {
         append_schema(values, mapped_of(type), {}, {}, references);
       }));
-  append_typed_schema(output, "object", std::move(keywords));
+  append_typed_schema(output, "object", std::move(keywords), references);
 }
 
 consteval void append_tag_property(std::vector<char>& output,
@@ -267,11 +325,13 @@ consteval void append_field_schema(std::vector<char>& output, const field_layout
 
 // Fields arrive in declaration order. A tagged alternative's tag precedes them, so a
 // model chooses the alternative before it writes what the alternative holds. A
-// default_tag alternative keeps its tag property but omits tag_key from "required".
+// default_tag alternative keeps its tag property but omits tag_key from "required". A
+// strict schema requires every property.
 consteval void append_object_keys(std::vector<char>& output, const schema_node node,
                                   const std::span<const field_layout> fields,
                                   const bool required_only,
                                   schema_references& references) {
+  const bool may_omit = required_only && !references.strict;
   bool first = true;
   const auto separate = [&output, &first] {
     if (!first) {
@@ -279,7 +339,7 @@ consteval void append_object_keys(std::vector<char>& output, const schema_node n
     }
     first = false;
   };
-  if (node.tagged && !(required_only && is_default_tagged(node.type))) {
+  if (node.tagged && !(may_omit && is_default_tagged(node.type))) {
     separate();
     if (required_only) {
       append_json_string(output, tag_key_of(node.type));
@@ -288,7 +348,7 @@ consteval void append_object_keys(std::vector<char>& output, const schema_node n
     }
   }
   for (const auto& field : fields) {
-    if (required_only && !field.required) {
+    if (may_omit && !field.required) {
       continue;
     }
     separate();
@@ -385,7 +445,9 @@ consteval void append_object_schema(std::vector<char>& output, const schema_node
     append_type_keywords(keywords, node.type);
   }
   const auto fields = schema_fields_of(node.type);
-  append_argument_dependencies(keywords, fields);
+  if (!references.strict) {
+    append_argument_dependencies(keywords, fields);
+  }
   if (const auto member = extra_field_of(node.type).member;
       member != std::meta::info{}) {
     keywords.push_back(
@@ -407,7 +469,7 @@ consteval void append_object_schema(std::vector<char>& output, const schema_node
     append_object_keys(required, node, fields, true, references);
     required.push_back(']');
   }));
-  append_typed_schema(output, "object", std::move(keywords));
+  append_typed_schema(output, "object", std::move(keywords), references);
 }
 
 // Places member keywords beside "$ref" (JSON Schema 2019-09+) instead of "allOf".
@@ -459,7 +521,7 @@ consteval void append_alternatives(std::vector<char>& output,
       append_node(output, {.type = plain_type(alternative), .tagged = true}, {},
                   references);
     } else if (alternative_kind_of(alternative) == alternative_kind::null) {
-      append_typed_schema(output, "null", {});
+      append_typed_schema(output, "null", {}, references);
     } else {
       append_schema(output, alternative, {}, {}, references);
     }
@@ -487,7 +549,7 @@ consteval void append_optional_schema(std::vector<char>& output,
   if (kind_of(element) == value_kind::variant) {
     member.append_range(value);
   }
-  append_schema_object(output, std::move(member));
+  append_finished_schema(output, std::move(member), references);
 }
 
 consteval void append_variant_schema(std::vector<char>& output,
@@ -499,7 +561,7 @@ consteval void append_variant_schema(std::vector<char>& output,
     append_alternatives(schemas, type, references);
     schemas.push_back(']');
   }));
-  append_schema_object(output, std::move(keywords));
+  append_finished_schema(output, std::move(keywords), references);
 }
 
 consteval void append_missing_keywords(schema_keywords& target,
@@ -541,34 +603,36 @@ inline constexpr static_text literal_text_v{literal_json_v<Type>.data(),
 
 consteval void append_leaf_schema(std::vector<char>& output, const std::meta::info type,
                                   const value_kind kind, schema_keywords keywords,
+                                  const schema_references& references,
                                   const bool in_sequence_items) {
   switch (kind) {
   case value_kind::boolean:
-    return append_typed_schema(output, "boolean", std::move(keywords));
+    return append_typed_schema(output, "boolean", std::move(keywords), references);
   case value_kind::integer:
-    return append_integer_schema(output, type, std::move(keywords));
+    return append_integer_schema(output, type, std::move(keywords), references);
   case value_kind::floating:
-    return append_typed_schema(output, "number", std::move(keywords));
+    return append_typed_schema(output, "number", std::move(keywords), references);
   case value_kind::string:
-    return append_typed_schema(output, "string", std::move(keywords));
+    return append_typed_schema(output, "string", std::move(keywords), references);
   case value_kind::bytes:
     keywords.push_back({.key = "contentEncoding", .value = string_value("base64")});
-    return append_typed_schema(output, "string", std::move(keywords));
+    return append_typed_schema(output, "string", std::move(keywords), references);
   case value_kind::literal: {
     const auto text = std::meta::extract<static_text>(
         std::meta::substitute((^^literal_text_v), {type}));
     keywords.push_back({.key = "const", .value = owned_text({text.data, text.size})});
     return append_typed_schema(output, words_of(alternative_kind_of(type)).name,
-                               std::move(keywords));
+                               std::move(keywords), references);
   }
   case value_kind::json:
     return append_schema_object(output, std::move(keywords));
   case value_kind::json_object:
-    return append_typed_schema(output, "object", std::move(keywords));
+    return append_typed_schema(output, "object", std::move(keywords), references);
   case value_kind::json_array:
-    return append_typed_schema(output, "array", std::move(keywords));
+    return append_typed_schema(output, "array", std::move(keywords), references);
   case value_kind::enumeration:
-    return append_enum_schema(output, type, std::move(keywords), in_sequence_items);
+    return append_enum_schema(output, type, std::move(keywords), references,
+                              in_sequence_items);
   default:
     throw std::meta::exception(u8"schema generation reached a type "
                                u8"outside SupportedValue",
@@ -611,7 +675,7 @@ consteval void append_schema(std::vector<char>& output, const std::meta::info re
     return append_node(output, {.type = type, .tagged = false}, std::move(keywords),
                        references);
   default:
-    return append_leaf_schema(output, type, kind, std::move(keywords),
+    return append_leaf_schema(output, type, kind, std::move(keywords), references,
                               in_sequence_items);
   }
 }
@@ -636,10 +700,16 @@ consteval std::string_view static_schema(const std::vector<char>& text) {
   return {std::define_static_string(text), text.size()};
 }
 
-consteval schema_references references_of(const std::meta::info type,
-                                          const bool compact = false) {
+consteval schema_references
+references_of(const std::meta::info type,
+              const SchemaMode mode = SchemaMode::standard) {
+  // A strict schema is not recursive, and OpenAI accepts nothing beside a "$ref", so
+  // it writes every object where it is used.
+  if (mode == SchemaMode::strict) {
+    return {.strict = true};
+  }
   schema_references references{.root = root_node(type)};
-  schema_graph graph{compact};
+  schema_graph graph{mode == SchemaMode::compact};
   graph.add(type);
   auto& definitions = references.definitions;
   std::size_t next = 0;
@@ -666,8 +736,9 @@ consteval schema_references references_of(const std::meta::info type,
   return references;
 }
 
-consteval std::string_view make_schema(const std::meta::info type, const bool compact) {
-  auto references = references_of(type, compact);
+consteval std::string_view make_schema(const std::meta::info type,
+                                       const SchemaMode mode) {
+  auto references = references_of(type, mode);
   schema_keywords keywords{};
   if (!references.definitions.empty()) {
     keywords.push_back(written_keyword("$defs", [&](std::vector<char>& definitions) {
@@ -683,23 +754,41 @@ consteval std::string_view make_schema(const std::meta::info type, const bool co
   return static_schema(output);
 }
 
-template <typename Value>
-consteval std::string_view checked_schema(const bool compact) {
-  constexpr std::string_view problem = supported_diagnostic<Value>();
-  static_assert(problem.empty(), problem);
-  if constexpr (problem.empty()) {
-    return make_schema(^^Value, compact);
+template <typename Type, SchemaMode Mode>
+consteval std::string_view schema_mode_diagnostic() {
+  if constexpr (Mode == SchemaMode::strict) {
+    return strict_schema_diagnostic<Type>();
   } else {
     return {};
   }
 }
 
-template <typename Args>
-consteval std::string_view checked_input_schema(const bool compact) {
+template <typename Type, SchemaMode Mode> consteval std::string_view schema_in_mode() {
+  constexpr std::string_view problem = schema_mode_diagnostic<Type, Mode>();
+  static_assert(problem.empty(), problem);
+  if constexpr (problem.empty()) {
+    return make_schema(^^Type, Mode);
+  } else {
+    return {};
+  }
+}
+
+template <typename Value, SchemaMode Mode> consteval std::string_view checked_schema() {
+  constexpr std::string_view problem = supported_diagnostic<Value>();
+  static_assert(problem.empty(), problem);
+  if constexpr (problem.empty()) {
+    return schema_in_mode<Value, Mode>();
+  } else {
+    return {};
+  }
+}
+
+template <typename Args, SchemaMode Mode>
+consteval std::string_view checked_input_schema() {
   constexpr std::string_view problem = tool_arguments_diagnostic<Args>();
   static_assert(problem.empty(), problem);
   if constexpr (problem.empty()) {
-    return make_schema(^^Args, compact);
+    return schema_in_mode<Args, Mode>();
   } else {
     return {};
   }

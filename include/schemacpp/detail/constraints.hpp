@@ -517,11 +517,22 @@ consteval std::string keyword_rule(const std::string_view key,
   if (key == "contentEncoding" && value == R"("base64")") {
     return "must be valid base64";
   }
+  if (key == "uniqueItems" && value == "true") {
+    return "must have no duplicate items";
+  }
   return {};
 }
 
 consteval std::string fixed_size_rule(const std::size_t count) {
   return "must be an array of exactly " + counted(decimal(count), "item");
+}
+
+// The limit that an integer type sets, as the keyword that would state it.
+consteval schema_keyword type_limit(const std::meta::info type, const bool lower) {
+  const auto numeric = numeric_type_of(type);
+  return {.key = lower ? "minimum" : "maximum",
+          .value = bound_text(integer_bound(lower, lower ? numeric.lowest_magnitude
+                                                         : numeric.maximum))};
 }
 
 consteval schema_keyword end_keyword(const range_end& end, const std::meta::info type,

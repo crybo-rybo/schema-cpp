@@ -97,10 +97,8 @@ template <typename Type>
 
 template <typename Integer>
 consteval std::string_view integer_limit_reason(const bool lower) {
-  const auto numeric = numeric_type_of(^^Integer);
-  const auto limit = lower ? integer_bound(true, numeric.lowest_magnitude)
-                           : integer_bound(false, numeric.maximum);
-  return static_string(keyword_rule(lower ? "minimum" : "maximum", bound_text(limit)));
+  const auto limit = type_limit(^^Integer, lower);
+  return static_string(keyword_rule(limit.key, limit.value));
 }
 
 template <typename Integer>

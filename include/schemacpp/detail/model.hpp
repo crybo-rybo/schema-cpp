@@ -1089,6 +1089,25 @@ consteval std::string display(const std::meta::info reflection) {
   return owned_text(std::meta::display_string_of(reflection));
 }
 
+// Qualified name without the function signature display_string_of adds.
+consteval std::string entity_name(const std::meta::info entity) {
+  const auto own = std::meta::has_identifier(entity)
+                       ? owned_text(std::meta::identifier_of(entity))
+                       : display(entity);
+  if (entity == ^^::) {
+    return own;
+  }
+  const auto parent = std::meta::parent_of(entity);
+  if (std::meta::is_type(parent)) {
+    return display(parent) + "::" + own;
+  }
+  if (std::meta::is_namespace(parent) && parent != (^^::) &&
+      std::meta::has_identifier(parent)) {
+    return entity_name(parent) + "::" + own;
+  }
+  return own;
+}
+
 consteval std::string_view static_string(const std::string& text) {
   return {std::define_static_string(text), text.size()};
 }

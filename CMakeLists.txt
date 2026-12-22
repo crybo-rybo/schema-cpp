@@ -198,6 +198,7 @@ set(
   include/schemacpp/detail/model.hpp
   include/schemacpp/detail/patch.hpp
   include/schemacpp/detail/schema.hpp
+  include/schemacpp/detail/strict.hpp
   include/schemacpp/detail/tools.hpp
   include/schemacpp/detail/validate.hpp
   include/schemacpp/field_descriptor.hpp

@@ -22,6 +22,17 @@ template <typename Type>
   return detail::supported_diagnostic<Type>();
 }
 
+/// Diagnostic reason why Type has no SchemaMode::strict schema, or empty.
+template <typename Type>
+[[nodiscard]] consteval std::string_view strict_schema_diagnostic() {
+  if constexpr (constexpr auto problem = supported_value_diagnostic<Type>();
+                !problem.empty()) {
+    return problem;
+  } else {
+    return detail::strict_schema_diagnostic<Type>();
+  }
+}
+
 /// First known default that violates a built-in constraint. Unknown initializers
 /// and user validators are skipped. An empty diagnostic does not prove validity.
 template <typename Type> [[nodiscard]] consteval std::string_view default_diagnostic() {

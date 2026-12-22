@@ -361,25 +361,6 @@ struct function_arguments<unbound_function<Diagnostic>> {
 template <typename Binding>
 using function_arguments_t = typename function_arguments<Binding>::type;
 
-// Qualified name without the function signature display_string_of adds.
-consteval std::string entity_name(const std::meta::info entity) {
-  const auto own = std::meta::has_identifier(entity)
-                       ? owned_text(std::meta::identifier_of(entity))
-                       : display(entity);
-  if (entity == ^^::) {
-    return own;
-  }
-  const auto parent = std::meta::parent_of(entity);
-  if (std::meta::is_type(parent)) {
-    return display(parent) + "::" + own;
-  }
-  if (std::meta::is_namespace(parent) && parent != (^^::) &&
-      std::meta::has_identifier(parent)) {
-    return entity_name(parent) + "::" + own;
-  }
-  return own;
-}
-
 consteval std::string key_annotation_problem(const annotation_set& annotations) {
   if (annotations.has<^^flatten_t>()) {
     return "carries schemacpp::flatten, which applies to data members";

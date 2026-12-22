@@ -56,20 +56,15 @@ concept Decodable =
 template <typename Type>
 concept ToolArguments = detail::tool_arguments_problem(^^Type).empty();
 
-/// The standard mode references only recursive objects. Compact mode also shares
-/// repeated submodels in local $defs.
-enum class SchemaMode { standard, compact };
-
 /// JSON Schema generated for any SupportedValue. Properties are in declaration
 /// order, and every other key is sorted.
 template <typename Value, SchemaMode Mode = SchemaMode::standard>
-inline constexpr std::string_view schema_v =
-    detail::checked_schema<Value>(Mode == SchemaMode::compact);
+inline constexpr std::string_view schema_v = detail::checked_schema<Value, Mode>();
 
 /// The same schema, for a reflected ToolArguments aggregate alone.
 template <typename Args, SchemaMode Mode = SchemaMode::standard>
 inline constexpr std::string_view input_schema_v =
-    detail::checked_input_schema<Args>(Mode == SchemaMode::compact);
+    detail::checked_input_schema<Args, Mode>();
 
 /// How typed floating-point values are spelled during encoding.
 enum class NumberSpelling : std::uint8_t {
