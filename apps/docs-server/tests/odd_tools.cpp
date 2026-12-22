@@ -28,6 +28,12 @@ int scalar() { return 42; }
 [[= schemacpp::tool{"Returns JSON on several lines"}]]
 schemacpp::Json lines() { return {"{\n  \"b\": 1,\n  \"a\": [2]\n}"}; }
 
+[[= schemacpp::tool{"Returns JSON as deep as JSON can be here"}]]
+schemacpp::Json deep() {
+  constexpr auto depth = schemacpp::max_json_depth;
+  return {std::string(depth, '[') + std::string(depth, ']')};
+}
+
 [[= schemacpp::tool{"Returns a megabyte"}]]
 std::string large() { return std::string(1'000'000, 'x'); }
 

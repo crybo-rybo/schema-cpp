@@ -179,6 +179,15 @@ class Protocol(unittest.TestCase):
         [answer] = modern([ODD_TOOLS], call("lines"))
         self.assertEqual(list(answer["result"]["structuredContent"].items()), [("b", 1), ("a", [2])])
 
+    def test_a_result_too_deep_for_a_message_is_still_answered(self):
+        """Raw JSON at the limit fits in a text, but not in the structure of a message."""
+        deep, after = modern([ODD_TOOLS], call("deep"), call("scalar", 2))
+        self.assertEqual((deep["id"], deep["error"]["code"]), (1, -32603))
+        self.assertIn("256 deep", run.log)
+        self.assertFalse(after["result"]["isError"])
+        [deep] = legacy([ODD_TOOLS], call("deep"))
+        self.assertEqual(deep["result"]["content"][0]["text"], "[" * 256 + "]" * 256)
+
     def test_a_large_answer(self):
         large, after = legacy([ODD_TOOLS], call("large"), call("scalar", 2))
         self.assertEqual(large["result"]["content"][0]["text"], "x" * 1_000_000)
@@ -319,6 +328,30 @@ class Documents(unittest.TestCase):
                 text = self.ask("read_document", document="guide.md", section=section)
                 self.assertEqual(text, "".join(lines[first - 1 : last]))
         self.assertEqual(self.ask("read_document", document="notes/a.md"), "# A\nOne line.\n")
+        self.write("empty.md", "")
+        for from_line in [None, 1]:
+            self.assertEqual(self.ask("read_document", document="empty.md", from_line=from_line), "")
+
+    def test_a_section_found_is_the_section_read(self):
+        """Headings that would share an anchor, or have none, still lead to their own text."""
+        headings = ["Intro", "Intro", "Intro-1", "!!!", "Section", "???", "Intro"]
+        self.write("same.md", "".join(f"# {name}\nword{at}\n" for at, name in enumerate(headings)))
+        outline = self.ask("outline_document", document="same.md")
+        found = [section["section"] for section in outline]
+        self.assertEqual(
+            found, ["intro", "intro-1", "intro-1-1", "section", "section-1", "section-2", "intro-2"]
+        )
+        for at, name in enumerate(headings):
+            [hit] = self.ask("search_documents", query=f"word{at}")["hits"]
+            self.assertEqual(hit["section"], found[at])
+            text = self.ask("read_document", document="same.md", section=hit["section"])
+            self.assertEqual(text, f"# {name}\nword{at}\n")
+
+    def test_a_code_span_does_not_open_a_block(self):
+        self.write("span.md", "# Intro\n\n```example```\n\n# Next\nmore\n\n~~~ `a`\n# code\n~~~\n# Last\n")
+        outline = self.ask("outline_document", document="span.md")
+        self.assertEqual([section["section"] for section in outline], ["intro", "next", "last"])
+        self.assertIn("more", self.ask("read_document", document="span.md", section="next"))
 
     def test_read_in_parts(self):
         """The note after each part leads to the next one, and nothing is lost."""

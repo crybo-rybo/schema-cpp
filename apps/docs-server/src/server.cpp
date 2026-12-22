@@ -268,7 +268,8 @@ std::optional<std::string> Server::answer(const std::string_view message) {
       dispatch(*request, tools_, info_, initialized_).and_then([&](Json result) {
         return written(ResultResponse{.id = *request->id, .result = std::move(result)});
       });
-  // A tool may return raw JSON with line ends in it, and a message is one line.
+  // A tool may return raw JSON with line ends in it, and a message is one line. What
+  // was written is valid JSON, and no deeper than allowed, so compacting cannot fail.
   return line ? schemacpp::compact_json(line->text)
               : error_line(request->id, line.error());
 }

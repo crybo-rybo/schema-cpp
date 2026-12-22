@@ -39,7 +39,7 @@ struct Fence {
 };
 
 // The ``` or ~~~ that opens or closes a code block. In a list it is indented, so any
-// indentation counts.
+// indentation counts. More backticks later in the line make it a code span in a text.
 std::optional<Fence> fence_of(std::string_view line) {
   line = trimmed(line);
   if (!line.starts_with("```") && !line.starts_with("~~~")) {
@@ -47,6 +47,9 @@ std::optional<Fence> fence_of(std::string_view line) {
   }
   const char mark = line.front();
   const auto width = std::min(line.find_first_not_of(mark), line.size());
+  if (mark == '`' && line.substr(width).contains(mark)) {
+    return std::nullopt;
+  }
   return Fence{.mark = mark, .width = width, .bare = width == line.size()};
 }
 
@@ -109,7 +112,7 @@ std::vector<std::string> lines_of(std::string_view text) {
 
 std::vector<Section> sections_of(const std::vector<std::string>& lines) {
   std::vector<Section> sections{};
-  std::unordered_map<std::string, std::size_t> seen{};
+  std::unordered_map<std::string, std::size_t> repeats{}; // By every anchor in use.
   std::optional<Fence> open{};
   for (std::size_t index = 0; index < lines.size(); ++index) {
     if (const auto fence = fence_of(lines[index])) {
@@ -127,10 +130,17 @@ std::vector<Section> sections_of(const std::vector<std::string>& lines) {
     }
     auto heading = heading_text(lines[index], level);
     auto anchor = anchor_of(heading);
-    // A repeated heading gets -1, -2 and so on, as on GitHub.
-    if (const auto count = seen[anchor]++; count > 0) {
-      anchor += '-' + std::to_string(count);
+    if (anchor.empty()) { // All punctuation. "" is the whole document.
+      anchor = "section";
     }
+    // A repeated heading gets -1, -2 and so on, as on GitHub, but for those in use.
+    if (const auto same = repeats.find(anchor); same != repeats.end()) {
+      const auto first = std::move(anchor);
+      do {
+        anchor = first + '-' + std::to_string(++repeats[first]);
+      } while (repeats.contains(anchor));
+    }
+    repeats.emplace(anchor, 0);
     sections.push_back({.section = std::move(anchor),
                         .heading = std::move(heading),
                         .level = level,

@@ -115,8 +115,8 @@ std::optional<Candidate> match_of(const Document& document, const Passage& passa
 } // namespace
 
 schemacpp::Result<std::vector<ListedDocument>>
-Tools::list_documents(const std::optional<std::string> folder) const {
-  std::string prefix = folder.value_or("");
+Tools::list_documents(const ListRequest request) const {
+  std::string prefix = request.folder.value_or("");
   if (!prefix.empty() && !prefix.ends_with('/')) {
     prefix += '/';
   }
@@ -129,7 +129,7 @@ Tools::list_documents(const std::optional<std::string> folder) const {
     }
   }
   if (listed.empty() && !prefix.empty()) {
-    return schemacpp::fail("there is no document below \"" + *folder +
+    return schemacpp::fail("there is no document below \"" + *request.folder +
                            "\"; leave out folder to list all documents");
   }
   return listed;
@@ -192,6 +192,9 @@ schemacpp::Result<std::string> Tools::read_document(const ReadRequest request) c
     }
     first = section->line;
     last = section->line + section->lines - 1;
+  }
+  if (last == 0) { // An empty document has no line to start from.
+    return std::string{};
   }
   if (request.from_line) {
     if (*request.from_line < first || *request.from_line > last) {
