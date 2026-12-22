@@ -1,8 +1,9 @@
 // Tools that throw: a handler does not catch, so what a tool throws reaches the
-// caller of invoke() as it was thrown, from a function, a toolbox member, a
-// typed handler, a validator of the arguments, and a call by name through a
-// tool set.
+// caller of BoundTool::invoke as it was thrown, from a function, a toolbox member,
+// a typed handler and a validator of the arguments. A call by name through a tool
+// set answers with an Error instead.
 
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_exception.hpp>
 #include <cstdint>
@@ -28,9 +29,13 @@ struct Fault {
   std::int32_t code{};
 };
 
-// A host's call context. schemacpp only passes it through.
+// A host's call context, which can only be moved. schemacpp passes it through.
 struct Operator {
-  std::string name{};
+  std::unique_ptr<std::string> name{};
+};
+
+struct Badge {
+  std::string name;
 };
 
 [[nodiscard]] schemacpp::Json json(std::string text) {
@@ -38,6 +43,15 @@ struct Operator {
 }
 
 } // namespace
+
+template <> struct schemacpp::supplier<Badge, Operator> {
+  static Badge supply(const Operator& by) {
+    if (!by.name) {
+      throw Jam{"nobody is on duty"};
+    }
+    return {.name = *by.name};
+  }
+};
 
 namespace press_tools {
 
@@ -60,7 +74,7 @@ namespace press_tools {
 
 namespace staffed_tools {
 
-[[= schemacpp::tool{"Sign the run off"}]] inline std::string sign(const Operator& by,
+[[= schemacpp::tool{"Sign the run off"}]] inline std::string sign(const Badge& by,
                                                                   bool clean) {
   if (!clean) {
     throw Jam{by.name + " will not sign a spoiled run"};
@@ -171,37 +185,63 @@ TEST_CASE("an exception from a validator of the arguments leaves the handler") {
   CHECK(tools[0].invoke(json(R"({"colour":"black"})")).value().text == R"("black")");
 }
 
-TEST_CASE("a tool set's invoke lets a tool's exception through as thrown") {
-  auto bound = schemacpp::bind<^^press_tools>();
+TEST_CASE("a tool set makes an Error of a std::exception, for the host alone") {
   const auto tray = std::make_shared<Tray>();
-  for (auto& tool : schemacpp::bind(tray)) {
-    bound.push_back(std::move(tool));
-  }
-  const auto set = schemacpp::ToolSet<>::make(std::move(bound));
+  const auto set =
+      schemacpp::ToolSet<>::make(schemacpp::bind<^^press_tools>(),
+                                 schemacpp::bind(tray), schemacpp::bind<^^ink_tools>());
   REQUIRE(set);
 
-  CHECK_THROWS_MATCHES(set->invoke("print", json(R"({"sheets":4})")), Jam,
-                       Message("jammed at sheet 4"));
-  CHECK_THROWS_MATCHES(set->invoke("take", json(R"({"sheets":9})")), Jam,
-                       Message("the tray ran out"));
-  CHECK_THROWS_AS(set->invoke("cut", json(R"({"sheet":-1})")), Fault);
+  // From a function, a member and a validator of the arguments.
+  for (const auto& [name, arguments, what] :
+       {std::array{"print", R"({"sheets":4})", "jammed at sheet 4"},
+        std::array{"take", R"({"sheets":9})", "the tray ran out"},
+        std::array{"load", R"({"colour":"gold"})", "no gold ink was ever stocked"}}) {
+    const auto failed = set->invoke(name, arguments);
+    REQUIRE_FALSE(failed);
+    CHECK(failed.error().stage == schemacpp::ErrorStage::exception);
+    CHECK(failed.error().message == std::string{"uncaught exception: "} + what);
+    CHECK(failed.error().model_message.empty());
+  }
 
-  // The set is as it was: the same tools answer, and a returned error is still
-  // returned.
-  CHECK(set->invoke("print", json(R"({"sheets":1})")).value().text == "1");
-  const auto unknown = set->invoke("staple", json("{}"));
+  // The set is as it was.
+  CHECK(set->invoke("print", R"({"sheets":1})").value().text == "1");
+  const auto unknown = set->invoke("staple", "{}");
   REQUIRE_FALSE(unknown);
-  CHECK(unknown.error().model_message ==
-        R"(unknown tool "staple"; known tools: print, cut, take)");
+  CHECK(unknown.error().stage == schemacpp::ErrorStage::unknown_tool);
 }
 
-TEST_CASE("a tool set with a context lets a tool's exception through as thrown") {
+TEST_CASE("a host can have an exception as it was thrown") {
+  const auto set = schemacpp::ToolSet<>::make(schemacpp::bind<^^press_tools>());
+  REQUIRE(set);
+
+  // What is not a std::exception passes, so a host can cancel a call with one.
+  try {
+    (void)set->invoke("cut", R"({"sheet":-7})");
+    FAIL("the tool's Fault did not reach the caller");
+  } catch (const Fault& fault) {
+    CHECK(fault.code == -7);
+  }
+  // The tool itself catches nothing.
+  CHECK_THROWS_MATCHES(set->find("print")->invoke(R"({"sheets":4})"), Jam,
+                       Message("jammed at sheet 4"));
+}
+
+TEST_CASE("a tool set with a context makes an Error of a std::exception") {
   const auto set =
       schemacpp::ToolSet<Operator>::make(schemacpp::bind<^^staffed_tools, Operator>());
   REQUIRE(set);
-  const Operator ada{.name = "ada"};
+  const Operator ada{.name = std::make_unique<std::string>("ada")};
 
-  CHECK_THROWS_MATCHES(set->invoke("sign", ada, json(R"({"clean":false})")), Jam,
-                       Message("ada will not sign a spoiled run"));
-  CHECK(set->invoke("sign", ada, json(R"({"clean":true})")).value().text == R"("ada")");
+  const auto spoiled = set->invoke("sign", ada, R"({"clean":false})");
+  REQUIRE_FALSE(spoiled);
+  CHECK(spoiled.error().stage == schemacpp::ErrorStage::exception);
+  CHECK(spoiled.error().message ==
+        "uncaught exception: ada will not sign a spoiled run");
+  CHECK(set->invoke("sign", ada, R"({"clean":true})").value().text == R"("ada")");
+
+  // A supplier runs inside the call too.
+  const auto nobody = set->invoke("sign", Operator{}, R"({"clean":true})");
+  REQUIRE_FALSE(nobody);
+  CHECK(nobody.error().message == "uncaught exception: nobody is on duty");
 }

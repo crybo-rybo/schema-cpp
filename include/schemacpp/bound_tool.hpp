@@ -27,8 +27,12 @@ template <typename Context = void> struct BoundTool {
   /// Generated output schema, or empty when the tool returns void or Status.
   std::optional<Json> output_schema{};
   ToolFunction<Context> invoke{};
-  std::string title{};
+  /// Empty when the function has no schemacpp::title.
+  std::optional<std::string> title{};
   bool deprecated{};
+  /// The kind of every result: the `type` of the output schema, with `number` for
+  /// integers as well. Empty when there is no such schema or it has no single type.
+  std::optional<JsonKind> output_kind{};
 };
 
 /// One tool's contract without a handler; all views point at static storage.
@@ -40,6 +44,8 @@ struct ToolDescriptor {
   std::string_view output_schema{};
   std::string_view title{};
   bool deprecated{};
+  /// As BoundTool::output_kind.
+  std::optional<JsonKind> output_kind{};
 };
 
 } // namespace schemacpp

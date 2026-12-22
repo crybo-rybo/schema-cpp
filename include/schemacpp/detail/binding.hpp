@@ -4,6 +4,7 @@
 #include <array>
 #include <concepts>
 #include <cstddef>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <meta>
@@ -382,6 +383,28 @@ consteval std::string_view output_schema_of() {
   }
 }
 
+// The `type` at the root of that schema.
+consteval std::optional<JsonKind> output_kind_of(const std::meta::info result) {
+  if (is_acknowledgment(result)) {
+    return std::nullopt;
+  }
+  switch (alternative_kind_of(unwrap_transparent(result_value_type(result), true))) {
+  case alternative_kind::boolean:
+    return JsonKind::boolean;
+  case alternative_kind::integer:
+  case alternative_kind::number:
+    return JsonKind::number;
+  case alternative_kind::string:
+    return JsonKind::string;
+  case alternative_kind::array:
+    return JsonKind::array;
+  case alternative_kind::object:
+    return JsonKind::object;
+  default:
+    return std::nullopt;
+  }
+}
+
 template <typename Tool, SchemaMode Mode>
 [[nodiscard]] constexpr ToolDescriptor tool_descriptor() {
   return ToolDescriptor{
@@ -393,6 +416,7 @@ template <typename Tool, SchemaMode Mode>
           output_schema_of<std::meta::return_type_of(Tool::binding::function), Mode>(),
       .title = Tool::title,
       .deprecated = Tool::deprecated,
+      .output_kind = output_kind_of(std::meta::return_type_of(Tool::binding::function)),
   };
 }
 
@@ -408,8 +432,10 @@ template <typename Context>
               ? std::nullopt
               : std::optional{Json{.text = std::string{descriptor.output_schema}}},
       .invoke = std::move(handler),
-      .title = std::string{descriptor.title},
+      .title = descriptor.title.empty() ? std::nullopt
+                                        : std::optional{std::string{descriptor.title}},
       .deprecated = descriptor.deprecated,
+      .output_kind = descriptor.output_kind,
   };
 }
 
@@ -448,6 +474,11 @@ tool_descriptors(tool_set<Tools...>) {
 
 [[nodiscard]] inline Error missing_handler_error(const std::string_view name) {
   return refused_tool_error("tool ", name, " has no handler");
+}
+
+[[nodiscard]] inline Error uncaught_exception_error(const std::exception& thrown) {
+  return Error{.message = std::string{"uncaught exception: "} + thrown.what(),
+               .stage = ErrorStage::exception};
 }
 
 } // namespace schemacpp::detail

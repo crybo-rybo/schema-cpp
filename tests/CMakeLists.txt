@@ -176,6 +176,7 @@ add_executable(
   codec/validate_tests.cpp
   codec/validator_tests.cpp
   tools/default_argument_tests.cpp
+  tools/failure_message_tests.cpp
   tools/function_binding_tests.cpp
   tools/json_tool_tests.cpp
   tools/output_schema_tests.cpp

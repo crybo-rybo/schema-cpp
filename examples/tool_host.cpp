@@ -6,7 +6,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <iostream>
 #include <memory>
 #include <schemacpp/schemacpp.hpp>
@@ -95,13 +94,11 @@ void list(const schemacpp::ToolSet<>& tools) {
   }
 }
 
-// How a call ended. schemacpp returns the first four; the fifth it lets through.
+// How a call ended.
 enum class Outcome : std::uint8_t {
-  returned,      // The tool's result.
-  bad_arguments, // The arguments did not decode. The model can correct them.
-  refused,       // The tool said no, or the set holds no tool of that name.
-  failed,        // The result could not be encoded: a bug on the host's side.
-  threw,         // The tool threw an exception.
+  returned, // The tool's result.
+  refused,  // No such tool, bad arguments, or the tool said no. The model is told why.
+  failed,   // A bug on the host's side, such as an exception. The log has the reason.
 };
 
 // The host's answer to one call, with the text the model is given. It is a
@@ -115,29 +112,15 @@ struct Reply {
 // tool keeps, such as the notebook's notes, but not the set.
 [[nodiscard]] Reply call(const schemacpp::ToolSet<>& tools, const std::string_view name,
                          const std::string_view arguments) {
-  schemacpp::Result<schemacpp::Json> result;
-  try {
-    result = tools.invoke(name, arguments);
-  } catch (const std::exception& thrown) {
-    // A handler does not catch. The exception's text is for the log, and the
-    // model gets a fixed message.
-    std::clog << name << " threw: " << thrown.what() << '\n';
-    return {.outcome = Outcome::threw, .text = "the tool failed"};
-  }
+  auto result = tools.invoke(name, arguments);
   if (result) {
     return {.outcome = Outcome::returned, .text = std::move(result->text)};
   }
   const schemacpp::Error& error = result.error();
-  using schemacpp::ErrorStage;
-  if (error.stage == ErrorStage::arguments) {
-    return {.outcome = Outcome::bad_arguments, .text = error.model_message};
-  }
-  if ((error.stage == ErrorStage::unknown_tool || error.stage == ErrorStage::supplier ||
-       error.stage == ErrorStage::handler) &&
-      !error.model_message.empty()) {
+  std::clog << name << " failed: " << error.message << '\n';
+  if (!error.model_message.empty()) {
     return {.outcome = Outcome::refused, .text = error.model_message};
   }
-  std::clog << name << " failed: " << error.message << '\n';
   return {.outcome = Outcome::failed, .text = "the tool failed"};
 }
 
@@ -170,7 +153,7 @@ constexpr Exchange exchanges[] = {
     {"convert", R"({"degrees":100,"scale":"celsius"})",
      R"({"outcome":"returned","text":"{\"degrees\":212,\"scale\":\"fahrenheit\"}"})"},
     {"write_note", R"({})",
-     R"({"outcome":"bad_arguments","text":"$.text is a required member"})"},
+     R"({"outcome":"refused","text":"$.text is a required member"})"},
     {"write_note", R"({"text":""})",
      R"({"outcome":"refused","text":"a note needs text"})"},
     {"write_note", R"({"text":"water the plants"})",
@@ -178,7 +161,7 @@ constexpr Exchange exchanges[] = {
     {"read_note", R"({"position":0})",
      R"({"outcome":"returned","text":"\"water the plants\""})"},
     {"read_note", R"({"position":7})",
-     R"({"outcome":"threw","text":"the tool failed"})"},
+     R"({"outcome":"failed","text":"the tool failed"})"},
     {"mean", R"({"values":[]})", R"({"outcome":"failed","text":"the tool failed"})"},
     {"fly", R"({})",
      R"({"outcome":"refused","text":"unknown tool \"fly\"; known tools: convert, )"

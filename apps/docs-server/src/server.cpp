@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <array>
-#include <exception>
 #include <expected>
 #include <iostream>
 #include <schemacpp/schemacpp.hpp>
@@ -16,6 +15,7 @@ namespace {
 
 using schemacpp::BoundTool;
 using schemacpp::ErrorStage;
+using schemacpp::JsonKind;
 using schemacpp::JsonView;
 using schemacpp::ToolSet;
 
@@ -95,13 +95,8 @@ Reply discover(const ServerInfo& info) {
 // 2026-07-28 the result had to be an object. A tool that returns anything else has no
 // output schema there, and its result is only in the text, as JSON.
 bool is_structured(const BoundTool<>& tool, const bool modern) {
-  if (!tool.output_schema) {
-    return false;
-  }
-  const auto schema = JsonView::parse(*tool.output_schema);
-  const auto type = schema ? schema->find("type") : std::nullopt;
-  const auto name = type ? type->string() : std::nullopt;
-  return modern ? name != "string" : name == "object";
+  return modern ? tool.output_schema && tool.output_kind != JsonKind::string
+                : tool.output_kind == JsonKind::object;
 }
 
 Reply list_tools(const ToolSet<>& tools, const ServerInfo& info, const bool modern) {
@@ -109,7 +104,7 @@ Reply list_tools(const ToolSet<>& tools, const ServerInfo& info, const bool mode
   for (const auto& tool : tools.tools()) {
     list.tools.push_back({
         .name = tool.name,
-        .title = tool.title.empty() ? std::nullopt : std::optional{tool.title},
+        .title = tool.title,
         .description = tool.description,
         .input_schema = tool.input_schema,
         .output_schema =
@@ -123,15 +118,6 @@ Reply list_tools(const ToolSet<>& tools, const ServerInfo& info, const bool mode
       complete(Cacheable{.body = std::move(list), .ttl_ms = cache_ms}, info));
 }
 
-// Runs a tool. What it throws goes to the log, as the library lets it through.
-schemacpp::Result<Json> run(const ToolSet<>& tools, const CallParams& call) {
-  try {
-    return tools.invoke(call.name, call.arguments.text);
-  } catch (const std::exception& thrown) {
-    return schemacpp::fail("", call.name + " threw: " + thrown.what());
-  }
-}
-
 CallResult failed_call(std::string text) {
   return {.content = {{.text = std::move(text)}},
           .structured_content = std::nullopt,
@@ -140,7 +126,7 @@ CallResult failed_call(std::string text) {
 
 std::expected<CallResult, RpcError>
 call_tool(const ToolSet<>& tools, const CallParams& call, const bool modern) {
-  const auto result = run(tools, call);
+  const auto result = tools.invoke(call.name, call.arguments);
   if (result) {
     const auto text = schemacpp::decode<std::string>(*result);
     const bool structured = is_structured(*tools.find(call.name), modern);
@@ -157,7 +143,7 @@ call_tool(const ToolSet<>& tools, const CallParams& call, const bool modern) {
   if (!error.model_message.empty()) {
     return failed_call(error.model_message);
   }
-  std::cerr << "tool failed: " << error.message << '\n';
+  std::cerr << call.name << " failed: " << error.message << '\n';
   return failed_call("the tool failed");
 }
 

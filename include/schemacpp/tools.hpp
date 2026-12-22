@@ -8,6 +8,7 @@
 #include <array>
 #include <concepts>
 #include <cstddef>
+#include <exception>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -206,7 +207,8 @@ make_tool(std::string_view name, std::string_view description, Handler&& handler
         {.name = name,
          .description = description,
          .input_schema = input_schema_v<Args, Mode>,
-         .output_schema = detail::output_schema_of<result, Mode>()},
+         .output_schema = detail::output_schema_of<result, Mode>(),
+         .output_kind = detail::output_kind_of(result)},
         std::move(invoke));
   } else {
     return {};
@@ -371,48 +373,20 @@ public:
     return &tools_[*found];
   }
 
-  /// Invokes tool `name` with `arguments`, returning unknown_tool_error() if missing.
-  template <std::convertible_to<std::string_view> Text>
+  /// Calls the tool `name`, or returns unknown_tool_error(). `arguments` is JSON text,
+  /// a Json, a JsonObject or a parsed JsonView. A std::exception from the call becomes
+  /// an Error with ErrorStage::exception, for the host alone. Anything else that is
+  /// thrown passes through. To let every exception through, call find(name)->invoke().
   [[nodiscard]] Result<Json> invoke(const std::string_view name,
-                                    const Text& arguments) const
-    requires std::is_void_v<Context>
-  {
-    return call(name, std::string_view{arguments});
-  }
-
-  [[nodiscard]] Result<Json> invoke(const std::string_view name, Json arguments) const
-    requires std::is_void_v<Context>
-  {
-    return call(name, std::move(arguments));
-  }
-
-  [[nodiscard]] Result<Json> invoke(const std::string_view name,
-                                    const JsonView& arguments) const
+                                    const detail::tool_input& arguments) const
     requires std::is_void_v<Context>
   {
     return call(name, arguments);
   }
 
-  template <std::convertible_to<std::string_view> Text>
   [[nodiscard]] Result<Json> invoke(const std::string_view name,
                                     const detail::context_argument_t<Context>& context,
-                                    const Text& arguments) const
-    requires(!std::is_void_v<Context>)
-  {
-    return call(name, context, std::string_view{arguments});
-  }
-
-  [[nodiscard]] Result<Json> invoke(const std::string_view name,
-                                    const detail::context_argument_t<Context>& context,
-                                    Json arguments) const
-    requires(!std::is_void_v<Context>)
-  {
-    return call(name, context, std::move(arguments));
-  }
-
-  [[nodiscard]] Result<Json> invoke(const std::string_view name,
-                                    const detail::context_argument_t<Context>& context,
-                                    const JsonView& arguments) const
+                                    const detail::tool_input& arguments) const
     requires(!std::is_void_v<Context>)
   {
     return call(name, context, arguments);
@@ -431,12 +405,16 @@ public:
 private:
   template <typename... Arguments>
   [[nodiscard]] Result<Json> call(const std::string_view name,
-                                  Arguments&&... arguments) const {
+                                  const Arguments&... arguments) const {
     const BoundTool<Context>* const tool = find(name);
     if (tool == nullptr) {
       return std::unexpected(unknown_tool(name));
     }
-    return tool->invoke(std::forward<Arguments>(arguments)...);
+    try {
+      return tool->invoke(arguments...);
+    } catch (const std::exception& thrown) {
+      return std::unexpected(detail::uncaught_exception_error(thrown));
+    }
   }
 
   [[nodiscard]] Error unknown_tool(const std::string_view name) const {
