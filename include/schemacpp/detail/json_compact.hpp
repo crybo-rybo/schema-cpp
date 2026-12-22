@@ -22,7 +22,11 @@ namespace schemacpp::detail {
                                                   std::size_t index) noexcept {
   std::size_t escapes = 0;
   do {
-    index = text.find('"', index + 1);
+    // Not text.find(): under -fsanitize=undefined, GCC refuses its test for null in a
+    // constant expression.
+    const auto quote = std::ranges::find(
+        text.begin() + static_cast<std::ptrdiff_t>(index) + 1, text.end(), '"');
+    index = static_cast<std::size_t>(quote - text.begin());
     for (escapes = 0; text[index - 1 - escapes] == '\\';) {
       ++escapes;
     }
