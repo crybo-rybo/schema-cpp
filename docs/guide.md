@@ -21,6 +21,7 @@ Examples below use qualified names so each snippet stands on its own.
 - [Field visitation and metadata](#field-visitation-and-metadata)
 - [Compile-time errors](#compile-time-errors)
 - [For library authors](#for-library-authors)
+- [Upgrading from 0.11](#upgrading-from-011)
 
 ## Models
 
@@ -101,10 +102,9 @@ Use `schemacpp::JsonObject` or `schemacpp::JsonArray` when an opaque value must
 be a JSON object (such as a schema or `_meta` bag) or array while keeping raw
 JSON text behavior. They emit `{"type":"object"}` and `{"type":"array"}`,
 default to `"{}"` and `"[]"`, report other JSON kinds (including `null`) as
-`wrong_type` issues during `decode`, `validate`, and `encode_checked` (while
-`encode` and `encode_verbatim` reject them with a path-qualified error
-message), and work in containers, optionals, `std::variant`, patches, and
-tools. Primitive kinds already have native C++ types (`bool`, integers,
+`wrong_type` issues during `decode` and `validate` (while `encode` rejects them
+with a path-qualified error message), and work in containers, optionals,
+`std::variant`, patches, and tools. Primitive kinds already have native C++ types (`bool`, integers,
 `double`, `std::string`, `literal`).
 
 **Which members are required.** A member without a default member initializer
@@ -144,7 +144,7 @@ struct Envelope {
 **Sets and tuples.** `std::set` and `std::unordered_set` emit
 `"uniqueItems":true`, reject duplicate inputs at the offending index (including
 after coercion), and support `items` bounds. Encoding sorts scalars by value
-and other elements by canonical JSON bytes (failing if two distinct C++ values
+and other elements by their JSON bytes (failing if two distinct C++ values
 encode identically). Standard C++ ordering/hash requirements apply to element
 types, including adapted types. Floating-point sets compare by value, as
 `uniqueItems` does, so `-0` and `0` are duplicates even under a comparison
@@ -245,8 +245,8 @@ template <> struct schemacpp::adapter<ProductId> {
 - **Decode / encode / validate:** Decoding decodes and checks `wire_type`, then
   calls `from_wire` (refusals become `failed_check` at the current path).
   Encoding calls `to_wire` and writes using the requested spelling. `validate`
-  and `encode_checked` convert via `to_wire` and validate `wire_type`, so keep
-  `to_wire` deterministic and side-effect-free.
+  converts via `to_wire` too and validates `wire_type`, so keep `to_wire`
+  deterministic and side-effect-free.
 - **Type rules:** Adapters cannot override built-in types, aggregates, enums,
   or transparent wrappers, and cycles are rejected. Decoded domain types must
   be move-constructible and move-assignable (they need not be
@@ -373,21 +373,17 @@ auto decoded = schemacpp::decode<Record>(input);
 Record record = *decoded;
 record.id = 6;
 
-auto canonical = schemacpp::encode(record);
-// canonical->text:
+auto encoded = schemacpp::encode(record);
+// encoded->text:
 //   {"a":true,"id":6,"z":[1]}
-
-auto verbatim = schemacpp::encode_verbatim(record);
-// verbatim->text:
-//   {"a":true,"id":6,"z":[ 1 ]}
 ```
 
 Use `std::map<std::string, T>`, `std::flat_map<std::string, T>` or
 `std::unordered_map<std::string, T>`.
 The schema uses the schema of `T` for `additionalProperties`, and
 `propertyNames` excludes any input aliases of the declared fields. With
-`schemacpp::Json` that allows any JSON value, and `encode_verbatim` keeps the
-original spelling of each captured value. With a typed model, decoding and
+`schemacpp::Json` that allows any JSON value, and `encode` keeps the original
+spelling of each captured value, but for its whitespace. With a typed model, decoding and
 `validate` report its errors at the extension key, such as `$.quota.limit`.
 Decoding fails if the map treats two distinct property names as equal.
 
@@ -418,8 +414,7 @@ Tool tool{
     .read_only_hint = true,
     .meta = {"{}"},
 };
-// Verbatim, because encode would sort the properties of the schema it holds.
-auto encoded = schemacpp::encode_verbatim(tool);
+auto encoded = schemacpp::encode(tool);
 // encoded->text:
 //   {"_meta":{},"inputSchema":{},"name":"search","readOnlyHint":true}
 
@@ -872,10 +867,9 @@ schemacpp::schema_v<Verdict>
 Declare the members that may be left out last. A model that has passed one over
 may not be able to go back to it.
 
-A schema's keywords are sorted. So are the keys that `encode` writes, whatever
-the schema says, and that includes the properties of a schema held in a `Json`
-member. To send a schema inside a larger document, see
-[Schemas in a larger document](#encoding).
+A schema's keywords are sorted. So are the keys that `encode` writes for a value,
+whatever its schema says. A schema that a value holds as `Json` keeps its order
+([Schemas in a larger document](#encoding)).
 
 **Defaults.** A member with a default member initializer has a `default` in
 its schema: the value the member has when the input leaves it out, written as
@@ -1211,7 +1205,7 @@ default argument, which is why such a parameter is refused. Take a struct, whose
 members can have initializers, or make the parameter a `std::optional`, for which
 the model writes `null`.
 
-To send a strict schema, embed it with `encode_verbatim`, which
+To send a strict schema, embed it in a struct for the request. `encode`
 [keeps the property order](#encoding):
 
 ```cpp
@@ -1231,9 +1225,9 @@ struct OpenAITool {
 
 const schemacpp::Json schema{
     std::string{schemacpp::input_schema_v<Search, SchemaMode::strict>}};
-auto claude = schemacpp::encode_verbatim(
+auto claude = schemacpp::encode(
     ClaudeTool{.name = "search", .description = "Search the index", .input_schema = schema});
-auto openai = schemacpp::encode_verbatim(
+auto openai = schemacpp::encode(
     OpenAITool{.type = {}, .name = "search", .description = "Search the index",
                .parameters = schema});
 ```
@@ -1263,9 +1257,9 @@ declared spelling, and its error lists the values, so the model can correct itse
 
 ## Encoding
 
-`encode(value)` returns a `Result<Json>`: the canonical JSON text, or an
-`Error`. Keys are in sorted order, and numbers and strings have one spelling
-each, so equal values always encode to equal bytes.
+`encode(value)` returns a `Result<Json>`: JSON text on one line, or an `Error`.
+Keys are in sorted order, and each number and string has one spelling, whatever
+container holds it.
 
 ```cpp
 Reading reading{.degrees = 21.5};
@@ -1279,13 +1273,20 @@ if (json) {
 Encoding rejects NaN, infinity, undeclared enum values, invalid UTF-8,
 invalid `Json` payloads and nesting deeper than 256 levels. It also rejects
 conflicting extension keys and duplicate set output. A domain adapter can
-refuse to convert a value. To check constraints and validators too, call
-[`validate` or `encode_checked`](#constraints-and-validators).
+refuse to convert a value. It does not check constraints and validators unless
+[you ask for it](#constraints-and-validators).
 
-`encode` re-spells a `Json` member canonically, so keys are sorted, whitespace
-is dropped, and a number in it that a 64-bit integer or `double` cannot hold
-exactly loses digits. To choose typed floating-point spelling and embedded
-`Json` spelling independently, pass `EncodeOptions`:
+**Options.** `encode(value, options)` takes `EncodeOptions`, with three members:
+
+- `json` says how a `Json`, `JsonObject` or `JsonArray` inside the value is written.
+  `JsonSpelling::compact`, the default, keeps the text of its author but for the
+  whitespace between tokens. `canonical` sorts the keys, keeps the last of repeated
+  keys, and gives numbers and strings one spelling, so a number that a 64-bit
+  integer or `double` cannot hold loses digits. `verbatim` copies every byte.
+- `indent` breaks lines and indents each level by that many spaces. Embedded `Json`
+  is laid out with the rest. Without it the output is one line, which a protocol
+  that sends one message a line can count on, unless `json` is `verbatim`.
+- `validate` checks constraints and validators first.
 
 ```cpp
 struct Payload {
@@ -1297,40 +1298,30 @@ Payload payload{
     .eps = 1e-7,
     .raw = {.text = R"({ "z" : 1.50 , "a" : 1 })"},
 };
+using enum schemacpp::JsonSpelling;
 
-// Canonicalize the entire document (the default):
-auto canonical = schemacpp::encode(payload);
-// canonical->text:
+auto compact_text = schemacpp::encode(payload);
+// compact_text->text:
+//   {"eps":1E-7,"raw":{"z":1.50,"a":1}}
+
+auto canonical_text = schemacpp::encode(payload, {.json = canonical});
+// canonical_text->text:
 //   {"eps":1E-7,"raw":{"a":1,"z":1.5}}
 
-// Canonical typed fields while keeping embedded Json bytes verbatim:
-schemacpp::EncodeOptions verbatim_json{.json = schemacpp::JsonSpelling::verbatim};
-auto mixed = schemacpp::encode(payload, verbatim_json);
-// mixed->text:
+auto verbatim_text = schemacpp::encode(payload, {.json = verbatim});
+// verbatim_text->text:
 //   {"eps":1E-7,"raw":{ "z" : 1.50 , "a" : 1 }}
 
-// Shortest std::to_chars floats and verbatim embedded Json (same as encode_verbatim):
-auto verbatim = schemacpp::encode_verbatim(payload);
-// verbatim->text:
-//   {"eps":1e-07,"raw":{ "z" : 1.50 , "a" : 1 }}
+auto indented = schemacpp::encode(payload, {.json = canonical, .indent = 2});
 ```
 
-`EncodeOptions` carries `NumberSpelling numbers` (`canonical` or `shortest`,
-default `canonical`) and `JsonSpelling json` (`canonical` or `verbatim`,
-default `canonical`). Use `encode(value)` when you want the whole document in
-canonical form, and `encode(value, {.json = schemacpp::JsonSpelling::verbatim})`
-when you want canonical typed fields (including canonical floating-point
-spelling) without rewriting embedded `Json` payloads built by your program or
-decoded from input. `encode_verbatim(value)` is shorthand for
-`{.numbers = schemacpp::NumberSpelling::shortest, .json = schemacpp::JsonSpelling::verbatim}`:
-it formats typed floating-point values with `std::to_chars`'s shortest
-round-trip spelling and copies validated `Json` members byte for byte. Tool
-results are encoded this way. The copy includes line ends, so a protocol that sends
-one message a line needs `compact_json` over the finished text. It keeps the order.
+Equal values encode to equal bytes as long as they hold no `Json`. Two `Json`
+documents can be equal and still list their keys in another order, so ask for
+`canonical` where you compare, hash or sign the text.
 
-**Schemas in a larger document.** The default spelling undoes a schema's
-[property order](#schemas), because it sorts the keys of every `Json` it embeds.
-Write a request or a tool list that holds a schema verbatim:
+**Schemas in a larger document.** A request or a tool list that holds a schema needs
+nothing special. Its properties stay in [the order that a model answers
+in](#schemas):
 
 ```cpp
 struct ListedTool {
@@ -1342,24 +1333,20 @@ ListedTool listed{
     .name = "judge",
     .input_schema = {std::string{schemacpp::schema_v<Verdict>}},
 };
-auto sorted = schemacpp::encode(listed);         // lists answer first
-auto kept = schemacpp::encode_verbatim(listed);  // lists reasoning first
+auto request = schemacpp::encode(listed);  // lists reasoning first
 ```
 
-`encode(listed, {.json = schemacpp::JsonSpelling::verbatim})` keeps the order
-too. `encode_pretty`, `JsonView::to_json()` and
-[`canonicalize_json`](#decoding-and-errors) always sort, so do not pass a schema
-through them on its way to a model.
+`JsonSpelling::canonical`, `JsonView::to_json()` and
+[`canonicalize_json`](#decoding-and-errors) sort the properties, so do not pass a
+schema through them on its way to a model.
 
-To reuse an output buffer across calls, pass a `std::string&` to
-`encode_into(value, output, options)` or `encode_verbatim_into(value, output)`.
-Both append one value, return `Status`, and restore the buffer's prior contents
-on failure. Clear the buffer between calls to reuse capacity. Inputs that alias
-the output buffer are handled safely via temporary storage when needed.
+**Into a buffer.** `encode_into(value, output)` and `encode_into(value, output,
+options)` append to a `std::string&` and return `Status`. On failure the buffer is as
+it was. Clear it between calls to reuse its capacity. Inputs that alias the output
+buffer are handled safely via temporary storage when needed.
 
-Since v0.10.0, `encode`, `encode_into`, and `encode_checked` have overloads
-that accept `EncodeOptions`. When passing an encoder as a callback, use a
-typed function pointer to select the original signature:
+**As a callback.** `encode` and `encode_into` are overloaded, so a typed function
+pointer selects the one without options:
 
 ```cpp
 using Writer = schemacpp::Result<schemacpp::Json> (*)(const Reading&);
@@ -1604,7 +1591,7 @@ auto prefs = schemacpp::decode<Preferences>(text, {}, [](const schemacpp::Error&
 ```
 
 Like `ignore_unknown` and `DecodeOptions`, `default_on_error` does not change
-`encode`, `encode_verbatim`, `schema_v`, `input_schema_v`, or `fields_v`.
+`encode`, `schema_v`, `input_schema_v`, or `fields_v`.
 
 **Checking defaults at runtime.** Set `DecodeOptions{.validate_defaults = true}`
 (on `decode`, `bind`, `make_tool`, or `bind_handler`) to validate omitted and
@@ -1794,11 +1781,11 @@ schema-only keywords such as `pattern`. Encoding handles JSON representation
 checks such as undeclared enum values and invalid UTF-8. For a type without
 constraints, validators or adapters, the validation call compiles to nothing.
 
-**Checked encoding.** `encode_checked(value, options)` and
-`encode_verbatim_checked(value)` run `validate` before encoding, returning the
-validation error (with `issues` and `model_message`) if invalid or an encoding
-error if the value cannot be serialized. Ordinary `encode` and
-`encode_verbatim` skip validators.
+**Checked encoding.** `encode(value, {.validate = true})` runs `validate` before
+encoding, returning the validation error (with `issues` and `model_message`) if
+invalid or an encoding error if the value cannot be serialized. It is not the
+default, because a value that decodes need not pass: decoding does not check the
+initializers of absent members. The results of tools are always checked.
 
 ## Partial updates
 
@@ -1924,9 +1911,8 @@ Each `BoundTool` has a `name`, a `description`, an `input_schema`, an
 `output_schema`, and an `invoke` handler. Two optional function annotations
 give the host a display `title` and a `deprecated` flag for its catalog.
 They default to an empty string and `false`. They leave the tool name,
-schemas and invocation unchanged. To send the schemas on in a struct of your
-own, write it with `encode_verbatim`: plain `encode` would sort their properties
-([Schemas in a larger document](#encoding)).
+schemas and invocation unchanged. To send the schemas on, put them in a struct of
+your own and `encode` it ([Schemas in a larger document](#encoding)).
 
 ```cpp
 [[= schemacpp::tool{"Read a record"}, = schemacpp::title{"Legacy lookup"},
@@ -2088,7 +2074,8 @@ auto reply = store.invoke(args);
 
 **Return values.** A tool can return any supported type, a `Result` of one,
 `void`, or `Status`. `void` and a successful `Status` return `{}`. A returned
-`Json`, alone or as a member, is checked and then sent as the tool wrote it. To
+`Json`, alone or as a member, is checked, and keeps its spelling but for the
+whitespace between tokens, so every result is one line. To
 refuse a call with a message for the model, return
 `fail("...")`, as a validator does. For code that needs the `Error` itself,
 `tool_error()` builds it: it is `rejection()` under the name a tool uses.
@@ -2499,11 +2486,10 @@ result, see [For library authors](#for-library-authors).
   The empty string selects the root, `/` selects an empty key, and `/a~1b/~0/0`
   selects the first element under keys `a/b` and `~`. Malformed pointers,
   missing values and array indexes like `01` or `-` return `std::nullopt`.
-- `view->to_pretty_json()` and `encode_pretty(value)` add line breaks and two
-  spaces per level to canonical output. Pass an indentation width such as
-  `view->to_pretty_json(4)` or `encode_pretty(value, 4)` to change the spacing.
-  Zero keeps the line breaks. Keys, numbers and string escapes have the same
-  spelling as in `to_json()` and `encode()`.
+- `view->to_pretty_json()` adds line breaks and two spaces per level to what
+  `to_json()` returns. Pass another width, such as `view->to_pretty_json(4)`, to
+  change the spacing. Zero keeps the line breaks. For a value of your own, use
+  [`EncodeOptions::indent`](#encoding).
 - `compact_json(text)` returns `text` without the whitespace between its
   tokens, keeping key order, duplicate members, string escapes, and number
   spellings as written, or `std::nullopt` when `text` is not exactly one JSON
@@ -2774,8 +2760,8 @@ apart from the supplier's. A function that returns an lvalue reference gives a
 **Encoding a completed call.** A custom executor can use
 `encode_tool_result(value)` on a returned value, `Result<T>` or `Status`.
 For a successful `void` call, use `encode_tool_result()`. The result is a
-`Result<Json>` with the same validation, verbatim JSON handling and failure
-stages as a bound tool. Acknowledgments are `{}`. Keep argument and supplier
+`Result<Json>` with the same validation, encoding and failure stages as a bound
+tool. Acknowledgments are `{}`. Keep argument and supplier
 failures separate. With `try_apply`, check the outer result first.
 
 ```cpp
@@ -2800,3 +2786,27 @@ template for (constexpr auto function : std::define_static_array(
 // remaining 2
 // snooze 0
 ```
+
+## Upgrading from 0.11
+
+Go through the first table by hand: that code still compiles. The compiler finds
+everything in the second.
+
+**Still compiles, behaves differently**
+
+| Before | Now | To keep the old behavior |
+|---|---|---|
+| `encode(value)` sorted the keys of embedded `Json` and respelled its numbers and strings | It drops the whitespace and changes nothing else | `encode(value, {.json = schemacpp::JsonSpelling::canonical})`, also for `encode_into`. Needed only where text is compared, hashed or signed |
+| A tool's result had `Json` byte for byte, and numbers such as `1e+05` and `1e-07` | `Json` without its whitespace, and `100000` and `1E-7`, as `encode` writes them | None. The values are the same |
+
+**No longer compiles**
+
+| Before | Now |
+|---|---|
+| `encode_verbatim(value)` | `encode(value)`, or `encode(value, {.json = schemacpp::JsonSpelling::verbatim})` where the whitespace of `Json` matters. Numbers are spelled as `encode` spells them |
+| `encode_verbatim_into(value, out)` | `encode_into(value, out)`, with the same option |
+| `encode_pretty(value)`, `encode_pretty(value, 4)` | `encode(value, {.indent = 2})`, `encode(value, {.indent = 4})`. Add `.json = schemacpp::JsonSpelling::canonical` to sort embedded `Json` as before |
+| `encode_checked(value)` | `encode(value, {.validate = true})` |
+| `encode_checked(value, options)` | `encode(value, options)` with `options.validate = true` |
+| `encode_verbatim_checked(value)` | `encode(value, {.validate = true})`, with `.json` as above |
+| `EncodeOptions::numbers`, `NumberSpelling` | Remove them. There is one spelling, the former `canonical` |

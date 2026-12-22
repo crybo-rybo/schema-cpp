@@ -115,8 +115,7 @@ const auto* search = registry->find("search_docs");
 //    "properties":{"query":{"description":"Search query","type":"string"},
 //                  "limit":{"maximum":50,"minimum":1,"type":"integer"}},
 //    "required":["query"],"type":"object"}
-// To embed a schema in a struct of your own, write it with encode_verbatim:
-// plain encode would sort its properties.
+// To send it on, put it in a struct of your own and encode that.
 
 // Dispatch by name: decodes & validates arguments, calls the function, encodes the result.
 const char* valid_args = R"({"query": "reflection"})";
@@ -153,11 +152,10 @@ auto err = registry->invoke("search_docs", invalid_args);
   (`validate_defaults`), require explicit keys even for defaulted members
   (`require_all_members`), or store embedded `Json` in canonical form
   (`canonicalize_json`).
-- **Encoding:** Pass [`EncodeOptions`](docs/guide.md#encoding) to `encode`,
-  `encode_into`, or `encode_checked` for canonical floating-point numbers while
-  optionally preserving embedded `Json` byte for byte; use `encode_pretty` for
-  indented output or `encode_verbatim` for shortest round-trip numbers and
-  verbatim payloads.
+- **Encoding:** `encode` and `encode_into` write sorted keys on one line, and keep
+  the order of a schema or other `Json` that a value holds. Pass
+  [`EncodeOptions`](docs/guide.md#encoding) to write embedded `Json` canonically or
+  byte for byte, to indent the output, or to validate the value first.
 
 ### Compile-time JSON Schema
 - `schema_v<T>` and `input_schema_v<Args>` as `constexpr std::string_view`,
