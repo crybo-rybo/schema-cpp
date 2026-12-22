@@ -19,7 +19,7 @@ enum class IssueKind : std::uint8_t {
   invalid_json,
   wrong_type,
   out_of_range,
-  /// Required member is absent (or a defaulted argument skipped before a later one).
+  /// Required member is absent.
   missing_member,
   unknown_member,
   unknown_enumerator,

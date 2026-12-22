@@ -232,10 +232,7 @@ namespace compact_schema::catalog {
 
 [[= schemacpp::tool{"Set the main contact"}]] inline schemacpp::Result<Contacts>
     update([[= schemacpp::description{"Main contact"}]] Person first, Person second,
-           Badge badge, bool use_badge = true, bool reverse = false) {
-  if (reverse) {
-    std::swap(first, second);
-  }
+           Badge badge, bool use_badge = true) {
   if (use_badge) {
     first.age = badge.age;
   }
@@ -261,8 +258,8 @@ TEST_CASE("compact tool schemas are self-contained and preserve parameter facts"
   CHECK(described[0].input_schema.contains("Main contact"));
   CHECK(described[1].input_schema.contains("Guest"));
   CHECK_FALSE(described[0].input_schema.contains(R"("badge")"));
-  CHECK(described[0].input_schema.contains(
-      R"("dependentRequired":{"reverse":["use_badge"]})"));
+  // The argument with a default is not among them.
+  CHECK(described[0].input_schema.contains(R"("required":["first","second"])"));
 
   const auto tools = schemacpp::bind<^^catalog, compact, Session>();
   REQUIRE(tools.size() == described.size());
@@ -288,7 +285,7 @@ TEST_CASE("compact tool schemas are self-contained and preserve parameter facts"
         R"({"first":{"age":41,"name":"Ana"},"second":{"age":18,"name":"Bea"}})");
   for (const auto invalid :
        {R"({"first":{"name":""},"second":{"name":"Bea"}})",
-        R"({"first":{"name":"Ana"},"second":{"name":"Bea"},"reverse":true})"}) {
+        R"({"first":{"name":"Ana"},"second":{"name":"Bea"},"use_badge":null})"}) {
     const auto failed = tools[0].invoke(session, invalid);
     const auto expected = plain[0].invoke(session, invalid);
     REQUIRE_FALSE(failed);

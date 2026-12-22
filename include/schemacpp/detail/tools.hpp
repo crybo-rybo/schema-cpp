@@ -697,6 +697,32 @@ member_annotation_problem(const annotation_set& annotations) {
   return {};
 }
 
+// What a default argument cannot be combined with.
+consteval std::string
+default_argument_problem(const std::vector<std::meta::info>& parameters,
+                         const std::size_t index, const annotation_set& annotations) {
+  if (!std::meta::has_default_argument(parameters[index])) {
+    return {};
+  }
+  if (annotations.has<^^default_on_error_t>()) {
+    return "carries schemacpp::default_on_error and has a default argument, which no "
+           "failed value can fall back to; take a struct whose members have "
+           "initializers, or a schemacpp::skip_null std::optional parameter without a "
+           "default argument";
+  }
+  if (annotations.has<^^skip_null_t>()) {
+    return "carries schemacpp::skip_null and has a default argument; each says what an "
+           "argument left out is, so keep the default argument alone";
+  }
+  // A schema has no plain words for a member that needs the one before it.
+  if (index != 0 && std::meta::has_default_argument(parameters[index - 1])) {
+    return "is the second with a default argument, and a call cannot give it without "
+           "the first; take a struct whose members have initializers, or make both "
+           "schemacpp::skip_null std::optional parameters without default arguments";
+  }
+  return {};
+}
+
 consteval std::string arguments_problem(const std::meta::info function,
                                         const std::meta::info context) {
   const auto values = value_parameters_of(function, context);
@@ -719,23 +745,13 @@ consteval std::string arguments_problem(const std::meta::info function,
     if (const auto reason = member_annotation_problem(annotations); !reason.empty()) {
       return "has " + label + ": " + reason;
     }
-    if (annotations.has<^^default_on_error_t>() &&
-        std::meta::has_default_argument(values[index])) {
-      return "has " + label +
-             ": carries schemacpp::default_on_error and has a default argument; "
-             "a default argument cannot be used independently of later arguments, "
-             "so use an argument struct or a schemacpp::skip_null std::optional "
-             "parameter";
+    if (const auto reason = default_argument_problem(values, index, annotations);
+        !reason.empty()) {
+      return "has " + label + ": " + reason;
     }
     const auto reason = parameter_value_problem(annotations);
     if (!reason.empty()) {
       return "has " + label + ": " + reason + unsupplied_note(values[index], context);
-    }
-    if (std::meta::has_default_argument(values[index]) &&
-        annotations.has<^^skip_null_t>()) {
-      return "has " + label +
-             ": carries schemacpp::skip_null and has a default argument; each says "
-             "what an argument left out is, so keep the default argument alone";
     }
   }
   if (auto reason = parameter_keys_problem(values, positions); !reason.empty()) {

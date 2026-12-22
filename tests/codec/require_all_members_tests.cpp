@@ -235,7 +235,7 @@ template <typename T>
 namespace strict_tools {
 namespace sc = schemacpp;
 
-[[= sc::tool{"Join"}]] inline std::string join(std::string a, std::string b = "b",
+[[= sc::tool{"Join"}]] inline std::string join(std::string a, std::string b,
                                                std::string c = "c") {
   return a + b + c;
 }
@@ -455,15 +455,14 @@ TEST_CASE(
   const auto rj = sc::bind<^^strict_tools::join>();
   CHECK(sj[0].input_schema.text == rj[0].input_schema.text);
 
-  const auto skip_txt = sj[0].invoke(R"({"a":"1","c":"3"})");
+  const auto skip_txt = sj[0].invoke(R"({"a":"1","b":"2"})");
   REQUIRE_FALSE(skip_txt);
   CHECK(skip_txt.error().stage == sc::ErrorStage::arguments);
-  CHECK(issue_lines(skip_txt.error()) == missing_at({"$.b"}));
+  CHECK(issue_lines(skip_txt.error()) == missing_at({"$.c"}));
   CHECK(
-      issue_lines(sj[0].invoke(*sc::JsonView::parse(R"({"a":"1","c":"3"})")).error()) ==
-      missing_at({"$.b"}));
-  CHECK(issue_lines(rj[0].invoke(R"({"a":"1","c":"3"})").error()) ==
-        Lines{"missing_member $.b is required when \"c\" is given"});
+      issue_lines(sj[0].invoke(*sc::JsonView::parse(R"({"a":"1","b":"2"})")).error()) ==
+      missing_at({"$.c"}));
+  CHECK(rj[0].invoke(R"({"a":"1","b":"2"})")->text == R"("12c")");
   CHECK(issue_lines(sj[0].invoke(R"({"a":"1"})").error()) ==
         missing_at({"$.b", "$.c"}));
   CHECK(sj[0].invoke(R"({"a":"1","b":"2","c":"3"})")->text == R"("123")");

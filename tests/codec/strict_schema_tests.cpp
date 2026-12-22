@@ -147,7 +147,7 @@ struct Annotated {
 namespace tools {
 [[= tool{"Search the index"}]] std::string search(
     [[ = description{"What to look for"}, = length{.max = 5} ]] std::string query,
-    const Region region, std::optional<int> limit = 10,
+    const Region region, [[= skip_null]] std::optional<int> limit,
     std::optional<bool> exact = std::nullopt) {
   return query + "/" + std::string{schemacpp::enumerator_name(region)} + "/" +
          (limit ? std::to_string(*limit) : "any") + (exact.value_or(false) ? "!" : "");

@@ -181,12 +181,6 @@ decltype(auto) call_on_object([[maybe_unused]] Object* object, Values&&... value
   }
 }
 
-consteval std::size_t required_argument_count(const std::meta::info arguments) {
-  const auto members = data_members_of(plain_type(arguments));
-  return static_cast<std::size_t>(std::ranges::find_if(members, is_defaulted_argument) -
-                                  members.begin());
-}
-
 template <std::meta::info Member, typename Args>
 [[nodiscard]] constexpr auto& held_argument(Args& arguments) noexcept {
   if constexpr (is_defaulted_argument(Member)) {
@@ -227,19 +221,19 @@ decltype(auto) call_with_leading(Object* object, [[maybe_unused]] Args& argument
   }(std::make_index_sequence<passed_parameter_count(Function, ^^Context, Count)>{});
 }
 
-// Stops at the first missing defaulted argument; later ones are rejected on decode.
-template <std::meta::info Function, typename Context, std::size_t Count,
-          typename Object, typename Args, typename... Supplied>
+// Leaves out the last argument if the input did. No other can have a default.
+template <std::meta::info Function, typename Context, typename Object, typename Args,
+          typename... Supplied>
 decltype(auto) call_with_given(Object* object, Args& arguments,
                                Supplied&&... supplied) {
   static constexpr auto members = declared_members_v<Args>;
-  if constexpr (Count < members.size()) {
-    if (arguments.[:members[Count]:].has_value()) {
-      return call_with_given<Function, Context, Count + 1>(
+  if constexpr (is_defaulted_argument(members.back())) {
+    if (!arguments.[:members.back():].has_value()) {
+      return call_with_leading<Function, Context, members.size() - 1>(
           object, arguments, std::forward<Supplied>(supplied)...);
     }
   }
-  return call_with_leading<Function, Context, Count>(
+  return call_with_leading<Function, Context, members.size()>(
       object, arguments, std::forward<Supplied>(supplied)...);
 }
 
@@ -254,8 +248,8 @@ decltype(auto) apply_function(Object* object, Args& arguments, Supplied&&... sup
     return call_with_leading<Function, Context, 1>(object, arguments,
                                                    std::forward<Supplied>(supplied)...);
   } else {
-    return call_with_given<Function, Context, required_argument_count(^^Args)>(
-        object, arguments, std::forward<Supplied>(supplied)...);
+    return call_with_given<Function, Context>(object, arguments,
+                                              std::forward<Supplied>(supplied)...);
   }
 }
 

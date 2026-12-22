@@ -360,31 +360,6 @@ consteval void append_object_keys(std::vector<char>& output, const schema_node n
   }
 }
 
-// Each defaulted argument depends on its predecessor, transitively.
-consteval void
-append_argument_dependencies(schema_keywords& keywords,
-                             const std::span<const field_layout> fields) {
-  std::vector<const field_layout*> defaults{};
-  for (const auto& field : fields) {
-    if (field.depth == 0 && field.omit_null && is_defaulted_argument(field.member)) {
-      defaults.push_back(&field);
-    }
-  }
-  if (defaults.size() < 2) {
-    return;
-  }
-  keywords.push_back(
-      written_keyword("dependentRequired", [&](std::vector<char>& output) {
-        schema_keywords dependencies{};
-        for (std::size_t i = 1; i < defaults.size(); ++i) {
-          dependencies.push_back(
-              {.key = owned_text(defaults[i]->key_view()),
-               .value = "[" + string_value(defaults[i - 1]->key_view()) + "]"});
-        }
-        append_schema_object(output, std::move(dependencies));
-      }));
-}
-
 // extract() needs a structural type. A pointer and size let a reflected node
 // reuse the codec's cached layouts.
 struct field_span {
@@ -445,9 +420,6 @@ consteval void append_object_schema(std::vector<char>& output, const schema_node
     append_type_keywords(keywords, node.type);
   }
   const auto fields = schema_fields_of(node.type);
-  if (!references.strict) {
-    append_argument_dependencies(keywords, fields);
-  }
   if (const auto member = extra_field_of(node.type).member;
       member != std::meta::info{}) {
     keywords.push_back(
