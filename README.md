@@ -237,10 +237,13 @@ target_link_libraries(my_app PRIVATE schema-cpp::schema-cpp)
 ```
 
 Existing projects can keep using `find_package(schemacpp 0.11 CONFIG REQUIRED)`
-and the original targets. The C++ namespace and include paths remain
-`schemacpp` and `<schemacpp/...>`.
+and the original targets, which stay through 1.x. The C++ namespace and include paths
+remain `schemacpp` and `<schemacpp/...>`.
 
 schema-cpp is pre-1.0, so minor releases may change the API.
+
+**Upgrading from v0.11.0 to `main`.** The encoding functions and parts of the tools
+changed. The guide lists [every break with its replacement](docs/guide.md#upgrading-from-011).
 
 **Upgrading from v0.10.x.** The installed package requires a matching minor
 version. Update your CMake version request to `0.11` and rebuild consumers
