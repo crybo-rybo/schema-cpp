@@ -8,8 +8,7 @@
 #   scripts/check.sh --all   the same, then the release, asan, and tsan tests
 #
 # CI also fuzzes the JSON core (scripts/fuzz.sh --check), installs the package, and
-# builds two consumers of it, one of them apps/docs-server with its tests; see
-# .github/workflows/ci.yml.
+# builds a consumer of it and examples/mcp-server; see .github/workflows/ci.yml.
 
 set -euo pipefail
 

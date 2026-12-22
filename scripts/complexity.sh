@@ -27,7 +27,7 @@ lizard=("${TOOL[@]}")
 readonly max_ccn=15
 readonly max_lines=80
 readonly max_parameters=6
-readonly sources=(include src apps examples tests)
+readonly sources=(include src examples tests)
 
 case "${1:-}" in
   "")

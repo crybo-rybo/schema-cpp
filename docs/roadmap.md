@@ -125,10 +125,12 @@ strict tool input may come from Claude in any order.
 
 ### 4. Build something real on it: done
 
-[`apps/docs-server`](../apps/docs-server/README.md) is an MCP server over stdio that
-lets a model search and read a folder of Markdown files. It is a project of its own
-that uses only the public headers, and the official Python client has run against it in
-MCP 2025-11-25 and 2026-07-28. What was decided:
+This was an MCP server over stdio that let a model search and read a folder of Markdown
+files, a project of its own that used only the public headers. After step 5 it was cut
+down to [`examples/mcp-server`](../examples/mcp-server/README.md): the protocol, which is
+what tests the library, stayed, and a small notebook took the place of the documents. The
+official Python client runs against it in MCP 2025-11-25 and 2026-07-28. What was
+decided:
 
 - **Scalars are not wrapped, by the library or by the host.** MCP 2026-07-28 takes any
   JSON value as a structured result. For 2025-11-25, which wants an object, the server
@@ -140,13 +142,11 @@ MCP 2025-11-25 and 2026-07-28. What was decided:
 - **Refusing default arguments in strict mode is the right rule.** Every first draft of a
   tool had one and was refused, and the form that the message asks for, a struct with
   initializers, was better in the standard schema too. See the first item below.
+- **An application does not belong in this repository**, an example does. More than half
+  of the server read and searched Markdown, which taught nothing about the library.
 - **CI builds the server and runs its tests** in the `package` job, as a second consumer.
   The run with the official client stays a script to start by hand, because it needs a
   network and nearly 30 packages. Run it after a change to encoding or to tools.
-
-The server has 376 lines of protocol, 285 of tools and 274 that read Markdown, without
-comments and blank lines. Its `tools/list` is 3.9 KB. A first build takes 10 seconds on
-four cores.
 
 **What got in the way**, the most useful to fix first. Step 5 took up all of it, and only
 item 7 is still open.
@@ -213,15 +213,13 @@ decided:
 
 ## Next
 
-What is left. The first comes next. The others wait for a project that needs them.
+What is left. Both wait for a project that needs them.
 
-1. **Trim `apps/docs-server` to a small MCP example.** The protocol code and the shapes of
-   the tool declarations stay, the reading and searching of Markdown go.
-2. **Send a strict schema to a provider.** None has been sent yet. The first project that
+1. **Send a strict schema to a provider.** None has been sent yet. The first project that
    uses strict mode should begin with one tool and one structured output with everything a
    strict schema may contain, such as a `pattern`, each `format`, a `title`, an `anyOf` and
    an empty argument object.
-3. **"May be left out, but not null"**, item 7 above. Each optional argument publishes an
+2. **"May be left out, but not null"**, item 7 above. Each optional argument publishes an
    `anyOf` with a null that no caller needs, and `"id":null` looks like an absent `id`. It
    would need a rule of its own in the schema, the decoder and strict mode.
 
