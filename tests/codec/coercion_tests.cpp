@@ -687,7 +687,7 @@ TEST_CASE("an issue inside a coerced structure keeps the outer path") {
               "missing_member $.work.city is a required member",
               "wrong_type $.scores[1] must be an integer",
               "wrong_type $.scores[2] must be an integer",
-              "wrong_size $.flags must be an array of the declared fixed size",
+              "wrong_size $.flags must be an array of exactly 2 items",
               "unknown_tag $.shape.type must be one of: circle, square",
               "missing_member $.others[1].city is a required member",
               "failed_check $.span must not end before it starts",
@@ -717,7 +717,7 @@ TEST_CASE("a string that does not hold the structure is a value of the wrong typ
     CHECK(rejection<std::vector<std::int32_t>>(quoted(text), both) ==
           Lines{"wrong_type $ must be an array"});
     CHECK((rejection<std::array<std::int32_t, 2>>(quoted(text), both)) ==
-          Lines{"wrong_type $ must be an array of the declared fixed size"});
+          Lines{"wrong_type $ must be an array of exactly 2 items"});
   }
 
   // A number, a boolean, and a null are as wrong as they were.

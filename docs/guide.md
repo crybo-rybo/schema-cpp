@@ -11,6 +11,7 @@ Examples below use qualified names so each snippet stands on its own.
 - [Adapting a domain type](#adapting-a-domain-type)
 - [Annotations](#annotations)
 - [Schemas](#schemas)
+- [Strict schemas](#strict-schemas)
 - [Encoding](#encoding)
 - [Decoding and errors](#decoding-and-errors)
 - [Constraints and validators](#constraints-and-validators)
@@ -827,9 +828,10 @@ schemacpp::schema_v<Reading>
 //  "required":["degrees","label"],"type":"object"}
 ```
 
-(The real string has no whitespace.) The schemas use a portable subset of JSON
-Schema that model APIs accept: objects are closed, optionals and variants use
-`anyOf`, and an integer's schema states only the bounds its `range` sets, plus
+(The real string has no whitespace.) The strict modes of model providers take only
+part of JSON Schema, and refuse this one; [strict schemas](#strict-schemas) are for
+them. Objects are closed, optionals and variants use `anyOf`, and an integer's
+schema states only the bounds its `range` sets, plus
 `"minimum":0` for an unsigned type. The type's own bounds are left out: they
 tell a model nothing about the field, and a 64-bit bound is not exactly a
 double, which is how JavaScript reads JSON numbers. Decoding still rejects a
@@ -1120,6 +1122,145 @@ schemacpp::schema_v<std::vector<schemacpp::Json>>   // {"items":{},"type":"array
 `input_schema_v<Args>` is the schema of a tool's argument object. It is the
 same as `schema_v<Args>`, but `Args` must be an aggregate. A map cannot be the
 argument object, but it can be a member of one.
+
+## Strict schemas
+
+Claude and OpenAI can hold a model to a schema while it writes: Claude in
+structured outputs and strict tool use, OpenAI in structured outputs and strict
+function calling. Those modes take only part of JSON Schema and return an error for
+the rest. `SchemaMode::strict` is one form that both take. Use it for those modes
+alone: the standard form says more, to a model or to any other reader.
+
+```cpp
+using schemacpp::SchemaMode;
+
+struct Search {
+  [[= schemacpp::description{"What to look for"}]]
+  std::string query;
+
+  [[= schemacpp::range{.min = 1, .max = 50}]]
+  int limit{10};
+
+  [[= schemacpp::length{.max = 2}]]
+  std::optional<std::string> language;
+};
+
+schemacpp::schema_v<Search>
+// {"additionalProperties":false,
+//  "properties":{"query":{"description":"What to look for","type":"string"},
+//                "limit":{"default":10,"maximum":50,"minimum":1,"type":"integer"},
+//                "language":{"anyOf":[{"maxLength":2,"type":"string"},{"type":"null"}]}},
+//  "required":["query","language"],"type":"object"}
+
+schemacpp::schema_v<Search, SchemaMode::strict>
+// {"additionalProperties":false,
+//  "properties":{"query":{"description":"What to look for","type":"string"},
+//                "limit":{"description":"Must be at least 1. Must be at most 50. Default: 10.",
+//                         "type":"integer"},
+//                "language":{"anyOf":[{"description":"Must have at most 2 characters.",
+//                                      "maxLength":2,"type":"string"},{"type":"null"}]}},
+//  "required":["query","limit","language"],"type":"object"}
+```
+
+It works wherever a mode is taken: `schema_v`, `input_schema_v`, `make_tool`,
+`bind` and `describe`. A strict tool's `output_schema` is the standard one, because
+your program writes the result.
+
+The provider does not enforce what a description says, so `decode` still has to
+check the answer. It refuses a document that keeps to a strict schema only for a
+rule that the schema or a description states, in the same words, apart from what no
+schema of either form states:
+
+- a number that a 32-bit or 64-bit integer or a `float` cannot hold. The limits of a
+  16-bit integer are in its description;
+- your own checks: a `check`, a `validator`, a `normalize` or an adapter. Describe
+  what they ask for.
+
+| Declared | In a strict schema |
+|---|---|
+| any member | in `required`. An optional one still accepts `null`, also under `skip_null` |
+| an initializer | `Default: 10.` in the description. The model supplies the member, and is told what to fall back on |
+| `range`, `multiple_of`, `items`, an unsigned type, a set, a `std::array`, bytes | the rule in the description, as `decode` words it. `minItems` stays, as 0 or 1 |
+| `length` | the keywords and the rule in the description, because Claude accepts the keywords without enforcing them |
+| `pattern` | the keyword if it uses only what Claude documents: classes, groups, `*`, `+`, `?` and `{n,m}` with counts under 100. Otherwise `Pattern: "a\|b".` |
+| `format` | on a string, the keyword for `date-time`, `time`, `date`, `duration`, `email`, `hostname`, `ipv4`, `ipv6` and `uuid`. Otherwise `Format: "uri".` |
+| `deprecated`, `keyword`, `keyword_string` | `Deprecated: true.` and the like in the description |
+| titled enumerators | a plain `enum`, and `"eu" means "Europe"` in the description |
+| a `literal` | an `enum` of one value |
+| a recursive type, a map, an `extra` member, `Json`, a tuple or pair, a `patch_t`, a root that is not an object, more than 10 nested objects | does not compile |
+| a parameter with a default argument | does not compile |
+
+A type that has no strict schema fails to compile, with the member and what to use
+instead:
+
+```text
+Index has no strict schema: Index::pages: std::map<std::__cxx11::basic_string<char>,
+Page> is a map, and a strict schema names every key; use a std::vector of a struct
+that has a key and a value member
+```
+
+`strict_schema_diagnostic<T>()` in `<schemacpp/diagnostics.hpp>` returns that text,
+or an empty string.
+
+A strict schema has no `$ref`, so an object that is used in five places is written
+five times, as in the standard form. That multiplies with depth: ten levels that each
+use the next one twice are too much for the compiler.
+
+A default that the compiler cannot read is not in the description, for the
+[reasons that a schema leaves out a `default`](#schemas). Neither is the value of a
+default argument, which is why such a parameter is refused, even a `std::optional`:
+the model would write `null`, and never get the default. Take a struct, whose members
+can have initializers, or a `std::optional` parameter without a default.
+
+To send a strict schema, embed it with `encode_verbatim`, which
+[keeps the property order](#encoding):
+
+```cpp
+struct ClaudeTool {
+  std::string name;
+  std::string description;
+  schemacpp::Json input_schema;
+  bool strict{true};
+};
+struct OpenAITool {
+  schemacpp::literal<"function"> type;
+  std::string name;
+  std::string description;
+  schemacpp::Json parameters;
+  bool strict{true};
+};
+
+const schemacpp::Json schema{
+    std::string{schemacpp::input_schema_v<Search, SchemaMode::strict>}};
+auto claude = schemacpp::encode_verbatim(
+    ClaudeTool{.name = "search", .description = "Search the index", .input_schema = schema});
+auto openai = schemacpp::encode_verbatim(
+    OpenAITool{.type = {}, .name = "search", .description = "Search the index",
+               .parameters = schema});
+```
+
+For a structured output, the schema goes into the request here:
+
+| API | Place |
+|---|---|
+| Claude Messages | `output_config.format`: `{"type":"json_schema","schema":...}` |
+| OpenAI Responses | `text.format`: `{"type":"json_schema","name":...,"strict":true,"schema":...}` |
+| OpenAI Chat Completions | `response_format.json_schema`: `{"name":...,"strict":true,"schema":...}` |
+
+This follows what [Claude](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules)
+and [OpenAI](https://developers.openai.com/api/docs/guides/structured-outputs)
+documented on 2026-12-22. It has not been tried against either API, and the rules
+change. Where the documents are silent, a strict schema does without. Some limits
+are left to you, because they depend on the model or on the whole request:
+
+- Claude models up to 5.5 accept 20 strict tools and 16 parameters with an `anyOf`
+  in a request, counted over all its strict schemas. Every `std::optional` and
+  variant is one.
+- OpenAI accepts 5,000 properties and 1,000 enum values in a schema, and 120,000
+  characters of names and enum values.
+
+Claude also does not promise the capitals of an enum value. `decode` takes only the
+declared spelling, and its error lists the values, so the model can correct itself.
 
 ## Encoding
 
@@ -1841,6 +1982,8 @@ auto manual = schemacpp::make_tool<Trip, compact>(
 ```
 
 For a toolbox use `describe<Toolbox, compact>()` and `bind<compact>(box)`.
+`SchemaMode::strict` goes in the same places, for the
+[strict modes of model providers](#strict-schemas).
 Each input and each output is a separate document with its own local
 references. Suppliers, default arguments, validation and invocation work
 the same way in either mode.

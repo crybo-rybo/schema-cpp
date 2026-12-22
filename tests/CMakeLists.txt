@@ -170,6 +170,7 @@ add_executable(
   codec/schema_annotation_tests.cpp
   codec/schema_default_tests.cpp
   codec/schema_keyword_tests.cpp
+  codec/strict_schema_tests.cpp
   codec/tag_key_tests.cpp
   codec/transparent_tests.cpp
   codec/validate_tests.cpp

@@ -921,7 +921,8 @@ template <typename Type>
 
 // Interleave dynamic properties with the sorted fields and optional discriminator.
 // Even an omitted field reserves its name, so visit the boundary before skip_null.
-template <typename Type, bool Tagged, typename Write, typename Before>
+// `Complete` writes an empty skip_null member too, as null.
+template <typename Type, bool Tagged, bool Complete, typename Write, typename Before>
 constexpr bool append_named_entries(std::string& output, const Type& value, Write write,
                                     Before before) {
   output.push_back('{');
@@ -953,7 +954,7 @@ constexpr bool append_named_entries(std::string& output, const Type& value, Writ
     }
     const auto& owner = declaring_object<field.path, field.depth>(value);
     bool present = true;
-    if constexpr (field.omit_null) {
+    if constexpr (field.omit_null && !Complete) {
       present = owner.[:field.member:].has_value();
     }
     if (present && !emit(key, owner.[:field.member:])) {
@@ -967,7 +968,8 @@ constexpr bool append_named_entries(std::string& output, const Type& value, Writ
   return true;
 }
 
-template <typename Type, bool Tagged, typename Write, typename Reject>
+template <typename Type, bool Tagged, bool Complete = false, typename Write,
+          typename Reject>
 constexpr bool append_object_entries(std::string& output, const Type& value,
                                      Write write, Reject reject) {
   if constexpr (has_extra_v<Type>) {
@@ -996,10 +998,10 @@ constexpr bool append_object_entries(std::string& output, const Type& value,
       }
       return true;
     };
-    return append_named_entries<Type, Tagged>(output, value, write, flush);
+    return append_named_entries<Type, Tagged, Complete>(output, value, write, flush);
   } else {
-    return append_named_entries<Type, Tagged>(output, value, write,
-                                              [](auto, const auto&) { return true; });
+    return append_named_entries<Type, Tagged, Complete>(
+        output, value, write, [](auto, const auto&) { return true; });
   }
 }
 
@@ -1087,6 +1089,25 @@ consteval std::string owned_text(const std::string_view text) {
 
 consteval std::string display(const std::meta::info reflection) {
   return owned_text(std::meta::display_string_of(reflection));
+}
+
+// Qualified name without the function signature display_string_of adds.
+consteval std::string entity_name(const std::meta::info entity) {
+  const auto own = std::meta::has_identifier(entity)
+                       ? owned_text(std::meta::identifier_of(entity))
+                       : display(entity);
+  if (entity == ^^::) {
+    return own;
+  }
+  const auto parent = std::meta::parent_of(entity);
+  if (std::meta::is_type(parent)) {
+    return display(parent) + "::" + own;
+  }
+  if (std::meta::is_namespace(parent) && parent != (^^::) &&
+      std::meta::has_identifier(parent)) {
+    return entity_name(parent) + "::" + own;
+  }
+  return own;
 }
 
 consteval std::string_view static_string(const std::string& text) {

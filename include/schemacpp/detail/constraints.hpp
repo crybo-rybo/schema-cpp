@@ -483,16 +483,79 @@ struct schema_keyword {
   std::string value{};
 };
 
+consteval std::string counted(const std::string& count, const std::string_view noun) {
+  if (noun == "property" && count != "1") {
+    return count + " properties";
+  }
+  return count + " " + owned_text(noun) + (count == "1" ? "" : "s");
+}
+
+// What a keyword asks of a value, in the words that decoding refuses one with, or
+// empty. A strict schema says it in a description where it cannot use the keyword.
+consteval std::string keyword_rule(const std::string_view key,
+                                   const std::string& value) {
+  for (const auto& [number, words] :
+       {std::pair{"minimum", "must be at least "},
+        std::pair{"maximum", "must be at most "},
+        std::pair{"exclusiveMinimum", "must be greater than "},
+        std::pair{"exclusiveMaximum", "must be less than "},
+        std::pair{"multipleOf", "must be a multiple of "}}) {
+    if (key == number) {
+      return words + value;
+    }
+  }
+  for (const auto& [size, noun] :
+       {std::pair{"Length", "character"}, std::pair{"Items", "item"},
+        std::pair{"Properties", "property"}}) {
+    if (key == "min" + std::string{size}) {
+      return "must have at least " + counted(value, noun);
+    }
+    if (key == "max" + std::string{size}) {
+      return "must have at most " + counted(value, noun);
+    }
+  }
+  if (key == "contentEncoding" && value == R"("base64")") {
+    return "must be valid base64";
+  }
+  if (key == "uniqueItems" && value == "true") {
+    return "must have no duplicate items";
+  }
+  return {};
+}
+
+consteval std::string fixed_size_rule(const std::size_t count) {
+  return "must be an array of exactly " + counted(decimal(count), "item");
+}
+
+// The limit that an integer type sets, as the keyword that would state it.
+consteval schema_keyword type_limit(const std::meta::info type, const bool lower) {
+  const auto numeric = numeric_type_of(type);
+  return {.key = lower ? "minimum" : "maximum",
+          .value = bound_text(integer_bound(lower, lower ? numeric.lowest_magnitude
+                                                         : numeric.maximum))};
+}
+
+consteval schema_keyword end_keyword(const range_end& end, const std::meta::info type,
+                                     const bool lower) {
+  return {.key = lower ? (end.exclusive ? "exclusiveMinimum" : "minimum")
+                       : (end.exclusive ? "exclusiveMaximum" : "maximum"),
+          .value = bound_text(normalized(end.value, type))};
+}
+
 consteval void append_range_keywords(std::vector<schema_keyword>& keywords,
                                      const range& bounds, const std::meta::info type) {
   if (const auto lower = lower_end(bounds)) {
-    keywords.push_back({.key = lower->exclusive ? "exclusiveMinimum" : "minimum",
-                        .value = bound_text(normalized(lower->value, type))});
+    keywords.push_back(end_keyword(*lower, type, true));
   }
   if (const auto upper = upper_end(bounds)) {
-    keywords.push_back({.key = upper->exclusive ? "exclusiveMaximum" : "maximum",
-                        .value = bound_text(normalized(upper->value, type))});
+    keywords.push_back(end_keyword(*upper, type, false));
   }
+}
+
+consteval std::string_view size_noun(const std::meta::info annotation) {
+  return annotation_matches(annotation, ^^length)       ? "Length"
+         : annotation_matches(annotation, ^^properties) ? "Properties"
+                                                        : "Items";
 }
 
 consteval void append_size_keywords(std::vector<schema_keyword>& keywords,
@@ -524,10 +587,7 @@ consteval void append_keywords_of(std::vector<schema_keyword>& keywords,
     if (sequence_kind_of(type) == sequence_kind::bounded) {
       max = std::min(max, sequence_extent(type));
     }
-    const auto suffix = annotation_matches(annotation, ^^length)       ? "Length"
-                        : annotation_matches(annotation, ^^properties) ? "Properties"
-                                                                       : "Items";
-    append_size_keywords(keywords, suffix, min, max);
+    append_size_keywords(keywords, size_noun(annotation), min, max);
   }
 }
 
@@ -570,16 +630,13 @@ consteval checked_end checked_end_of(const std::optional<range_end>& end,
   if (!end) {
     return {};
   }
-  const auto value = normalized(end->value, type);
-  const auto words =
-      lower ? (end->exclusive ? "must be greater than " : "must be at least ")
-            : (end->exclusive ? "must be less than " : "must be at most ");
-  const auto reason = words + bound_text(value);
+  const auto keyword = end_keyword(*end, type, lower);
+  const auto reason = keyword_rule(keyword.key, keyword.value);
   return checked_end{
       .present = true,
       .lower = lower,
       .exclusive = end->exclusive,
-      .value = value,
+      .value = normalized(end->value, type),
       .reason = static_string(reason),
       .rounded_reason = numeric_type_of(type).floating
                             ? static_string(rounded_reason(reason, type))
@@ -607,7 +664,7 @@ consteval checked_multiple checked_multiple_of(const std::meta::info annotation,
                                                const std::meta::info type) {
   const auto value =
       normalized(std::meta::extract<multiple_of>(annotation).value, type);
-  const auto reason = "must be a multiple of " + bound_text(value);
+  const auto reason = keyword_rule("multipleOf", bound_text(value));
   checked_multiple multiple{.value = value, .reason = static_string(reason)};
   if (value.form == bound_form::floating) {
     auto binary = binary_value_of(value.floating);
@@ -628,22 +685,13 @@ struct checked_size {
   std::string_view max_reason{};
 };
 
-consteval std::string counted(const std::size_t count, const std::string_view noun) {
-  if (noun == "property" && count != 1) {
-    return decimal(count) + " properties";
-  }
-  return decimal(count) + " " + owned_text(noun) + (count == 1U ? "" : "s");
-}
-
 consteval checked_size checked_size_of(const std::meta::info annotation) {
   const auto [min, max] = size_limits(annotation);
-  const auto noun = annotation_matches(annotation, ^^length)       ? "character"
-                    : annotation_matches(annotation, ^^properties) ? "property"
-                                                                   : "item";
+  const auto noun = owned_text(size_noun(annotation));
   return {.min = min,
           .max = max,
-          .min_reason = static_string("must have at least " + counted(min, noun)),
-          .max_reason = static_string("must have at most " + counted(max, noun))};
+          .min_reason = static_string(keyword_rule("min" + noun, decimal(min))),
+          .max_reason = static_string(keyword_rule("max" + noun, decimal(max)))};
 }
 
 template <typename Number> consteval Number bound_value(const bound value) {

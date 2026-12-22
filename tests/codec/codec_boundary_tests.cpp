@@ -239,11 +239,11 @@ TEST_CASE("fixed arrays require their exact size before their elements") {
   CHECK(decoded<Fixed>("[1,2]") == Fixed{1, 2});
   for (const std::string_view text : {"[]", "[1]", "[1,2,3]", "{}", R"("12")"}) {
     INFO(text);
-    CHECK(rejection<Fixed>(text) == "$ must be an array of the declared fixed size");
+    CHECK(rejection<Fixed>(text) == "$ must be an array of exactly 2 items");
   }
   CHECK(rejection<Fixed>(R"([1,"2"])") == "$[1] must be an integer");
   CHECK(rejection<Reading>(R"({"fixed":[1]})") ==
-        "$.fixed must be an array of the declared fixed size");
+        "$.fixed must be an array of exactly 2 items");
 }
 
 TEST_CASE("encoding rejects a number that JSON cannot spell") {

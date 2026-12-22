@@ -163,6 +163,9 @@ auto err = registry->invoke("search_docs", invalid_args);
 - `schema_v<T>` and `input_schema_v<Args>` as `constexpr std::string_view`,
   including `$defs` / `$ref` for recursive types and optional
   `SchemaMode::compact` reference sharing.
+- `SchemaMode::strict` for the strict modes of both Claude and OpenAI. A rule that
+  they have no keyword for goes into a description, and a type that they cannot
+  describe does not compile. See [Strict schemas](docs/guide.md#strict-schemas).
 - `properties` and `required` follow declaration order, and a variant's tag comes
   first, because models generally write structured output in
   [that order](docs/guide.md#schemas).
