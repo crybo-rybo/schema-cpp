@@ -1326,7 +1326,8 @@ decoded from input. `encode_verbatim(value)` is shorthand for
 `{.numbers = schemacpp::NumberSpelling::shortest, .json = schemacpp::JsonSpelling::verbatim}`:
 it formats typed floating-point values with `std::to_chars`'s shortest
 round-trip spelling and copies validated `Json` members byte for byte. Tool
-results are encoded this way.
+results are encoded this way. The copy includes line ends, so a protocol that sends
+one message a line needs `compact_json` over the finished text. It keeps the order.
 
 **Schemas in a larger document.** The default spelling undoes a schema's
 [property order](#schemas), because it sorts the keys of every `Json` it embeds.

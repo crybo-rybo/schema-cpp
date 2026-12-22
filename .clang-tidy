@@ -1,7 +1,8 @@
 ---
-# clang-tidy for the C++23 code: the JSON core under src/json/ and the fuzz
-# harness (scripts/lint.sh). Whole families are enabled, and each exclusion
-# below says why it does not fit this code.
+# clang-tidy for the C++23 code: the JSON core under src/json/, the fuzz
+# harness, and the part of apps/docs-server that reads files (scripts/lint.sh).
+# Whole families are enabled, and each exclusion below says why it does not fit
+# this code.
 Checks: >
   -*,
   bugprone-*,
@@ -17,6 +18,7 @@ Checks: >
   -misc-no-recursion,
   -misc-non-private-member-variables-in-classes,
   -modernize-use-trailing-return-type,
+  -portability-avoid-pragma-once,
   -readability-identifier-length,
   -readability-magic-numbers,
   -readability-redundant-member-init
@@ -29,6 +31,7 @@ Checks: >
 # misc-non-private-member-variables-in-classes: small structs with a helper
 #   member function are aggregates, as intended.
 # modernize-use-trailing-return-type: a style this code does not use.
+# portability-avoid-pragma-once: every header here starts with it.
 # readability-identifier-length, readability-magic-numbers: the parser's
 #   byte values and bounds read best as the literals the RFCs give.
 # readability-redundant-member-init: explicit `{}` defaults keep partial
