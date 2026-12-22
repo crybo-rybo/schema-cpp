@@ -35,7 +35,7 @@ place to enjoy C++26. Three things follow:
    another function or overload.
 6. **Experiments live on branches** until they meet these rules.
 
-## Next, in order
+## Done: the five steps from v0.11.0
 
 ### 1. Publish properties in declaration order: done
 
@@ -49,10 +49,10 @@ write structured output in schema order. What was decided:
 - **A variant's tag comes first**, also under `default_tag`, where it is not
   required. The model picks the alternative before filling it in, and a model
   that has passed over an optional key may not go back to it.
-- **Nothing else moved.** Keywords, `$defs`, `dependentRequired` and the value of
-  a `default` are sorted as before.
-- **A host can still lose the order**, by embedding a schema with plain `encode`.
-  Step 5 has the decision.
+- **Nothing else moved.** Keywords, `$defs` and the value of a `default` are sorted as
+  before.
+- **A host could still lose the order**, by embedding a schema with plain `encode`,
+  until step 5.
 
 ### 2. Close the known test gaps: done
 
@@ -75,16 +75,16 @@ write structured output in schema order. What was decided:
 - **One mismatch turned up**, in how a `float` meets its bound, and is fixed. A `float`
   is checked as the number that `encode` writes for it, its shortest decimal, and a
   bound that is a `float` is published and compared as that number too. So
-  `range{.min = 0.1f}` publishes `"minimum":0.1`, and `encode_checked` cannot write a
-  value that `decode` refuses. The compiler works the decimal out, at about 35 ms for
-  each such bound. A `float` default can now be published as well.
+  `range{.min = 0.1f}` publishes `"minimum":0.1`, and an `encode` that validates cannot
+  write a value that `decode` refuses. The compiler works the decimal out, at about
+  35 ms for each such bound. A `float` default can now be published as well.
 
 ### 3. Strict schemas for model providers: done
 
 `SchemaMode::strict` writes a schema that the strict modes of both Claude and OpenAI
 take, by their documents of 2026-12-22. The [guide](guide.md#strict-schemas) lists
 what it keeps, says in a description and refuses. **It has not been sent to either
-API**, see step 4. What was decided:
+API**, see [Next](#next). What was decided:
 
 - **One form for both.** It takes the narrower rule each time. A second form for
   OpenAI alone would allow recursion and numeric bounds. A second one for Claude
@@ -142,86 +142,88 @@ MCP 2025-11-25 and 2026-07-28. What was decided:
   initializers, was better in the standard schema too. See the first item below.
 - **CI builds the server and runs its tests** in the `package` job, as a second consumer.
   The run with the official client stays a script to start by hand, because it needs a
-  network and nearly 30 packages. Run it before and after step 5.
-- **It is not an agent loop, so no strict schema has been sent to a provider yet.** The
-  first project that uses strict mode should begin with that: one tool and one structured
-  output with everything a strict schema may contain, such as a `pattern`, each `format`,
-  a `title`, an `anyOf` and an empty argument object.
+  network and nearly 30 packages. Run it after a change to encoding or to tools.
 
 The server has 376 lines of protocol, 285 of tools and 274 that read Markdown, without
 comments and blank lines. Its `tools/list` is 3.9 KB. A first build takes 10 seconds on
 four cores.
 
-**What got in the way**, the most useful to fix first. Those marked (5) change the
-public API or a published schema, so they belong in step 5.
+**What got in the way**, the most useful to fix first. Step 5 took up all of it, and only
+item 7 is still open.
 
-1. **Default arguments make a schema that nobody would write.** (5)
-   `read(document, section = "", from_line = 1, max_lines = 200)` publishes no default,
-   and `dependentRequired` tells a model that wants 20 lines to supply a section and a
-   first line as well. It compiles without a word, and only reading the schema showed
-   it. Consider refusing a second default argument in every mode, with the message that
-   strict mode has.
-2. **No spelling keeps the order of an embedded `Json` and drops its whitespace.** (5)
-   Every message goes through `encode_verbatim`, because plain `encode` would sort the
-   schemas. That also copies line ends, and in a protocol with one message a line, a tool
-   that returns indented `Json` breaks the connection. The server runs `compact_json`
-   over each finished message.
-3. **An absent `title` is an empty string, and an absent output schema is an optional.**
-   (5) So a host converts the first one. The obvious conditional expression, assigned to
-   an optional `string_view`, compiled without a warning and published ten NUL bytes. Make
-   `BoundTool::title` an optional.
-4. **An output schema does not promise a member that has an initializer.** (5) `encode`
-   writes it, but the schema leaves it out of `required` and gives it a default, while
-   GCC's `-Wmissing-field-initializers` pushes the same struct towards initializers. An
-   output schema could require every member that is always written.
-5. **After a call, the host works out again what the library knew.** (5) It looks the tool
-   up a second time to see its output schema, parses that schema to learn whether the
-   result is an object or a string, and decodes the string that was just encoded. A
-   result that says what kind of value it is would replace all three.
-6. **Exceptions pass through `invoke`.** (5) The guide, the example and now the server
-   have the same `try` block. Consider catching by default, with a stage of its own and
-   an empty `model_message`.
-7. **"May be left out, but not null" cannot be said.** A `std::optional` always takes
-   null. So `"id":null` looks like a JSON-RPC notification until the host searches the
-   message for the key, and each optional argument publishes an `anyOf` with a null that
-   no caller needs.
-8. **`invoke` takes no `JsonObject`.** (5) That is the natural type for the `arguments` of
-   a request. The server passes its `.text`.
-9. **The rule for failures is longer than it needs to be.** The guide names four stages to
-   check before a `model_message` goes out. Sending it whenever it is not empty was enough,
-   and only `unknown_tool` needed a branch, to become a protocol error.
-10. **A wrong enumerator is explained in C++ words:** "is not a declared enumerator; must
-    be one of: words, phrase". The second half is enough for a model.
-11. **"If left out" is wrong in strict mode**, where the model has to send null. One
-    description serves both forms if it says "Null for all documents". The guide should
-    say so.
-12. **`clang-format` tears annotations from what they annotate**, so the headers with the
-    tools and the messages switch it off. The guide could warn of it.
+1. A tool with several default arguments published a schema that nobody would write.
+   `dependentRequired` told a model that wanted 20 lines to supply a section and a first
+   line as well, and it compiled without a word.
+2. No spelling kept the order of an embedded `Json` and dropped its whitespace, so a tool
+   that returned indented `Json` broke a protocol with one message a line.
+3. An absent `title` was an empty string. The obvious conversion to an optional
+   `string_view` compiled without a warning and published ten NUL bytes.
+4. An output schema did not promise a member that has an initializer, though `encode`
+   always writes it.
+5. After a call, the host worked out again what kind of value the tool returns.
+6. Exceptions passed through `invoke`, and every host wrote the same `try` block.
+7. **"May be left out, but not null" cannot be said.** A `std::optional` always takes null.
+   So `"id":null` looks like a JSON-RPC notification until the host searches the message
+   for the key, and each optional argument publishes an `anyOf` with a null that no caller
+   needs.
+8. `invoke` took no `JsonObject`, the natural type for the `arguments` of a request.
+9. The rule for failures was longer than it needed to be.
+10. A wrong enumerator was explained in C++ words.
+11. "If left out" is wrong in strict mode, where the model has to send null.
+12. `clang-format` tears annotations from what they annotate.
 
-### 5. Shrink the public API before 1.0
+### 5. Shrink the public API before 1.0: done
 
-The items marked (5) above belong here as well. The server of step 4 is the test for
-each change: its host code should get shorter, and its client script should still pass.
+The server of step 4 was the judge: its host code got shorter, and the official client
+still passes. The guide lists [every break](guide.md#upgrading-from-011). What was
+decided:
 
-- **Encoding.** Seven names (`encode`, `encode_pretty`, `encode_verbatim`,
-  `encode_checked`, `encode_verbatim_checked`, `encode_into`,
-  `encode_verbatim_into`) could be `encode` and `encode_into` with
-  `EncodeOptions`. The server used `encode_verbatim` and none of the others.
-- **Embedded `Json`.** By default `encode` sorts the keys of a `Json` it embeds.
-  A host that puts a tool's `input_schema` in a struct and calls `encode` gets
-  valid JSON with the properties back in alphabetical order, and nothing says so.
-  The guide warns about it and `declaration_order_tests.cpp` pins it. Decide
-  whether verbatim should be the default. The cost is that equal values with
-  differently spelled `Json` would no longer encode to equal bytes. Whatever the
-  default, `encode_pretty` needs `EncodeOptions`: today it cannot keep the order. The
-  server found a third form that a host wants: the order kept, the whitespace gone.
-- **Checked output.** `encode` does not check constraints unless asked. Decide
-  whether that is the right default for a library about strictness.
-- **Tools.** `ToolSet::invoke` has six overloads. See whether fewer will do. The
-  server used one, with the name and the arguments as text.
-- **Names.** The project is `schema-cpp`; the namespace, headers and original
-  targets are `schemacpp`. Decide before 1.0 how long both spellings of the
-  package and targets stay.
+- **Two functions encode**, `encode` and `encode_into`, with `EncodeOptions`. The other
+  five names are gone, without forwards: each has an exact replacement, and the compiler
+  finds every use.
+- **Embedded `Json` keeps its order and loses its whitespace by default.** So a schema
+  goes out as it was published, and a document is always one line. Nothing in the library
+  compares bytes, and a host that does can ask for `JsonSpelling::canonical`, which takes
+  up to twice as long.
+- **Checking constraints stays an option**, `EncodeOptions::validate`. As the default it
+  would refuse values that encode today, such as one that a host logs because it is wrong.
+  It costs a tenth of the time to encode, and 0.8 seconds more to compile a file that only
+  encodes, because the checks are compiled for each type. `encode(value)` has an overload
+  of its own for the same reason: with a default argument, every call would pay that.
+- **One spelling of numbers.** The other one, for `encode_verbatim`, saved no time.
+- **`ToolSet::invoke` turns a `std::exception` into an `Error`** with a stage of its own
+  and no `model_message`. What does not derive from `std::exception` passes, so a host can
+  still throw to cancel. `BoundTool::invoke` catches nothing, for a host that wants the
+  exception itself.
+- **One rule for failures:** send `model_message` whenever there is one.
+- **A tool knows the kind of its results**, as `BoundTool::output_kind`. A `Result` that
+  carried the kind would have been a new type, and a host needs the kind before the call
+  as well.
+- **One default argument in a tool, in every mode.** Nothing needed `dependentRequired`
+  any more, and it is gone.
+- **An output schema requires what `encode` always writes**, all but an empty `skip_null`
+  optional, and it publishes no `default`. `schema_v<T>` still describes an input. It costs
+  no measurable compile time.
+- **An integer outside both its type and its `range` is told the range.** `-1` for a
+  `std::size_t` from 1 was "must be at least 0", and 0 was the next mistake.
+- **Both spellings of the package and its targets stay through 1.x.** They cost a dozen
+  lines of CMake. After 1.0 a removal breaks a build that worked, so the earliest place
+  for one is 2.0. The documents use `schema-cpp`; the namespace and the headers stay
+  `schemacpp`.
+
+## Next
+
+What is left. The first comes next. The others wait for a project that needs them.
+
+1. **Trim `apps/docs-server` to a small MCP example.** The protocol code and the shapes of
+   the tool declarations stay, the reading and searching of Markdown go.
+2. **Send a strict schema to a provider.** None has been sent yet. The first project that
+   uses strict mode should begin with one tool and one structured output with everything a
+   strict schema may contain, such as a `pattern`, each `format`, a `title`, an `anyOf` and
+   an empty argument object.
+3. **"May be left out, but not null"**, item 7 above. Each optional argument publishes an
+   `anyOf` with a null that no caller needs, and `"id":null` looks like an absent `id`. It
+   would need a rule of its own in the schema, the decoder and strict mode.
 
 ## Along the way
 
@@ -231,7 +233,7 @@ Cleanup worth doing when nearby work touches it, not as a project of its own:
   model takes 4 to 5 seconds at `-O2`, and including the header alone took 2.5
   seconds on the reverted `main`. Measure before and after any change to the
   reflection code.
-- Split `tests/codec/codec_tests.cpp` (3,669 lines) by feature. Its longer version
+- Split `tests/codec/codec_tests.cpp` (3,620 lines) by feature. Its longer version
   on the reverted `main` took 87 seconds and 1.9 GB to compile.
 - Split the guide into a short tutorial and a reference. It is one 2,800-line
   page.
