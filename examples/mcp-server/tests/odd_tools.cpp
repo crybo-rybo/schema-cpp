@@ -1,8 +1,8 @@
-// The server with tools that a folder of documents does not have: one that throws, one
-// whose result cannot be written, and results of other kinds. server_test.py runs it.
+// The server with tools that the notebook does not have: one that throws, one whose
+// result cannot be written, and results of other kinds. server_test.py runs it.
 
+#include "notes.hpp"
 #include "server.hpp"
-#include "tools.hpp"
 
 #include <iostream>
 #include <limits>
@@ -44,10 +44,10 @@ void nothing() {}
 
 } // namespace odd
 
-// A model provider in strict mode takes the tools of the real server too.
+// The strict modes of model providers take the tools of the notebook too.
 constexpr auto strict_tools =
-    schemacpp::describe<docs::Tools, schemacpp::SchemaMode::strict>();
-static_assert(strict_tools.size() == 4);
+    schemacpp::describe<notes::Notebook, schemacpp::SchemaMode::strict>();
+static_assert(strict_tools.size() == 5);
 
 int main() {
   auto tools = schemacpp::ToolSet<>::make(schemacpp::bind<^^odd>());

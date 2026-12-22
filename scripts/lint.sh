@@ -3,9 +3,9 @@
 # The static checks CI runs, beyond formatting (scripts/format.sh):
 #
 #   - clang-tidy (.clang-tidy) over the C++23 code: the JSON core under
-#     src/json/, the fuzz harness, and the part of apps/docs-server that reads
-#     files. The rest is C++26 reflection, which no clang release can parse yet;
-#     GCC's warnings (cmake/SchemaCppProjectOptions.cmake) cover it instead.
+#     src/json/ and the fuzz harness. The rest of schemacpp is C++26
+#     reflection, which no clang release can parse yet; GCC's warnings
+#     (cmake/SchemaCppProjectOptions.cmake) cover it instead.
 #   - the include boundaries the library promises, and repository hygiene;
 #   - shellcheck over the scripts;
 #   - scripts/complexity.sh.
@@ -33,8 +33,7 @@ resolve_tool "${CLANG_TIDY:-}" "${CLANG_TIDY_SPEC}" clang-tidy \
 clang_tidy=("${TOOL[@]}")
 cpp23_sources=()
 while IFS= read -r source; do cpp23_sources+=("${source}"); done \
-  < <(git ls-files --cached --others --exclude-standard -- 'src/json/*.cpp' \
-    'tests/fuzz/*.cpp' 'apps/docs-server/src/documents.cpp')
+  < <(git ls-files --cached --others --exclude-standard -- 'src/json/*.cpp' 'tests/fuzz/*.cpp')
 compiler_flags=(-std=c++23 -Iinclude -Isrc)
 # The clang-tidy from PyPI has no default sysroot on macOS, so it would not
 # find the standard headers without the SDK's.
@@ -64,17 +63,11 @@ if git grep --untracked -nE '#[[:space:]]*include' -- 'src/*.cpp' 'src/*.hpp' |
   fail "the JSON core includes a header outside its boundary"
 fi
 
-# Examples use the library as a consumer does; tests may add Catch2 and local
-# or core headers ("...").
-if git grep --untracked -nE '#[[:space:]]*include' -- 'examples/*.cpp' |
-  grep -vE "#[[:space:]]*include[[:space:]]*(${standard_header}|<schemacpp/[a-z_/]+\.hpp>)"; then
-  fail "an example includes something a consumer of the package could not"
-fi
-# So does an application, which also has headers of its own. It may move to another
-# repository, so it cannot lean on what the package keeps to itself.
-if git grep --untracked -nE '#[[:space:]]*include|schemacpp::detail' -- 'apps/*.cpp' 'apps/*.hpp' |
+# Examples use the library as a consumer does, with no more than it documents, and may
+# have headers of their own; tests may add Catch2 and local or core headers ("...").
+if git grep --untracked -nE '#[[:space:]]*include|schemacpp::detail' -- 'examples/*.cpp' 'examples/*.hpp' |
   grep -vE "#[[:space:]]*include[[:space:]]*(${standard_header}|<schemacpp/[a-z_]+\.hpp>|\"[a-z_]+\.hpp\")"; then
-  fail "an application uses something that is not public in the package"
+  fail "an example uses something that a consumer of the package should not"
 fi
 if git grep --untracked -nE '#[[:space:]]*include' -- 'tests/*.cpp' 'tests/*.hpp' |
   grep -vE "#[[:space:]]*include[[:space:]]*(${standard_header}|<schemacpp/[a-z_/]+\.hpp>|<catch2/[a-z_/]+\.hpp>|\"[a-z_/]+\.hpp\")"; then
@@ -84,7 +77,7 @@ fi
 
 # ---- Hygiene ----------------------------------------------------------------
 
-if git grep --untracked -nE '//[[:space:]]*TODO([^[:alnum:]_]|$)' -- include src apps examples tests |
+if git grep --untracked -nE '//[[:space:]]*TODO([^[:alnum:]_]|$)' -- include src examples tests |
   grep -vE 'https?://|#[0-9]+'; then
   fail "a TODO comment must link an issue"
 fi

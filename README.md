@@ -201,8 +201,8 @@ auto err = registry->invoke("search_docs", invalid_args);
 **[Read the guide](docs/guide.md)** for full documentation. See
 [`examples/configuration.cpp`](examples/configuration.cpp) for a model and
 validation walkthrough, and [`examples/tool_host.cpp`](examples/tool_host.cpp)
-for a complete multi-tool host. [`apps/docs-server`](apps/docs-server/README.md) is
-an MCP server built on the library, for a folder of Markdown files.
+for a complete multi-tool host. [`examples/mcp-server`](examples/mcp-server/README.md)
+serves a set of tools over MCP, with a server to copy into a project.
 
 ## Requirements
 

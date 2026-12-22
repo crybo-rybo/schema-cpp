@@ -79,19 +79,12 @@ struct [[= rename_all{camel_case}]] DiscoverResult {
   std::string_view instructions;
 };
 
-/// The same for every tool of this server: it reads files in one folder, and no more.
-struct [[= rename_all{camel_case}]] ToolAnnotations {
-  literal<true> read_only_hint{};
-  literal<false> open_world_hint{};
-};
-
 struct [[= rename_all{camel_case}, = skip_null]] ListedTool {
   std::string_view name;
   std::optional<std::string> title;
   std::string_view description;
   const Json& input_schema;
   std::optional<Json> output_schema;
-  ToolAnnotations annotations{};
 };
 
 struct ToolList {

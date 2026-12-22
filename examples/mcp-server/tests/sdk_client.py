@@ -4,12 +4,12 @@
 # ///
 """Runs the server with the official MCP client, once for each way to connect.
 
-usage: uv run sdk_client.py <docs-server> <folder> [<name to leave out>...]
+usage: uv run sdk_client.py <mcp-notes>
 
 (or `pipx run`, or any Python that has the `mcp` package). The client checks every
 message against the protocol's types, and every structured result against the output
-schema of its tool. This script calls each tool rightly and wrongly on whatever
-documents the folder has, and prints what went over the wire.
+schema of its tool. This script calls each tool rightly and wrongly, and prints what the
+model would read.
 """
 
 import asyncio
@@ -19,7 +19,7 @@ import sys
 from jsonschema import Draft202012Validator
 from mcp import Client, MCPError, StdioServerParameters
 
-SERVER = StdioServerParameters(command=sys.argv[1], args=sys.argv[2:])
+SERVER = StdioServerParameters(command=sys.argv[1])
 
 
 def short(value) -> str:
@@ -32,8 +32,8 @@ async def session(mode: str, version: str) -> None:
         print(f"\n== mode {mode!r}: version {client.protocol_version}")
         assert client.protocol_version == version, client.protocol_version
         if mode != version:  # A client that names the version asks nothing first.
-            assert client.server_info.name == "docs-server"
-            assert "search_documents" in client.instructions
+            assert client.server_info.name == "notes"
+            assert "find_notes" in client.instructions
 
         tools = {tool.name: tool for tool in (await client.list_tools()).tools}
         for tool in tools.values():
@@ -41,7 +41,6 @@ async def session(mode: str, version: str) -> None:
             arguments = ", ".join(tool.input_schema["properties"])
             result = tool.output_schema["type"] if tool.output_schema else "text"
             print(f"{tool.name}({arguments}) -> {result}")
-            assert tool.annotations.read_only_hint
 
         async def call(name: str, arguments: dict, fails: bool = False):
             if not fails:
@@ -54,26 +53,19 @@ async def session(mode: str, version: str) -> None:
                 assert json.loads(result.content[0].text) == result.structured_content
             return result.content[0].text
 
-        listed = json.loads(await call("list_documents", {}))
-        assert listed, "the folder has no documents"
-        longest = max(listed, key=lambda document: document["lines"])["path"]
-        outline = json.loads(
-            await call("outline_document", {"document": longest, "max_level": 2})
-        )
-        section = outline[-1]
-        text = await call(
-            "read_document",
-            {"document": longest, "section": section["section"], "max_lines": 1000},
-        )
-        assert section["heading"] in text.splitlines()[0]
-        query = {"query": section["heading"], "document": longest, "match": "phrase"}
-        assert json.loads(await call("search_documents", query))["total"] >= 1
+        text = 'Buy a bulb.\n"E27"'
+        note = {"title": "Fix the lamp", "text": text, "kind": "task", "labels": ["home"]}
+        added = json.loads(await call("add_note", note))
+        found = json.loads(await call("find_notes", {"text": "bulb", "limit": 1}))
+        assert found == {"notes": [added], "total": 1}
+        assert json.loads(await call("list_labels", {})) == [{"label": "home", "notes": 1}]
+        assert await call("read_note", {"id": added["id"]}) == text
 
-        await call("list_documents", {"folder": "no/such/folder"}, fails=True)
-        await call("outline_document", {"document": longest, "max_level": 7}, fails=True)
-        await call("search_documents", {"query": "", "match": "regex"}, fails=True)
-        await call("read_document", {"document": "../" + longest}, fails=True)
-        await call("read_document", {}, fails=True)
+        await call("add_note", {"title": "", "text": "", "kind": "todo"}, fails=True)
+        await call("find_notes", {"limit": 0}, fails=True)
+        await call("read_note", {}, fails=True)
+        await call("delete_note", {"id": added["id"]})
+        await call("delete_note", {"id": added["id"]}, fails=True)
         try:
             await client.call_tool("no_such_tool", {})
         except MCPError as error:

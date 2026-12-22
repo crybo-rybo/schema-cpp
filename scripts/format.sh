@@ -30,7 +30,7 @@ while IFS= read -r -d '' source; do
     sources+=("${source}")
   fi
 done < <(git ls-files --cached --others --exclude-standard -z -- \
-  'apps/*.cpp' 'apps/*.hpp' 'examples/*.cpp' 'include/*.hpp' \
+  'examples/*.cpp' 'examples/*.hpp' 'include/*.hpp' \
   'src/*.cpp' 'src/*.hpp' 'tests/*.cpp' 'tests/*.hpp')
 
 "${clang_format[@]}" "${format_args[@]}" "${sources[@]}"

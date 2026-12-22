@@ -123,11 +123,11 @@ jobs:
           cmake --build build/consumer
           build/consumer/schemacpp_package_consumer
           build/consumer/schemacpp_json_consumer
-      # The largest consumer, and the only one that serves tools to a real protocol.
-      # Its tests need the Python that the GCC image has, and no network.
-      - name: Build and test the docs server
+      # The one consumer that serves tools to a real protocol. Its tests need the Python
+      # that the GCC image has, and no network.
+      - name: Build and test the MCP example
         run: |
-          cmake -S apps/docs-server -B build/docs-server -G Ninja "${CONSUMER_ARGS}" \
+          cmake -S examples/mcp-server -B build/mcp-server -G Ninja "${CONSUMER_ARGS}" \
             -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
-          cmake --build build/docs-server
-          ctest --test-dir build/docs-server --output-on-failure --no-tests=error
+          cmake --build build/mcp-server
+          ctest --test-dir build/mcp-server --output-on-failure --no-tests=error
