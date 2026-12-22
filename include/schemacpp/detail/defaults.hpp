@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
-#include <cstdint>
-#include <limits>
 #include <meta>
 #include <optional>
 #include <schemacpp/detail/checks.hpp>
@@ -29,31 +27,17 @@ template <typename Type>
 consteval bool append_default(std::string& output, const Type& value,
                               std::size_t depth);
 
-consteval std::size_t significant_digits(const double magnitude) {
-  const auto digits = shortest_decimal(magnitude).digits;
-  return digits.find_last_not_of('0') + 1U;
-}
-
-// Matches encode(): doubles < 2^53 or >= 2^64 (std::to_chars integer cutoff in [2^53,
-// 2^64)), and floats with <= 6 (digits10) significant digits (same shortest decimal).
-template <std::floating_point Float>
-consteval bool spells_as_encoded(const double number) {
-  const double magnitude = number < 0.0 ? -number : number;
-  if (magnitude == 0.0) {
-    return true;
-  }
-  if (std::same_as<Float, float>) {
-    return magnitude >= static_cast<double>(std::numeric_limits<float>::min()) &&
-           significant_digits(magnitude) <=
-               static_cast<std::size_t>(std::numeric_limits<float>::digits10);
-  }
-  return magnitude < 0x1p53 || magnitude >= 0x1p64;
-}
-
+// A double from 2^53 up to 2^64 is left out: encode() may write it as an integer.
 template <std::floating_point Float>
 consteval bool append_default_number(std::string& output, const Float value) {
-  const double number = value;
-  if (!is_finite(number) || !spells_as_encoded<Float>(number)) {
+  double number = value;
+  if (!is_finite(number)) {
+    return false;
+  }
+  if constexpr (std::same_as<Float, float>) {
+    number = written_number(value);
+  } else if (const double magnitude = number < 0.0 ? -number : number;
+             magnitude >= 0x1p53 && magnitude < 0x1p64) {
     return false;
   }
   append_canonical_double(output, number);

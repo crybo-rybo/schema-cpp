@@ -1,17 +1,25 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <charconv>
+#include <cmath>
 #include <compare>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
-// Constexpr canonical double formatting matching std::to_chars.
+// Constexpr canonical double formatting matching std::to_chars, and the number that
+// stands for a float in JSON.
 namespace schemacpp::detail {
 
 constexpr std::string decimal(std::uint64_t value) {
@@ -151,32 +159,46 @@ struct binary_value {
   bool narrow_below{};
 };
 
-constexpr binary_value binary_value_of(const double magnitude) {
-  const auto bits = std::bit_cast<std::uint64_t>(magnitude);
-  const std::uint64_t fraction = bits & ((std::uint64_t{1} << 52U) - 1U);
-  const auto biased = static_cast<int>(bits >> 52U);
+template <std::floating_point Float>
+constexpr binary_value binary_value_of(const Float magnitude) {
+  using limits = std::numeric_limits<Float>;
+  using bits_type =
+      std::conditional_t<std::same_as<Float, float>, std::uint32_t, std::uint64_t>;
+  constexpr int fraction_bits = limits::digits - 1;
+  constexpr std::uint64_t leading_bit = std::uint64_t{1} << fraction_bits;
+  const std::uint64_t bits = std::bit_cast<bits_type>(magnitude);
+  const std::uint64_t fraction = bits & (leading_bit - 1U);
+  const auto biased = static_cast<int>(bits >> fraction_bits);
   return binary_value{
-      .mantissa = biased == 0 ? fraction : fraction | (std::uint64_t{1} << 52U),
-      .exponent = (biased == 0 ? 1 : biased) - 1075,
+      .mantissa = biased == 0 ? fraction : fraction | leading_bit,
+      .exponent = std::max(biased, 1) - (limits::max_exponent - 1 + fraction_bits),
       .narrow_below = fraction == 0 && biased > 1,
   };
 }
 
-constexpr exact_decimal exact_decimal_of(const double magnitude) {
+template <std::floating_point Float>
+constexpr exact_decimal exact_decimal_of(const Float magnitude) {
   const auto binary = binary_value_of(magnitude);
   return dyadic_decimal(binary.mantissa, binary.exponent);
 }
 
-// Shortest round-trip decimal (nearest, tie to even), matching std::to_chars.
-constexpr exact_decimal shortest_decimal(const double magnitude) {
+// The decimals that read back as `magnitude`.
+template <std::floating_point Float>
+constexpr round_trip_interval round_trip_interval_of(const Float magnitude) {
   const auto [mantissa, exponent, narrow_below] = binary_value_of(magnitude);
-  const round_trip_interval interval{
+  return round_trip_interval{
       .lower = narrow_below ? dyadic_decimal((4U * mantissa) - 1U, exponent - 2)
                             : dyadic_decimal((2U * mantissa) - 1U, exponent - 1),
       .upper = dyadic_decimal((2U * mantissa) + 1U, exponent - 1),
       .closed = mantissa % 2U == 0U,
   };
-  const auto value = dyadic_decimal(mantissa, exponent);
+}
+
+// Shortest round-trip decimal (nearest, tie to even), matching std::to_chars.
+template <std::floating_point Float>
+constexpr exact_decimal shortest_decimal(const Float magnitude) {
+  const auto interval = round_trip_interval_of(magnitude);
+  const auto value = exact_decimal_of(magnitude);
   // Only the two `count`-digit decimals bracketing `value` can be nearest.
   for (std::size_t count = 1; count < value.digits.size(); ++count) {
     const auto down = rounded(value, count, false);
@@ -195,6 +217,72 @@ constexpr exact_decimal shortest_decimal(const double magnitude) {
   return value;
 }
 
+constexpr void drop_trailing_zeros(exact_decimal& value) {
+  for (; value.digits.back() == '0'; ++value.exponent) {
+    value.digits.pop_back();
+  }
+}
+
+// The double that a float's shortest digits read as: an estimate, which is exact but
+// for the largest and smallest floats, moved until `value` reads back as it.
+constexpr double nearest_double(const exact_decimal& value) {
+  double digits = 0.0;
+  for (const char digit : value.digits) {
+    digits = (digits * 10.0) + (digit - '0');
+  }
+  double scale = 1.0;
+  for (int power = std::abs(value.exponent); power > 0; --power) {
+    scale *= 10.0;
+  }
+  double number = value.exponent < 0 ? digits / scale : digits * scale;
+  for (auto interval = round_trip_interval_of(number); !interval.contains(value);
+       interval = round_trip_interval_of(number)) {
+    const auto bits = std::bit_cast<std::uint64_t>(number);
+    const bool above = compare(value, interval.upper) >= 0;
+    number = std::bit_cast<double>(above ? bits + 1U : bits - 1U);
+  }
+  return number;
+}
+
+// Whether std::to_chars writes a whole number in full rather than as its shortest
+// digits with an exponent. The standard asks for the shorter text, and for the first
+// one if they are as long.
+constexpr bool is_written_in_full(const exact_decimal& shortest) {
+  return shortest.exponent >= 0 &&
+         shortest.exponent <= (shortest.digits.size() == 1 ? 4 : 5);
+}
+
+// std::from_chars is not constexpr, so this works out what it would read.
+constexpr double written_number_constant(const float value) {
+  if (value < 0.0F) {
+    return -written_number_constant(-value);
+  }
+  auto shortest = shortest_decimal(value);
+  drop_trailing_zeros(shortest);
+  if (is_written_in_full(shortest)) {
+    return value;
+  }
+  return nearest_double(shortest);
+}
+
+// The number a `value` is in JSON: what std::to_chars writes for it, read back. It is
+// seldom `value` itself (0.1f is written 0.1), so a float is checked, and its bounds
+// are published, as this number. It converts back to `value`, and it orders floats as
+// they are ordered.
+constexpr double written_number(const float value) {
+  if (!std::isfinite(value) || value == 0.0F) {
+    return value;
+  }
+  if consteval {
+    return written_number_constant(value);
+  }
+  std::array<char, 32> text{};
+  const auto written = std::to_chars(text.data(), text.data() + text.size(), value);
+  double number{};
+  std::from_chars(text.data(), written.ptr, number);
+  return number;
+}
+
 // Canonical double format (positional for exp -4..15, else `1.5E300`/`1E-5`; keeps -0).
 constexpr void append_canonical_double(std::string& output, const double value) {
   constexpr std::uint64_t sign_bit = std::uint64_t{1} << 63U;
@@ -207,9 +295,7 @@ constexpr void append_canonical_double(std::string& output, const double value) 
     return;
   }
   auto shortest = shortest_decimal(std::bit_cast<double>(bits & ~sign_bit));
-  for (; shortest.digits.back() == '0'; ++shortest.exponent) {
-    shortest.digits.pop_back();
-  }
+  drop_trailing_zeros(shortest);
   const std::string_view digits = shortest.digits;
   const auto count = std::ssize(digits);
   const auto leading = shortest.exponent + count - 1;

@@ -82,6 +82,40 @@ static_assert(spelled(std::numeric_limits<double>::max()) == "1.7976931348623157
 static_assert(spelled(0.0) == "0");
 static_assert(spelled(-0.0) == "-0");
 
+using schemacpp::detail::written_number;
+static_assert(written_number(0.1F) == 0.1);
+static_assert(written_number(-0.7F) == -0.7);
+static_assert(written_number(1234567936.0F) == 1234567936.0);
+static_assert(written_number(0x1p44F) == 1.7592186e13);
+static_assert(written_number(std::numeric_limits<float>::max()) == 3.4028235e38);
+static_assert(written_number(std::numeric_limits<float>::denorm_min()) == 1e-45);
+
+TEST_CASE("a float is the same number at compile time as std::to_chars writes") {
+  std::vector<float> values{std::numeric_limits<float>::max(),
+                            std::numeric_limits<float>::denorm_min()};
+  for (int exponent = -148; exponent < 128; ++exponent) {
+    const float power = std::ldexp(1.0F, exponent);
+    values.insert(values.end(),
+                  {power, std::nextafter(power, 0.0F),
+                   std::nextafter(power, std::numeric_limits<float>::max())});
+  }
+  // Whole numbers of every size: std::to_chars writes some of them exactly.
+  std::mt19937 generator{20261222};
+  for (int sample = 0; sample < 20000; ++sample) {
+    values.push_back(std::ldexp(static_cast<float>(generator()), sample % 16));
+    values.push_back(std::bit_cast<float>(static_cast<std::uint32_t>(generator())));
+  }
+  std::size_t mismatches = 0;
+  for (const float value : values) {
+    if (std::isfinite(value) &&
+        written_number(value) != schemacpp::detail::written_number_constant(value) &&
+        ++mismatches <= 5) {
+      UNSCOPED_INFO(written_number(value) << " is not the constant");
+    }
+  }
+  CHECK(mismatches == 0);
+}
+
 TEST_CASE("doubles are spelled at compile time as the canonical writer spells them") {
   std::size_t mismatches = 0;
   for (const double value : spelling_cases()) {

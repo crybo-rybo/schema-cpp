@@ -11,10 +11,13 @@
 #include <schemacpp/annotations.hpp>
 #include <schemacpp/detail/constraints.hpp>
 #include <schemacpp/detail/failure.hpp>
+#include <schemacpp/detail/json_compact.hpp>
+#include <schemacpp/detail/json_number.hpp>
 #include <schemacpp/detail/json_text.hpp>
 #include <schemacpp/detail/model.hpp>
 #include <schemacpp/error.hpp>
 #include <string_view>
+#include <utility>
 
 // Member checks shared by decode and typed validation. Only the decoder reads
 // or coerces input. It supplies the parsed number as well as the converted
@@ -70,13 +73,14 @@ compare_exactly(const Integer integer, const double number) noexcept {
 struct no_json {};
 
 // Floats from json_node check parsed value (schema parity) then converted value
-// (rounding); `[[maybe_unused]]` Source splits decode/validate specializations.
+// (rounding); `[[maybe_unused]]` Source splits decode/validate specializations. A
+// `float` and its limit compare as the numbers they are written as do.
 template <typename Number, typename Source>
 [[nodiscard]] constexpr bool
 meets_end(const Number value, const Number limit, const checked_end& end,
           [[maybe_unused]] const Source view, const auto& here) {
   if constexpr (std::floating_point<Number> && std::same_as<Source, json_node>) {
-    if (!within(compare_parsed(view, static_cast<double>(limit)), end)) {
+    if (!within(compare_parsed(view, end.value.floating), end)) {
       here.report(IssueKind::violated_constraint, end.reason);
       return false;
     }
@@ -123,9 +127,40 @@ template <std::meta::info Constraint, typename Number, typename Source>
   return magnitude % multiple.odd == 0U;
 }
 
+// In whole numbers, because a double cannot hold every decimal: 2.9E22 is no multiple
+// of 3, and the double nearest to it is one. The factor is odd * 2^two_exponent, and 10
+// is 5 * 2, so both sides are compared by their fives and by their twos.
+[[nodiscard]] constexpr bool is_multiple(exact_decimal number,
+                                         const checked_multiple& multiple) {
+  if (number.digits.empty()) {
+    return true;
+  }
+  drop_trailing_zeros(number);
+  // The digits do not end in 0 now. If they need a factor of 5, they are odd.
+  const int twos = multiple.two_exponent - number.exponent;
+  if (twos >= 64 || (twos > 0 && number.exponent < 0)) {
+    return false;
+  }
+  // This stays below 10^17: a factor is exactly its shortest decimal.
+  std::uint64_t divisor = multiple.odd;
+  for (int power = number.exponent; power < 0; ++power) {
+    divisor *= 5U;
+  }
+  std::uint64_t remainder = 0;
+  std::uint64_t low_bits = 0;
+  for (const char digit : number.digits) {
+    const auto unit = static_cast<std::uint64_t>(digit - '0');
+    remainder = ((remainder * 10U) + unit) % divisor;
+    low_bits = (low_bits * 10U) + unit;
+  }
+  for (int power = number.exponent; power > 0; --power) {
+    remainder = (remainder * 5U) % divisor;
+  }
+  return remainder == 0U && (twos <= 0 || low_bits % (std::uint64_t{1} << twos) == 0U);
+}
+
 [[nodiscard]] inline bool is_parsed_multiple(const json_node view,
-                                             const checked_multiple& multiple,
-                                             const double factor) noexcept {
+                                             const checked_multiple& multiple) {
   if (const auto integer = view.signed_integer()) {
     // Signed values here are negative; parser stores non-negative as unsigned.
     return is_multiple(std::uint64_t{0} - static_cast<std::uint64_t>(*integer),
@@ -134,7 +169,41 @@ template <std::meta::info Constraint, typename Number, typename Source>
   if (const auto integer = view.unsigned_integer()) {
     return is_multiple(*integer, multiple);
   }
-  return std::fmod(*view.number(), factor) == 0.0;
+  return is_multiple(decimal_of(view.source()), multiple);
+}
+
+// A value is a multiple if the decimal written for it is one. From 2^53 up a double can
+// have two: encode writes in full only what is an integer of 64 bits, and
+// encode_verbatim writes larger ones in full too. A checked value must do for both.
+template <std::floating_point Number>
+[[nodiscard]] constexpr bool is_floating_multiple(const Number value,
+                                                  const checked_multiple& multiple) {
+  if (!std::isfinite(value)) {
+    return false;
+  }
+  double number = value;
+  if constexpr (std::same_as<Number, float>) {
+    number = written_number(value);
+  }
+  const double magnitude = number < 0.0 ? -number : number;
+  if (magnitude < 0x1p53) {
+    const auto whole = static_cast<std::uint64_t>(magnitude);
+    if (static_cast<double>(whole) == magnitude) {
+      return is_multiple(whole, multiple);
+    }
+  }
+  auto shortest = shortest_digits(magnitude);
+  drop_trailing_zeros(shortest);
+  if (is_written_in_full(shortest)) {
+    const bool is_integer = number >= -0x1p63 && number < 0x1p64;
+    if (!is_multiple(exact_decimal_of(magnitude), multiple)) {
+      return false;
+    }
+    if (is_integer) {
+      return true;
+    }
+  }
+  return is_multiple(std::move(shortest), multiple);
 }
 
 // Floats from json_node check parsed then converted; `[[maybe_unused]]` Source splits
@@ -144,22 +213,21 @@ template <std::meta::info Constraint, typename Number, typename Source>
                                             [[maybe_unused]] const Source view,
                                             const auto& here) {
   constexpr checked_multiple multiple = checked_multiple_of(Constraint, ^^Number);
-  constexpr auto factor = bound_value<Number>(multiple.value);
   if constexpr (std::floating_point<Number> && std::same_as<Source, json_node>) {
-    if (!is_parsed_multiple(view, multiple, static_cast<double>(factor))) {
+    if (!is_parsed_multiple(view, multiple)) {
       here.report(IssueKind::violated_constraint, multiple.reason);
       return false;
     }
-    if (std::fmod(value, factor) != Number{0}) {
+    if (!is_floating_multiple(value, multiple)) {
       here.report(IssueKind::violated_constraint, multiple.rounded_reason);
       return false;
     }
   } else if constexpr (std::floating_point<Number>) {
-    if (std::fmod(value, factor) != Number{0}) {
+    if (!is_floating_multiple(value, multiple)) {
       here.report(IssueKind::violated_constraint, multiple.reason);
       return false;
     }
-  } else if (value % factor != 0) {
+  } else if (value % bound_value<Number>(multiple.value) != 0) {
     here.report(IssueKind::violated_constraint, multiple.reason);
     return false;
   }

@@ -4,16 +4,21 @@
 
 #include "mentions.hpp"
 
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <inplace_vector>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <random>
 #include <schemacpp/annotations.hpp>
 #include <schemacpp/codec.hpp>
 #include <schemacpp/detail/json_number.hpp>
@@ -73,6 +78,28 @@ struct Narrowed {
   [[= range{.max = 9007199254740992.0}]] double big{};
   [[= range{.exclusive_max = 9007199254740996.0}]] double bigger{};
   [[= multiple_of{2}]] double even{};
+};
+
+// A float is written in fewer digits than it has, as a number a little below it
+// (0.1f), above it (0.7f), or far from it (2^44 is written 1.7592186E13).
+struct FloatBounds {
+  [[= range{.min = 0.1f}]] float min_below{0.1f};
+  [[= range{.max = 0.1f}]] float max_below{0.1f};
+  [[= range{.min = 0.7f}]] float min_above{0.7f};
+  [[= range{.max = 0.7f}]] float max_above{0.7f};
+  [[= range{.exclusive_min = 0.1f}]] float over_below{1};
+  [[= range{.exclusive_max = 0.1f}]] float under_below{0};
+  [[= range{.exclusive_min = 0.7f}]] float over_above{1};
+  [[= range{.exclusive_max = 0.7f}]] float under_above{0};
+  [[= range{.min = -0.1f, .max = 0x1p44}]] float far{0};
+  [[= multiple_of{0.25}]] float quarter{0};
+};
+
+struct Multiples {
+  [[= multiple_of{6}]] float six{};
+  [[= multiple_of{6}]] double wide_six{};
+  [[= multiple_of{0.75}]] float step{};
+  [[= multiple_of{0.75}]] double wide_step{};
 };
 
 // Bounds between two integers, on each side of zero. The schema's verdict on an
@@ -238,17 +265,28 @@ static_assert(
     R"("unsigned_emax"],)"
     R"("type":"object"})");
 
-// A floating-point bound is spelled as the encoder spells the double, a float
-// bound as the double it is, and a whole bound of an integer as an integer.
+// A floating-point bound is spelled as the encoder spells the number, a float bound
+// in a float's digits, and a whole bound of an integer as an integer.
 static_assert(
     schemacpp::schema_v<Shares> ==
     R"({"additionalProperties":false,"properties":{)"
     R"("share":{"default":0,"exclusiveMinimum":0,"maximum":1,"type":"number"},)"
     R"("celsius":{"default":0,"minimum":-273.15,"type":"number"},)"
-    R"("tiny":{"default":0,"exclusiveMaximum":0.10000000149011612,"type":"number"},)"
+    R"("tiny":{"default":0,"exclusiveMaximum":0.1,"type":"number"},)"
     R"("wide":{"default":0,"maximum":1E300,"minimum":1E-7,"type":"number"},)"
     R"("whole":{"default":0,"maximum":100,"type":"integer"}},)"
     R"("required":[],"type":"object"})");
+
+// A float bound is the number a float on it is written as.
+static_assert(
+    mentions(schemacpp::schema_v<FloatBounds>,
+             R"("min_below":{"default":0.1,"minimum":0.1,"type":"number"},)"
+             R"("max_below":{"default":0.1,"maximum":0.1,"type":"number"},)"
+             R"("min_above":{"default":0.7,"minimum":0.7,"type":"number"},)"
+             R"("max_above":{"default":0.7,"maximum":0.7,"type":"number"},)"));
+static_assert(mentions(
+    schemacpp::schema_v<FloatBounds>,
+    R"("far":{"default":0,"maximum":17592186000000,"minimum":-0.1,"type":"number"})"));
 
 static_assert(
     schemacpp::schema_v<Steps> ==
@@ -359,14 +397,14 @@ TEST_CASE("floating-point ranges compare the decoded value with the exact bound"
         std::vector<std::string>{
             "violated_constraint $.celsius must be at least -273.15"});
 
-  // 0.1 is less than the bound, the float 0.1f, but rounds to it, so the
-  // exclusive maximum rejects it in words of its own; the float just below it is
-  // accepted.
+  // 0.1 is the bound, 0.1f. A number just below it rounds to it, so the exclusive
+  // maximum rejects that in words of its own; the float just below it is accepted.
   CHECK(decode_text<Shares>(R"({"tiny":0.099999994})"));
   CHECK(rejection<Shares>(R"({"tiny":0.1})") ==
-        std::vector<std::string>{"violated_constraint $.tiny must be less than "
-                                 "0.10000000149011612 even once rounded to single "
-                                 "precision"});
+        std::vector<std::string>{"violated_constraint $.tiny must be less than 0.1"});
+  CHECK(rejection<Shares>(R"({"tiny":0.0999999999})") ==
+        std::vector<std::string>{"violated_constraint $.tiny must be less than 0.1 "
+                                 "even once rounded to single precision"});
 
   CHECK(decode_text<Shares>(R"({"wide":1E300})"));
   CHECK(decode_text<Shares>(R"({"wide":1E-7})"));
@@ -380,6 +418,202 @@ TEST_CASE("floating-point ranges compare the decoded value with the exact bound"
   CHECK(decode_text<Shares>(R"({"whole":100})"));
   CHECK(rejection<Shares>(R"({"whole":101})") ==
         std::vector<std::string>{"violated_constraint $.whole must be at most 100"});
+}
+
+// Whether FloatBounds accepts `value` as the member `Member`: as a value, as the text
+// encode writes for it, and as its digits written out in full, or not at all.
+template <auto Member> bool accepts_float(const float value) {
+  FloatBounds bounds{};
+  bounds.*Member = value;
+  const auto text = schemacpp::encode(bounds).value().text;
+  CAPTURE(text);
+  const auto valid = schemacpp::validate(bounds);
+  const auto checked = schemacpp::encode_checked(bounds);
+  const auto decoded = schemacpp::decode<FloatBounds>(text);
+  REQUIRE(checked.has_value() == valid.has_value());
+  REQUIRE(decoded.has_value() == valid.has_value());
+  if (!valid) {
+    REQUIRE((decoded.error().issues == valid.error().issues));
+  }
+  return valid.has_value();
+}
+
+TEST_CASE("a float meets a bound exactly when the number written for it does") {
+  using Bounds = FloatBounds;
+  const auto after = [](const float value) { return std::nextafter(value, 1e30F); };
+  const auto before = [](const float value) { return std::nextafter(value, -1e30F); };
+  for (const float bound : {0.1F, 0.7F}) {
+    CAPTURE(bound);
+    const bool tenth = bound == 0.1F;
+    const auto min =
+        tenth ? &accepts_float<&Bounds::min_below> : &accepts_float<&Bounds::min_above>;
+    const auto max =
+        tenth ? &accepts_float<&Bounds::max_below> : &accepts_float<&Bounds::max_above>;
+    const auto over = tenth ? &accepts_float<&Bounds::over_below>
+                            : &accepts_float<&Bounds::over_above>;
+    const auto under = tenth ? &accepts_float<&Bounds::under_below>
+                             : &accepts_float<&Bounds::under_above>;
+    CHECK_FALSE(min(before(bound)));
+    CHECK(min(bound));
+    CHECK(min(after(bound)));
+    CHECK(max(before(bound)));
+    CHECK(max(bound));
+    CHECK_FALSE(max(after(bound)));
+    CHECK_FALSE(over(bound));
+    CHECK(over(after(bound)));
+    CHECK_FALSE(under(bound));
+    CHECK(under(before(bound)));
+  }
+  CHECK(accepts_float<&Bounds::far>(-0.1F));
+  CHECK_FALSE(accepts_float<&Bounds::far>(before(-0.1F)));
+  CHECK(accepts_float<&Bounds::far>(0x1p44F));
+  CHECK_FALSE(accepts_float<&Bounds::far>(after(0x1p44F)));
+
+  // The bound is the short number, in the text as in the schema.
+  CHECK(decode_text<Bounds>(R"({"max_below":0.1})"));
+  CHECK(
+      rejection<Bounds>(R"({"max_below":0.10000000149011612})") ==
+      std::vector<std::string>{"violated_constraint $.max_below must be at most 0.1"});
+  CHECK(
+      rejection<Bounds>(R"({"min_above":0.699999988079071})") ==
+      std::vector<std::string>{"violated_constraint $.min_above must be at least 0.7"});
+  CHECK(rejection<Bounds>(R"({"far":17592186044416})") ==
+        std::vector<std::string>{
+            "violated_constraint $.far must be at most 17592186000000"});
+}
+
+TEST_CASE("a float is a multiple exactly when the number written for it is") {
+  using Bounds = FloatBounds;
+  CHECK(accepts_float<&Bounds::quarter>(524288.25F));
+  CHECK_FALSE(accepts_float<&Bounds::quarter>(524288.3F));
+  CHECK(accepts_float<&Bounds::quarter>(2097152.5F));
+  // A float has no digits left for this quarter: it is written 2097152.2.
+  CHECK_FALSE(accepts_float<&Bounds::quarter>(2097152.25F));
+  CHECK(rejection<Bounds>(R"({"quarter":2097152.25})") ==
+        std::vector<std::string>{"violated_constraint $.quarter must be a multiple of "
+                                 "0.25 even once rounded to single precision"});
+}
+
+// What can be told from the digits of a number as it is written, without dividing it:
+// whether they add up to a multiple of 3, and how they end.
+struct Written {
+  explicit Written(const std::string_view text) {
+    const auto split = std::min(text.find_first_of("eE"), text.size());
+    if (split < text.size()) {
+      exponent = std::stoi(std::string{text.substr(split + 1)});
+    }
+    bool fraction = false;
+    for (const char character : text.substr(0, split)) {
+      if (character == '.') {
+        fraction = true;
+      } else if (character != '-') {
+        digits += character;
+        exponent -= fraction ? 1 : 0;
+      }
+    }
+    while (digits.ends_with('0')) {
+      digits.pop_back();
+      ++exponent;
+    }
+  }
+
+  [[nodiscard]] bool threefold() const {
+    int sum = 0;
+    for (const char digit : digits) {
+      sum += digit - '0';
+    }
+    return sum % 3 == 0;
+  }
+  [[nodiscard]] bool of_six() const {
+    const bool even = exponent > 0 || digits.empty() || (digits.back() - '0') % 2 == 0;
+    return threefold() && exponent >= 0 && even;
+  }
+  [[nodiscard]] bool of_three_quarters() const {
+    return threefold() &&
+           (exponent >= 0 || (exponent == -1 && digits.ends_with('5')) ||
+            (exponent == -2 && (digits.ends_with("25") || digits.ends_with("75"))));
+  }
+
+  std::string digits{};
+  int exponent{};
+};
+
+template <auto Member, typename Number>
+void check_multiples(const std::vector<Number>& values, const auto& expected) {
+  std::size_t accepted = 0;
+  std::size_t mismatches = 0;
+  std::size_t two_spellings = 0;
+  for (const Number value : values) {
+    if (!std::isfinite(value)) {
+      continue;
+    }
+    Multiples model{};
+    model.*Member = value;
+    // Large numbers can have two spellings, which are not the same decimal.
+    const auto text = schemacpp::encode(value).value().text;
+    const auto verbatim = schemacpp::encode_verbatim(value).value().text;
+    const bool wanted = std::invoke(expected, Written{text}) &&
+                        std::invoke(expected, Written{verbatim});
+    two_spellings += Written{text}.digits != Written{verbatim}.digits ? 1U : 0U;
+    accepted += wanted ? 1U : 0U;
+    if ((schemacpp::encode_checked(model).has_value() != wanted ||
+         decode_text<Multiples>(schemacpp::encode(model).value().text).has_value() !=
+             wanted ||
+         decode_text<Multiples>(schemacpp::encode_verbatim(model).value().text)
+                 .has_value() != wanted) &&
+        ++mismatches <= 5) {
+      UNSCOPED_INFO(text << " or " << verbatim
+                         << (wanted ? " is a multiple" : " is no multiple"));
+    }
+  }
+  CHECK(mismatches == 0);
+  CHECK(accepted > values.size() / 20);
+  CHECK(accepted < values.size() / 2);
+  CHECK((two_spellings > 0) == std::same_as<Number, double>);
+}
+
+TEST_CASE("a multiple is told from the decimal that is written") {
+  std::mt19937_64 generator{20261222};
+  std::vector<float> floats{2.9e22F, 3e22F, std::numeric_limits<float>::max()};
+  std::vector<double> doubles{2.9e22, 3e22, std::numeric_limits<double>::max()};
+  for (int sample = 0; sample < 5000; ++sample) {
+    const auto bits = generator();
+    floats.push_back(std::bit_cast<float>(static_cast<std::uint32_t>(bits)));
+    doubles.push_back(std::bit_cast<double>(bits));
+    // Near the end of what each type can count, where its last digits are lost.
+    const auto quarters = static_cast<double>(generator() % 4096) * 0.25;
+    floats.push_back(std::ldexp(1.0F, sample % 30) + static_cast<float>(quarters));
+    doubles.push_back(std::ldexp(1.0, sample % 60) + quarters);
+    doubles.push_back(std::ldexp(static_cast<double>(bits), sample % 8));
+    doubles.push_back(-doubles.back());
+  }
+  check_multiples<&Multiples::six>(floats, &Written::of_six);
+  check_multiples<&Multiples::wide_six>(doubles, &Written::of_six);
+  check_multiples<&Multiples::step>(floats, &Written::of_three_quarters);
+  check_multiples<&Multiples::wide_step>(doubles, &Written::of_three_quarters);
+}
+
+TEST_CASE("a multiple is not told from the double nearest to a decimal") {
+  // The digits of 2.9E22 add up to 11, but the nearest double is a multiple of 3.
+  static_assert(2.9e22 == 28999999999999997902848.0);
+  const auto refused = [](const std::string& member) {
+    return std::vector<std::string>{"violated_constraint $." + member +
+                                    " must be a multiple of 6"};
+  };
+  CHECK(rejection<Multiples>(R"({"six":2.9E22})") == refused("six"));
+  CHECK(rejection<Multiples>(R"({"wide_six":2.9E22})") == refused("wide_six"));
+  CHECK(rejection<Multiples>(R"({"wide_six":29000000000000000000000})") ==
+        refused("wide_six"));
+  CHECK_FALSE(schemacpp::encode_checked(Multiples{.six = 2.9e22F}));
+  CHECK_FALSE(schemacpp::encode_checked(Multiples{.wide_six = 2.9e22}));
+
+  CHECK(schemacpp::encode_checked(Multiples{.six = 3e22F, .wide_six = 3e22}));
+  CHECK(decode_text<Multiples>(
+      R"({"six":3E22,"wide_six":30000000000000000000000.0,"step":0.750e2,"wide_step":-0E999})"));
+  // This one is a multiple as it is spelled, and is written back as 2.9E22.
+  CHECK(rejection<Multiples>(R"({"wide_six":28999999999999997902848})") ==
+        std::vector<std::string>{"violated_constraint $.wide_six must be a multiple of "
+                                 "6 even once rounded to double precision"});
 }
 
 TEST_CASE("a floating-point member's number is checked as parsed, then as stored") {
@@ -864,6 +1098,15 @@ struct DecimalFactor {
   [[= multiple_of{0.1}]] double value{};
 };
 
+// Both are floats, and a float is written in too few digits to be a multiple of them.
+struct FineFactor {
+  [[= multiple_of{0x1p-20}]] float value{};
+};
+
+struct CoarseFactor {
+  [[= multiple_of{0x1p44}]] float value{};
+};
+
 struct FractionalFactor {
   [[= multiple_of{0.5}]] std::int32_t value{};
 };
@@ -971,6 +1214,13 @@ static_assert(mentions(schemacpp::supported_value_diagnostic<NegativeFactor>(),
 static_assert(mentions(schemacpp::supported_value_diagnostic<DecimalFactor>(),
                        "DecimalFactor::value: carries a schemacpp::multiple_of whose "
                        "value, 0.1, is not exactly that decimal in binary"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<FineFactor>(),
+                       "FineFactor::value: carries a schemacpp::multiple_of whose "
+                       "value, 9.5367431640625E-7, has more digits than a float is "
+                       "written with: it is written as 9.536743E-7, which is not a "
+                       "multiple of it; use a double member"));
+static_assert(mentions(schemacpp::supported_value_diagnostic<CoarseFactor>(),
+                       "it is written as 17592186000000, which is not a multiple"));
 static_assert(mentions(schemacpp::supported_value_diagnostic<FractionalFactor>(),
                        "FractionalFactor::value: carries a schemacpp::multiple_of "
                        "whose value, 0.5, is not an integer"));

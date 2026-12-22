@@ -7,8 +7,6 @@
 //     `normalize` replaces;
 //   - a whole `double` beside an integer in a variant, which reads back as the
 //     integer;
-//   - a `float` on a bound that is not a short decimal, such as 0.1f, which is
-//     written 0.1, on the wrong side of the bound;
 //   - whitespace around raw JSON, which decoding drops;
 //   - an initializer that breaks its member's own constraint, which decoding
 //     trusts when the member is absent and validate rejects.
@@ -170,6 +168,9 @@ struct Checked {
   [[= items{.max = 2}]] std::vector<Percentage> parts;
   [[= properties{.max = 2}]] std::map<std::string, Percentage> named;
   [[= multiple_of{0.5}]] std::optional<double> halves;
+  // The generator makes 0.1f often, and a float is written as another number.
+  [[= range{.min = 0.1f}]] std::optional<float> gain;
+  [[= range{.exclusive_max = 0.1f}]] std::optional<float> loss;
 
   [[= validator]] schemacpp::Status not_all_empty() const {
     return parts.empty() && named.empty()
@@ -411,7 +412,7 @@ TEST_CASE("generated values read back as they were written") {
 
 TEST_CASE("validate, encode_checked and decode agree about generated values") {
   Tally tally{};
-  for (std::uint64_t seed = 1; seed <= 2000; ++seed) {
+  for (std::uint64_t seed = 1; seed <= 4000; ++seed) {
     CAPTURE(seed);
     const auto value = Generator{seed}.make<Checked>();
     if (check_rules(value)) {

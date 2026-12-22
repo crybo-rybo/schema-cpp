@@ -13,6 +13,7 @@
 #include <meta>
 #include <optional>
 #include <schemacpp/detail/failure.hpp>
+#include <schemacpp/detail/json_number.hpp>
 #include <schemacpp/detail/json_string.hpp>
 #include <schemacpp/detail/json_text.hpp>
 #include <schemacpp/detail/model.hpp>
@@ -68,33 +69,18 @@ template <typename Type>
   return error == std::errc{} && end == last;
 }
 
-template <std::floating_point Float>
-void append_canonical_float(std::string& output, const Float value,
-                            const std::string_view text) {
-  if (reads_as_integer(text)) {
-    output.append(text);
-    return;
-  }
-  double number{};
-  if constexpr (std::same_as<Float, double>) {
-    number = value;
-  } else {
-    // Cannot fail: `text` is std::to_chars' output for a finite float.
-    static_cast<void>(std::from_chars(text.data(), text.data() + text.size(), number));
-  }
-  append_canonical_json_number(output, number);
-}
-
 template <typename Number>
 [[nodiscard]] bool write_number(encode_sink& sink, const Number value) {
   if constexpr (std::floating_point<Number>) {
     if (!std::isfinite(value)) {
       return sink.fail("must be finite");
     }
-    if constexpr (std::same_as<Number, double>) {
-      // Fast path below 2^53: format once without to_chars + respell.
-      constexpr double max_exact_whole = 0x1p53;
-      if (sink.spelling.canonical_numbers && std::fabs(value) < max_exact_whole) {
+    if (sink.spelling.canonical_numbers) {
+      if constexpr (std::same_as<Number, float>) {
+        append_canonical_json_number(sink.output, written_number(value));
+        return true;
+      } else if (std::fabs(value) < 0x1p53) {
+        // Below 2^53, format once without to_chars + respell.
         append_canonical_json_number(sink.output, value);
         return true;
       }
@@ -105,9 +91,9 @@ template <typename Number>
   const auto written =
       std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
   const std::string_view text{buffer.data(), written.ptr};
-  if constexpr (std::floating_point<Number>) {
-    if (sink.spelling.canonical_numbers) {
-      append_canonical_float(sink.output, value, text);
+  if constexpr (std::same_as<Number, double>) {
+    if (sink.spelling.canonical_numbers && !reads_as_integer(text)) {
+      append_canonical_json_number(sink.output, value);
       return true;
     }
   }

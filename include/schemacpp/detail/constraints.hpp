@@ -209,8 +209,17 @@ consteval std::expected<bound, std::string> bound_in(const bound value,
                           : integer_in(value, numeric, name);
 }
 
+// A bound of a float is the number a float equal to it is written as.
+consteval bound written_bound(const float value) {
+  return floating_bound(written_number(value));
+}
+
+// The bound that schemas publish and checks compare with.
 consteval bound normalized(const bound value, const std::meta::info type) {
-  return *bound_in(value, type);
+  const auto exact = *bound_in(value, type);
+  return numeric_type_of(type).single
+             ? written_bound(static_cast<float>(exact.floating))
+             : exact;
 }
 
 consteval std::partial_ordering compare(const bound left, const bound right) {
@@ -233,9 +242,9 @@ consteval bound next_above(const bound value, const numeric_type type) {
   if (type.single) {
     const auto number = static_cast<float>(value.floating);
     const auto bits = std::bit_cast<std::uint32_t>(number);
-    return floating_bound(static_cast<double>(
+    return written_bound(
         number == 0.0F ? std::numeric_limits<float>::denorm_min()
-                       : std::bit_cast<float>(number > 0.0F ? bits + 1U : bits - 1U)));
+                       : std::bit_cast<float>(number > 0.0F ? bits + 1U : bits - 1U));
   }
   const auto bits = std::bit_cast<std::uint64_t>(value.floating);
   return floating_bound(
@@ -371,6 +380,11 @@ consteval std::string multiple_problem(const multiple_of& multiple,
            "is not exactly that decimal in binary, so the schema's decimal multiples "
            "of it are not the decoder's binary ones; use a binary fraction such as "
            "0.5, or an integer member that counts smaller units";
+  }
+  if (const auto written = normalized(multiple.value, type);
+      factor->form == bound_form::floating && written.floating != factor->floating) {
+    return prefix + "has more digits than a float is written with: it is written as " +
+           bound_text(written) + ", which is not a multiple of it; use a double member";
   }
   return {};
 }

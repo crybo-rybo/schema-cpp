@@ -891,10 +891,8 @@ same:
   `std::inplace_vector<std::string, 10>`. Decoding still uses the initializers.
 - `encode` would refuse the value (a NaN, an enum value that is not an
   enumerator, a string that is not UTF-8), or the member is a `Json`.
-- The value is a `float` that is not exactly a decimal of six digits or fewer,
-  or a `double` from 2^53 up to 2^64. `0.5f` and `100.0f` have a default and
-  `0.1f` does not, because a schema cannot find at compile time the digits
-  `encode` writes for it. Use a `double` for such a default.
+- The value is a `double` from 2^53 up to 2^64, because a schema cannot find at
+  compile time the digits `encode` writes for it.
 
 A member that `skip_null` applies to has no `default`. Its absence decodes as
 an empty optional, whatever its initializer.
@@ -1640,12 +1638,13 @@ status.error().message;
 `validate` goes through everything decoding goes through: optionals, vectors,
 arrays, maps, variants, nested and flattened members. It skips normalizers
 and checks every member, including one that still holds its default.
-It checks a `float` or a `double` once, as the value it is. Decoding also
-checks the number as its text spelled it unless a normalizer changes it.
-The two can differ for a `float` on its bound. With `range{.min = 0.1f}`, the
-bound is 0.10000000149011612. `0.1f` meets it, but `encode` writes that value as
-`0.1`, which decoding refuses. Use a `double`, or a bound that is short in
-binary, such as `0.25f`.
+A `float` or `double` is checked as the number `encode` writes for it: `0.1f` is
+0.10000000149011612, and is written `0.1`. A bound is that number too, so
+`range{.max = 0.1f}` publishes `"maximum":0.1`, and `validate`, decoding and the
+schema agree about every value. Decoding also checks the number as its text spelled
+it unless a normalizer changes it, so it refuses `0.10000000149011612` there. A large
+`float` has few digits left after the point: `2097152.25f` is written `2097152.2`,
+which is no `multiple_of{0.25}`. Use a `double` where that matters.
 
 `validate` accepts any type that `encode` takes. It checks constraints,
 validators and [domain conversions](#adapting-a-domain-type). It skips
