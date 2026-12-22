@@ -135,6 +135,39 @@ inline constexpr std::string_view ticket_schema =
 
 } // namespace result_tools
 
+// A type for the arguments and the result, with every sort of member that an input may
+// leave out: encode writes all but the skipped null.
+namespace written_tools {
+
+using namespace schemacpp::annotations;
+
+struct[[ = tag{"dot"}, = default_tag ]] Dot {
+  int size{1};
+};
+struct[[= tag{"line"}]] Line {
+  int length;
+};
+
+struct Stamp {
+  int day{1};
+};
+
+struct Entry {
+  int id;
+  std::string state{"new"};
+  std::optional<int> parent{};
+  [[= skip_null]] std::optional<int> child{};
+  [[= flatten]] Stamp stamp{};
+  std::variant<Dot, Line> shape{};
+  std::vector<Entry> replies{};
+};
+
+[[= schemacpp::tool{"Return the entry"}]] inline Entry echo(Entry entry) {
+  return entry;
+}
+
+} // namespace written_tools
+
 // One tool for each kind of result, by way of each type that is written as it.
 namespace kind_tools {
 
@@ -240,29 +273,52 @@ kind_name(const std::optional<schemacpp::JsonKind> kind) {
 
 } // namespace
 
-// The descriptor's schema is a constant: the very text of schema_v.
-static_assert(schemacpp::describe<^^weather>()[0].output_schema ==
-              schemacpp::schema_v<weather::Reading>);
-static_assert(schemacpp::describe<^^weather::forecast>()[0].output_schema ==
-              schemacpp::schema_v<weather::Reading>);
-
 TEST_CASE("a bound tool carries the schema of what it returns") {
   const auto tools = schemacpp::bind<^^weather>();
   REQUIRE(tools.size() == 1);
   REQUIRE(tools[0].output_schema.has_value());
-  CHECK(tools[0].output_schema->text == schemacpp::schema_v<weather::Reading>);
-  CHECK(
-      tools[0].output_schema->text ==
-      R"({"additionalProperties":false,"properties":{"degrees":{"type":"number"},)"
-      R"("unit":{"default":"celsius","enum":["celsius","fahrenheit"],"type":"string"},)"
-      R"("label":{"anyOf":[{"type":"string"},{"type":"null"}]}},)"
-      R"("required":["degrees","label"],"type":"object"})");
+  // `unit` has an initializer, which no reader of a result has any use for.
+  CHECK(tools[0].output_schema->text ==
+        R"({"additionalProperties":false,"properties":{"degrees":{"type":"number"},)"
+        R"("unit":{"enum":["celsius","fahrenheit"],"type":"string"},)"
+        R"("label":{"anyOf":[{"type":"string"},{"type":"null"}]}},)"
+        R"("required":["degrees","unit","label"],"type":"object"})");
 
   // The schema describes what a call answers with.
   const auto reading = tools[0].invoke(arguments(R"({"city":"Oslo","days":2})"));
   REQUIRE(reading);
   CHECK(reading->text == R"({"degrees":2,"label":"Oslo","unit":"celsius"})");
   CHECK(schemacpp::decode<weather::Reading>(*reading));
+}
+
+TEST_CASE("an output schema requires every member that is always written") {
+  const auto tools = schemacpp::bind<^^written_tools>();
+  REQUIRE(tools.size() == 1);
+  CHECK(tools[0].output_schema->text ==
+        R"({"additionalProperties":false,"properties":{"id":{"type":"integer"},)"
+        R"("state":{"type":"string"},)"
+        R"("parent":{"anyOf":[{"type":"integer"},{"type":"null"}]},)"
+        R"("child":{"anyOf":[{"type":"integer"},{"type":"null"}]},)"
+        R"("day":{"type":"integer"},)"
+        R"("shape":{"anyOf":[)"
+        R"({"additionalProperties":false,"properties":{)"
+        R"("type":{"enum":["dot"],"type":"string"},"size":{"type":"integer"}},)"
+        R"("required":["type","size"],"type":"object"},)"
+        R"({"additionalProperties":false,"properties":{)"
+        R"("type":{"enum":["line"],"type":"string"},"length":{"type":"integer"}},)"
+        R"("required":["type","length"],"type":"object"}]},)"
+        R"("replies":{"items":{"$ref":"#"},"type":"array"}},)"
+        R"("required":["id","state","parent","day","shape","replies"],)"
+        R"("type":"object"})");
+  // The same type as an input keeps its defaults.
+  CHECK(tools[0].input_schema.text == schemacpp::schema_v<written_tools::Entry>);
+  CHECK(tools[0].input_schema.text.contains(R"("required":["id"])"));
+
+  // The least that encode writes.
+  const auto least = tools[0].invoke(R"({"id":1})");
+  REQUIRE(least);
+  CHECK(least->text == R"({"day":1,"id":1,"parent":null,"replies":[],)"
+                       R"("shape":{"size":1,"type":"dot"},"state":"new"})");
 }
 
 TEST_CASE("an output schema is of the value a function returns, alone or in a Result") {

@@ -51,6 +51,8 @@ struct schema_references {
   // Inline schemas may contain references to this root. Never reuse them across roots.
   std::vector<std::pair<schema_node, std::string>> inlined{};
   bool strict{};
+  // For a document that encode writes, not one that a model does.
+  bool output{};
 };
 
 // Sorts keywords canonically; throws if reserved_keywords missed a collision.
@@ -295,7 +297,8 @@ consteval void append_tag_property(std::vector<char>& output,
   append_json_literal(output, "],\"type\":\"string\"}");
 }
 
-consteval schema_keywords member_keywords(const field_layout& field) {
+consteval schema_keywords member_keywords(const field_layout& field,
+                                          const bool output) {
   schema_keywords keywords{};
   if (const auto text = annotated_text(field.member, ^^description)) {
     keywords.push_back({.key = "description", .value = string_value(*text)});
@@ -303,7 +306,7 @@ consteval schema_keywords member_keywords(const field_layout& field) {
   // Suppress field default if an enclosing flattened member has its own initializer.
   const bool overridden = std::ranges::any_of(
       std::span{field.path, field.depth}, std::meta::has_default_member_initializer);
-  if (!field.required && !field.omit_null && !overridden) {
+  if (!output && !field.required && !field.omit_null && !overridden) {
     if (const auto text = default_of(field.member); !text.empty()) {
       keywords.push_back({.key = "default", .value = owned_text(text)});
     }
@@ -319,19 +322,21 @@ consteval schema_keywords value_keywords(const std::meta::info member) {
 
 consteval void append_field_schema(std::vector<char>& output, const field_layout& field,
                                    schema_references& references) {
-  append_schema(output, value_type_of(field.member), member_keywords(field),
-                value_keywords(field.member), references);
+  append_schema(output, value_type_of(field.member),
+                member_keywords(field, references.output), value_keywords(field.member),
+                references);
 }
 
 // Fields arrive in declaration order. A tagged alternative's tag precedes them, so a
 // model chooses the alternative before it writes what the alternative holds. A
 // default_tag alternative keeps its tag property but omits tag_key from "required". A
-// strict schema requires every property.
+// strict schema requires every property, and an output schema every one that encode
+// always writes.
 consteval void append_object_keys(std::vector<char>& output, const schema_node node,
                                   const std::span<const field_layout> fields,
                                   const bool required_only,
                                   schema_references& references) {
-  const bool may_omit = required_only && !references.strict;
+  const bool every = !required_only || references.strict;
   bool first = true;
   const auto separate = [&output, &first] {
     if (!first) {
@@ -339,7 +344,7 @@ consteval void append_object_keys(std::vector<char>& output, const schema_node n
     }
     first = false;
   };
-  if (node.tagged && !(may_omit && is_default_tagged(node.type))) {
+  if (node.tagged && (every || references.output || !is_default_tagged(node.type))) {
     separate();
     if (required_only) {
       append_json_string(output, tag_key_of(node.type));
@@ -348,7 +353,7 @@ consteval void append_object_keys(std::vector<char>& output, const schema_node n
     }
   }
   for (const auto& field : fields) {
-    if (may_omit && !field.required) {
+    if (!every && (references.output ? field.omit_null : !field.required)) {
       continue;
     }
     separate();
@@ -709,8 +714,10 @@ references_of(const std::meta::info type,
 }
 
 consteval std::string_view make_schema(const std::meta::info type,
-                                       const SchemaMode mode) {
+                                       const SchemaMode mode,
+                                       const bool written = false) {
   auto references = references_of(type, mode);
+  references.output = written;
   schema_keywords keywords{};
   if (!references.definitions.empty()) {
     keywords.push_back(written_keyword("$defs", [&](std::vector<char>& definitions) {
@@ -765,6 +772,12 @@ consteval std::string_view checked_input_schema() {
     return {};
   }
 }
+
+// Strict modes govern what a model writes, and the host writes a result, so a tool with
+// a strict input schema keeps a standard one for its output.
+template <typename Value, SchemaMode Mode>
+inline constexpr std::string_view output_schema_v = make_schema(
+    ^^Value, Mode == SchemaMode::strict ? SchemaMode::standard : Mode, true);
 
 template <typename Type> consteval auto object_fields() {
   constexpr std::string_view problem = keys_diagnostic<Type>();

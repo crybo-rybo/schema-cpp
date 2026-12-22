@@ -365,15 +365,13 @@ make_function_handler(std::shared_ptr<Object> object,
       });
 }
 
-// Empty view for void/Status (no output schema). Strict modes govern what a model
-// writes, and the host writes a result, so a strict tool keeps a standard one.
+// Empty view for void/Status (no output schema).
 template <std::meta::info ResultType, SchemaMode Mode>
 consteval std::string_view output_schema_of() {
   if constexpr (is_acknowledgment(ResultType)) {
     return {};
   } else {
-    constexpr auto mode = Mode == SchemaMode::strict ? SchemaMode::standard : Mode;
-    return schema_v<typename[:plain_type(result_value_type(ResultType)):], mode>;
+    return output_schema_v<typename[:plain_type(result_value_type(ResultType)):], Mode>;
   }
 }
 

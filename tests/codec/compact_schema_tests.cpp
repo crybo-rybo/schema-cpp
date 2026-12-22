@@ -205,6 +205,16 @@ TEST_CASE("compact schemas share repeated and recursive aggregates without chang
 namespace compact_schema {
 
 using Contacts = Repeated<Person>;
+// A result always has the age, so a schema for one requires it. As an input it may be
+// left out.
+constexpr std::string_view contacts_as_output =
+    R"({"$defs":{"0":{"additionalProperties":false,)"
+    R"("properties":{"name":{"minLength":1,"type":"string"},"age":{"type":"integer"}},)"
+    R"("required":["name","age"],"type":"object"}},)"
+    R"("additionalProperties":false,"properties":{)"
+    R"("first":{"$ref":"#/$defs/0","description":"A person","title":"Person"},)"
+    R"("second":{"$ref":"#/$defs/0","description":"A person","title":"Person"}},)"
+    R"("required":["first","second"],"type":"object"})";
 struct Badge {
   int age;
 };
@@ -253,7 +263,7 @@ TEST_CASE("compact tool schemas are self-contained and preserve parameter facts"
   static constexpr auto standard = schemacpp::describe<^^catalog, Session>();
   static constexpr auto described = schemacpp::describe<^^catalog, compact, Session>();
   static_assert(described[0].input_schema == schemacpp::input_schema_v<Args, compact>);
-  static_assert(described[0].output_schema == schemacpp::schema_v<Contacts, compact>);
+  static_assert(described[0].output_schema == contacts_as_output);
   static_assert(described[1].output_schema.empty());
   CHECK(described[0].input_schema.contains("Main contact"));
   CHECK(described[1].input_schema.contains("Guest"));
@@ -299,7 +309,7 @@ TEST_CASE("compact toolbox and typed tools infer the same input and output") {
   static constexpr auto described = schemacpp::describe<Roster, compact>();
   static_assert(described[0].input_schema ==
                 schemacpp::input_schema_v<Contacts, compact>);
-  static_assert(described[0].output_schema == schemacpp::schema_v<Contacts, compact>);
+  static_assert(described[0].output_schema == contacts_as_output);
   static_assert(described[1].output_schema.empty());
   const auto tools = schemacpp::bind<compact>(std::make_shared<Roster>());
   REQUIRE(tools.size() == 2);
