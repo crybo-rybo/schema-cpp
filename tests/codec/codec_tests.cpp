@@ -1589,26 +1589,24 @@ TEST_CASE("a value of the wrong JSON type is one issue, and nothing inside is re
   const auto decoded =
       decode_text<Customer>(R"({"flags":[true],"home":[],"scores":{},"work":"w"})");
   REQUIRE_FALSE(decoded);
-  CHECK(decoded.error().issues ==
-        Issues{
-            {.kind = IssueKind::wrong_type,
-             .path = {"home"},
-             .reason = "must be an object"},
-            {.kind = IssueKind::wrong_type,
-             .path = {"work"},
-             .reason = "must be an object"},
-            {.kind = IssueKind::wrong_type,
-             .path = {"scores"},
-             .reason = "must be an array"},
-            {.kind = IssueKind::wrong_size,
-             .path = {"flags"},
-             .reason = "must be an array of the declared fixed size"},
-        });
+  CHECK(decoded.error().issues == Issues{
+                                      {.kind = IssueKind::wrong_type,
+                                       .path = {"home"},
+                                       .reason = "must be an object"},
+                                      {.kind = IssueKind::wrong_type,
+                                       .path = {"work"},
+                                       .reason = "must be an object"},
+                                      {.kind = IssueKind::wrong_type,
+                                       .path = {"scores"},
+                                       .reason = "must be an array"},
+                                      {.kind = IssueKind::wrong_size,
+                                       .path = {"flags"},
+                                       .reason = "must be an array of exactly 2 items"},
+                                  });
   CHECK(decoded.error().model_message == "$.home must be an object\n"
                                          "$.work must be an object\n"
                                          "$.scores must be an array\n"
-                                         "$.flags must be an array of the declared "
-                                         "fixed size");
+                                         "$.flags must be an array of exactly 2 items");
 
   // A fixed-size array's two failures share their text but not their kind.
   const auto not_array =
@@ -1617,9 +1615,9 @@ TEST_CASE("a value of the wrong JSON type is one issue, and nothing inside is re
   CHECK(not_array.error().issues ==
         Issues{{.kind = IssueKind::wrong_type,
                 .path = {"flags"},
-                .reason = "must be an array of the declared fixed size"}});
+                .reason = "must be an array of exactly 2 items"}});
   CHECK(not_array.error().model_message ==
-        "$.flags must be an array of the declared fixed size");
+        "$.flags must be an array of exactly 2 items");
 }
 
 TEST_CASE("a variant reports its alternative's issues, or one issue for its tag") {

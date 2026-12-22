@@ -100,8 +100,7 @@ consteval std::string_view integer_limit_reason(const bool lower) {
   const auto numeric = numeric_type_of(^^Integer);
   const auto limit = lower ? integer_bound(true, numeric.lowest_magnitude)
                            : integer_bound(false, numeric.maximum);
-  return static_string((lower ? "must be at least " : "must be at most ") +
-                       bound_text(limit));
+  return static_string(keyword_rule(lower ? "minimum" : "maximum", bound_text(limit)));
 }
 
 template <typename Integer>
@@ -940,8 +939,9 @@ template <typename Sequence>
                                                     const decode_cursor& here) {
   constexpr auto kind = sequence_kind_of(^^Sequence);
   constexpr std::string_view reason =
-      kind == sequence_kind::exact ? "must be an array of the declared fixed size"
-                                   : "must be an array";
+      kind == sequence_kind::exact
+          ? static_string(fixed_size_rule(sequence_extent(^^Sequence)))
+          : "must be an array";
   // Value-initialize arrays of std::indirect, whose default constructor is explicit.
   Sequence values = Sequence();
   if (!read_structure(view, here, JsonKind::array, reason)) {
@@ -955,7 +955,7 @@ template <typename Sequence>
   } else if constexpr (kind == sequence_kind::bounded) {
     if (size > Sequence::capacity()) {
       constexpr auto limit =
-          static_string("must have at most " + counted(Sequence::capacity(), "item"));
+          static_string(keyword_rule("maxItems", decimal(Sequence::capacity())));
       return here.fail(IssueKind::wrong_size, limit);
     }
   } else if constexpr (requires { values.reserve(size); }) {
@@ -976,7 +976,7 @@ template <typename Sequence>
 template <typename Tuple, std::size_t... Index>
 [[nodiscard]] decode_result<Tuple> read_tuple(json_node view, const decode_cursor& here,
                                               std::index_sequence<Index...>) {
-  constexpr std::string_view reason = "must be an array of the declared fixed size";
+  constexpr std::string_view reason = static_string(fixed_size_rule(sizeof...(Index)));
   if (!read_structure(view, here, JsonKind::array, reason)) {
     return decode_failed<Tuple>();
   }
@@ -1030,7 +1030,9 @@ template <typename Type>
   }
   auto decoded = decode_base64(*view.string());
   if (!decoded) {
-    return here.fail(IssueKind::violated_constraint, "must be valid base64");
+    constexpr auto reason =
+        static_string(keyword_rule("contentEncoding", R"("base64")"));
+    return here.fail(IssueKind::violated_constraint, reason);
   }
   if constexpr (std::same_as<Type, std::vector<std::byte>>) {
     return std::move(*decoded);

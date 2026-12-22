@@ -501,7 +501,7 @@ TEST_CASE("the selected alternative reports its own issues at the usual paths") 
         Lines{"unknown_enumerator $ is not a declared enumerator; must be one of: "
               "fast, careful"});
   CHECK(rejection<Every>("[1,2,3]") ==
-        Lines{"wrong_size $ must be an array of the declared fixed size"});
+        Lines{"wrong_size $ must be an array of exactly 2 items"});
   CHECK(rejection<Every>(R"({"a":1,"b":true,"c":null})") ==
         Lines{"wrong_type $.a must be a boolean", "wrong_type $.c must be a boolean"});
   CHECK(rejection<Request>(R"({"id":9223372036854775808})") ==
