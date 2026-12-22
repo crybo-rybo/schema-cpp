@@ -4,7 +4,7 @@ Where this project is going, why, and what comes next. Read this before starting
 new work, and update it when a decision changes. The [guide](guide.md) says how
 the library behaves today; this page says what we want it to become.
 
-Last reviewed 2026-12-21, against v0.11.0 plus the rename to schema-cpp.
+Last reviewed 2026-12-22, against v0.11.0 plus the rename to schema-cpp.
 
 ## What this library is for
 
@@ -72,51 +72,53 @@ write structured output in schema order. What was decided:
 - **The seeds stay as they are.** Eighteen million inputs found no bug. Those
   worth keeping reach 16% more code than the seeds do, but they are 604 files, and
   the golden fixtures in `tests/fixtures/json/` already reach most of that code.
-- **One mismatch turned up**, in how a `float` meets its bound. Step 5 has it.
+- **One mismatch turned up**, in how a `float` meets its bound, and is fixed. A `float`
+  is checked as the number that `encode` writes for it, its shortest decimal, and a
+  bound that is a `float` is published and compared as that number too. So
+  `range{.min = 0.1f}` publishes `"minimum":0.1`, and `encode_checked` cannot write a
+  value that `decode` refuses. The compiler works the decimal out, at about 35 ms for
+  each such bound. A `float` default can now be published as well.
 
-### 3. Strict schemas for model providers
+### 3. Strict schemas for model providers: done
 
-The guide says schemas use a subset that model APIs accept. That does not hold
-for their strict modes. Checked against the provider docs on 2026-12-21; check
-again before building, because these rules change:
+`SchemaMode::strict` writes a schema that the strict modes of both Claude and OpenAI
+take, by their documents of 2026-12-22. The [guide](guide.md#strict-schemas) lists
+what it keeps, says in a description and refuses. **It has not been sent to either
+API.** Step 4 should start there. What was decided:
 
-| schema-cpp writes | Claude strict | OpenAI strict |
-|---|---|---|
-| `minimum`, `maximum`, `multipleOf` | error | accepted |
-| `minItems` above 1, `maxItems` | error | accepted |
-| `minLength`, `maxLength` | accepted, not enforced | accepted |
-| a map (`additionalProperties` with a schema) | error | error |
-| recursive `$defs` | error | accepted |
-| `oneOf` (titled enums) | error | not listed as supported |
-| an optional member left out of `required` | accepted | error |
-| `prefixItems` (tuples and pairs) | not listed as supported | not listed as supported |
-| `dependentRequired` (default arguments) | not listed as supported | error |
-| a root `anyOf` (`schema_v` of a variant) | not checked | error |
+- **One form for both.** It takes the narrower rule each time. A second form for
+  OpenAI alone would allow recursion and numeric bounds. A second one for Claude
+  alone could leave optional members out of `required`, which matters for its models
+  up to 5.5: they take 16 `anyOf` parameters in a request, and every `std::optional`
+  is one. Add either when a real model needs it.
+- **One wording for each rule.** `keyword_rule` words a rule from the keyword and value
+  that publish it, for the decoder and for the descriptions alike. So a description
+  says "Must be at least 1. Must be at most 50.", not "from 1 to 50". The error for a
+  fixed-size array now gives the count for the same reason.
+- **The model always supplies a member that has a default**, and the description says
+  what the default is. `null` does not stand for the default: it would mean something
+  else for an optional member, and `decode` would need a rule of its own.
+- **A default argument is refused** unless the parameter is a `std::optional`, because
+  reflection cannot read its value and so the model could not be told of it. Tools
+  written for the standard form often have one, so watch in step 4 whether this gets
+  in the way. The other choice is to require the argument and say nothing.
+- **Refused rather than approximated:** maps, `extra`, raw `Json`, recursion, tuples,
+  patches, a root that is not an object. An array of key and value objects would
+  express a map, but `decode` would then have to read a second shape of the same type.
+- **Every object is written where it is used**, because OpenAI allows nothing beside a
+  `$ref`, where a member's own description goes.
+- **A user's `keyword` goes into the description** by name and value. Claude models after
+  5.5 return an error for most keywords they do not know.
+- **Output schemas stay standard.** The host writes a result.
+- **Limits:** only nesting deeper than 10 objects is refused. The others depend on the
+  model or on the whole request, and the API reports them.
+- **`strict_schema_tests.cpp` checks the promise, not only strings.** It walks schemas for
+  a keyword outside the providers' lists, and writes documents from the schemas to see
+  that `decode` refuses one only for a rule its schema states.
 
-Sources: [Claude schema rules](https://platform.claude.com/docs/en/build-with-claude/structured-outputs/schema-rules)
-and [OpenAI structured outputs](https://developers.openai.com/api/docs/guides/structured-outputs).
-
-The idea, and the feature most worth building:
-
-- Add a strict schema form beside `SchemaMode::standard` and `compact`.
-- Where a keyword is not allowed but `decode` enforces the rule anyway, drop it
-  and state it in `description`: "Must be from 1 to 50."
-- Where nothing can be done, fail the build, naming the member: "`Args::env` is a
-  map, which strict schemas cannot express".
-- Expose the reason as text too, as `<schemacpp/diagnostics.hpp>` does.
-
-Property order depends on the provider too, by the same docs on the same date.
-OpenAI writes keys in schema order. Recent Claude models keep that order for the
-required members of a structured output, but may put an optional member anywhere
-and the members of a strict tool input in any order. So a strict form that makes
-every member `required` also fixes the order of members with defaults.
-
-Open questions:
-
-- One form that both providers accept, or one for each? Start with one, and split
-  only if a real model needs it.
-- A member with a default must be `required` for OpenAI. Should the model always
-  supply it, or may it send `null` to mean the default?
+Property order: every member is `required`, so OpenAI and the structured outputs of
+recent Claude models keep the declared order, by the same documents. The members of a
+strict tool input may come from Claude in any order.
 
 ### 4. Build something real on it
 
@@ -130,6 +132,10 @@ One edge is already known. MCP 2025-11-25 allows only an object at the root of
 schema. [SEP-2106](https://modelcontextprotocol.io/seps/2106) lifts the
 restriction in later versions. Decide whether to wrap scalars once the server
 exists.
+
+If it is an agent loop, first send each provider a strict tool and a structured
+output that use everything a strict schema may contain: a `pattern`, each `format`, a
+`title`, an `anyOf`, an empty argument object. Step 3 rests on their documents alone.
 
 ### 5. Shrink the public API before 1.0
 
@@ -146,12 +152,6 @@ exists.
   default, `encode_pretty` needs `EncodeOptions`: today it cannot keep the order.
 - **Checked output.** `encode` does not check constraints unless asked. Decide
   whether that is the right default for a library about strictness.
-- **Bounds of a `float`.** `encode_checked` can write a value that `decode` then
-  refuses, and that its own schema forbids. `range{.min = 0.1f}` publishes
-  0.10000000149011612, and `0.1f` is written `0.1`. A `multiple_of` can miss in the
-  same way on a large `float`. One fix is to publish and compare a `float` bound
-  as its shortest decimal, `0.1`. Step 3 writes bounds into descriptions, so
-  settle it by then.
 - **Tools.** `ToolSet::invoke` has six overloads. See whether fewer will do.
 - **Names.** The project is `schema-cpp`; the namespace, headers and original
   targets are `schemacpp`. Decide before 1.0 how long both spellings of the
