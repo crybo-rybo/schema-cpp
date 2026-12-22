@@ -1,6 +1,8 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -96,6 +98,30 @@ exponent_of(const std::string_view spelling) noexcept {
     }
   }
   return spelling.starts_with('-') ? -exponent : exponent;
+}
+
+// The size of a JSON number that is within the range of double, without its sign.
+[[nodiscard]] constexpr exact_decimal decimal_of(const std::string_view spelling) {
+  const auto split = std::min(spelling.find_first_of("eE"), spelling.size());
+  auto value = significand_of(spelling.substr(0, split));
+  if (value.digits.empty()) { // Zero may have any exponent.
+    return {};
+  }
+  if (split < spelling.size()) {
+    value.exponent += static_cast<int>(exponent_of(spelling.substr(split + 1)));
+  }
+  return value;
+}
+
+// shortest_decimal of a positive `value`, by the faster std::to_chars at run time.
+[[nodiscard]] constexpr exact_decimal shortest_digits(const double value) {
+  if consteval {
+    return shortest_decimal(value);
+  }
+  std::array<char, 32> text{};
+  const auto written = std::to_chars(text.data(), text.data() + text.size(), value,
+                                     std::chars_format::scientific);
+  return decimal_of({text.data(), written.ptr});
 }
 
 // Rejects numbers overflowing to inf or underflowing non-zero to 0 (ties to even).

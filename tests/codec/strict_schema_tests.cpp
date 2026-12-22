@@ -144,11 +144,38 @@ struct Annotated {
   [[= keyword{"uniqueItems", "true"}]] std::vector<std::vector<int>> rows;
 };
 
+// Annotations that a value of another type than usual can carry.
+struct Formatted {
+  [[= format{"date"}]] std::variant<int, std::string> either;
+  [[= format{"date"}]] std::optional<std::variant<int, std::string>> any;
+  [[= format{"date"}]] std::optional<std::string> maybe;
+  [[= format{"date"}]] int day{};
+  [[= keyword_string{"x-\"unit\\\n", "k\"m"}]] int distance{};
+};
+
+struct[[= skip_null]] Sparse {
+  std::optional<int> count{};
+  std::optional<std::string> note{"-"};
+};
+
+struct Filled {
+  Sparse one{};
+  std::vector<Sparse> many{Sparse{}, Sparse{.count = 2, .note = {}}};
+  std::variant<Sparse, bool> either{};
+  std::optional<Sparse> maybe{Sparse{}};
+  std::vector<std::variant<Circle, Label>> shapes{Circle{}};
+  int limit{10};
+  double ratio{0.5};
+  Region region{Region::us};
+  std::array<int, 2> pair{1, 2};
+  std::optional<int> none{};
+  std::string text{"a \"b\""};
+};
+
 namespace tools {
 [[= tool{"Search the index"}]] std::string search(
     [[ = description{"What to look for"}, = length{.max = 5} ]] std::string query,
-    const Region region, [[= skip_null]] std::optional<int> limit,
-    std::optional<bool> exact = std::nullopt) {
+    const Region region, std::optional<int> limit, std::optional<bool> exact) {
   return query + "/" + std::string{schemacpp::enumerator_name(region)} + "/" +
          (limit ? std::to_string(*limit) : "any") + (exact.value_or(false) ? "!" : "");
 }
@@ -404,14 +431,60 @@ void check_documented(const JsonRef schema) {
 
 } // namespace
 
-using Described =
-    std::tuple<Everything, Rules, Annotated, SearchArguments, PingArguments, Page>;
+using Described = std::tuple<Everything, Rules, Annotated, Formatted, Filled,
+                             SearchArguments, PingArguments, Page>;
 
 TEMPLATE_LIST_TEST_CASE("a strict schema uses only what both providers document", "",
                         Described) {
   const Parsed schema{strict_v<TestType>};
   REQUIRE(is_type(schema.root(), "object"));
   check_documented(schema.root());
+}
+
+// Checks each default that a description gives as JSON, and returns how many it gives.
+std::size_t check_defaults(const JsonRef schema) {
+  std::size_t count = 0;
+  for (const auto [key, value] : member_of(schema, "properties").members()) {
+    const auto description = value.find("description");
+    const auto text = description ? *description->string() : std::string_view{};
+    const auto start = text.rfind("Default: ");
+    if (start == std::string_view::npos) {
+      continue;
+    }
+    const auto fallback = text.substr(start + 9, text.size() - start - 10);
+    CAPTURE(key, fallback);
+    ++count;
+    if (!fallback.starts_with('"')) { // A string is shown as it reads, not as JSON.
+      REQUIRE(satisfies(Parsed{fallback}.root(), value));
+    }
+  }
+  return count;
+}
+
+TEST_CASE("a default in a description satisfies the strict schema") {
+  const Parsed filled{strict_v<Filled>};
+  CHECK(check_defaults(filled.root()) == 11);
+  const auto properties = member_of(filled.root(), "properties");
+  CHECK(member_of(member_of(properties, "one"), "description").string() ==
+        R"(Default: {"count":null,"note":"-"}.)");
+  CHECK(member_of(member_of(properties, "many"), "description").string() ==
+        R"(Default: [{"count":null,"note":"-"},{"count":2,"note":null}].)");
+}
+
+TEST_CASE("a strict schema describes an annotation where no provider documents it") {
+  const Parsed schema{strict_v<Formatted>};
+  const auto properties = member_of(schema.root(), "properties");
+  for (const auto* const name : {"either", "any", "day"}) {
+    CAPTURE(name);
+    const auto text = member_of(member_of(properties, name), "description").string();
+    CHECK(text.value().starts_with(R"(Format: "date".)"));
+  }
+  const auto maybe = member_of(member_of(properties, "maybe"), "anyOf").elements();
+  CHECK(member_of(*maybe.begin(), "format").string() == "date");
+  CHECK(member_of(member_of(properties, "distance"), "description")
+            .string()
+            .value()
+            .starts_with("X-\"unit\\\n: \"k\"m\"."));
 }
 
 TEST_CASE("what encode writes satisfies the strict schema if every member is there") {
@@ -550,6 +623,8 @@ TEST_CASE("a strict schema keeps the patterns that Claude documents") {
   CHECK(keeps_pattern<"^[A-Z]{2}(-\\d{1,3})?\\s*.+$">());
   CHECK(keeps_pattern<"\\$\\{x\\}">());
   CHECK(keeps_pattern<"\u00E9{2,}">());
+  CHECK(keeps_pattern<"[a+b][*+?{|()]*[^|]{3}[\\]\\-\\d.]?">());
+  CHECK(keeps_pattern<"^[A-Z]:\\\\[\\\\\\w]+$">());
   CHECK_FALSE(keeps_pattern<"a|b">());
   CHECK_FALSE(keeps_pattern<"(?=a)b">());
   CHECK_FALSE(keeps_pattern<"(?:a)b">());
@@ -559,6 +634,17 @@ TEST_CASE("a strict schema keeps the patterns that Claude documents") {
   CHECK_FALSE(keeps_pattern<"a{1,3}?">());
   CHECK_FALSE(keeps_pattern<"a{1,100}">());
   CHECK_FALSE(keeps_pattern<"a{,3}">());
+  CHECK_FALSE(keeps_pattern<"a{}">());
+  CHECK_FALSE(keeps_pattern<"a{,}">());
+  CHECK_FALSE(keeps_pattern<"a{1,2,3}">());
+  CHECK_FALSE(keeps_pattern<"a{1,2">());
+  CHECK_FALSE(keeps_pattern<"[a|b]|c">());
+  CHECK_FALSE(keeps_pattern<"[]">());
+  CHECK_FALSE(keeps_pattern<"[^]a">());
+  CHECK_FALSE(keeps_pattern<"[a">());
+  CHECK_FALSE(keeps_pattern<"[[:alpha:]]">());
+  CHECK_FALSE(keeps_pattern<"[\\b]">());
+  CHECK_FALSE(keeps_pattern<"a\\\\|b">());
   CHECK_FALSE(keeps_pattern<"a{3">());
   CHECK_FALSE(keeps_pattern<"\t">());
 }
@@ -603,6 +689,7 @@ template <> struct Nested<1> {
 
 namespace tools_without_schema {
 void find(std::string query, int limit = 10);
+void list(std::optional<int> limit = 10);
 void set(std::string key, std::optional<Raw> value);
 } // namespace tools_without_schema
 
@@ -651,6 +738,12 @@ TEST_CASE("a type that no strict schema describes is refused with its path and a
                "tools_without_schema::find has no strict schema: "
                "tools_without_schema::find parameter `limit`: int has a default",
                " argument, and a strict schema has the model supply every argument"},
+           // The model would send null, and never get the 10.
+           Refused{refusal_v<schemacpp::arguments_t<^^tools_without_schema::list>>,
+                   "tools_without_schema::list has no strict schema: "
+                   "tools_without_schema::list parameter `limit`: std::optional<int>",
+                   " has a default argument, and a strict schema has the model supply "
+                   "every argument and cannot tell it the default; take a struct"},
            Refused{refusal_v<schemacpp::arguments_t<^^tools_without_schema::set>>,
                    "tools_without_schema::set has no strict schema: "
                    "tools_without_schema::set parameter `value`.values[]: ",

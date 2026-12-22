@@ -4,9 +4,9 @@
 // nested sequences, tools), unchanged codec / enumerator conversions, and
 // compile-time diagnostics.
 
+#include "canonical_schema.hpp"
 #include "mentions.hpp"
 
-#include <algorithm>
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstddef>
@@ -375,8 +375,7 @@ TEST_CASE("titled enumerator schemas are valid JSON in canonical spelling") {
     CAPTURE(schema);
     const auto parsed = schemacpp::JsonView::parse(schema);
     REQUIRE(parsed);
-    // Sorting the properties moves text and changes none of it.
-    CHECK(std::ranges::is_permutation(parsed->to_json().text, schema));
+    CHECK(canonical_schema(*parsed) == schema);
   }
 }
 

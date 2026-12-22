@@ -11,10 +11,13 @@
 #include <schemacpp/annotations.hpp>
 #include <schemacpp/detail/constraints.hpp>
 #include <schemacpp/detail/failure.hpp>
+#include <schemacpp/detail/json_compact.hpp>
+#include <schemacpp/detail/json_number.hpp>
 #include <schemacpp/detail/json_text.hpp>
 #include <schemacpp/detail/model.hpp>
 #include <schemacpp/error.hpp>
 #include <string_view>
+#include <utility>
 
 // Member checks shared by decode and typed validation. Only the decoder reads
 // or coerces input. It supplies the parsed number as well as the converted
@@ -124,9 +127,40 @@ template <std::meta::info Constraint, typename Number, typename Source>
   return magnitude % multiple.odd == 0U;
 }
 
+// In whole numbers, because a double cannot hold every decimal: 2.9E22 is no multiple
+// of 3, and the double nearest to it is one. The factor is odd * 2^two_exponent, and 10
+// is 5 * 2, so both sides are compared by their fives and by their twos.
+[[nodiscard]] constexpr bool is_multiple(exact_decimal number,
+                                         const checked_multiple& multiple) {
+  if (number.digits.empty()) {
+    return true;
+  }
+  drop_trailing_zeros(number);
+  // The digits do not end in 0 now. If they need a factor of 5, they are odd.
+  const int twos = multiple.two_exponent - number.exponent;
+  if (twos >= 64 || (twos > 0 && number.exponent < 0)) {
+    return false;
+  }
+  // This stays below 10^17: a factor is exactly its shortest decimal.
+  std::uint64_t divisor = multiple.odd;
+  for (int power = number.exponent; power < 0; ++power) {
+    divisor *= 5U;
+  }
+  std::uint64_t remainder = 0;
+  std::uint64_t low_bits = 0;
+  for (const char digit : number.digits) {
+    const auto unit = static_cast<std::uint64_t>(digit - '0');
+    remainder = ((remainder * 10U) + unit) % divisor;
+    low_bits = (low_bits * 10U) + unit;
+  }
+  for (int power = number.exponent; power > 0; --power) {
+    remainder = (remainder * 5U) % divisor;
+  }
+  return remainder == 0U && (twos <= 0 || low_bits % (std::uint64_t{1} << twos) == 0U);
+}
+
 [[nodiscard]] inline bool is_parsed_multiple(const json_node view,
-                                             const checked_multiple& multiple,
-                                             const double factor) noexcept {
+                                             const checked_multiple& multiple) {
   if (const auto integer = view.signed_integer()) {
     // Signed values here are negative; parser stores non-negative as unsigned.
     return is_multiple(std::uint64_t{0} - static_cast<std::uint64_t>(*integer),
@@ -135,18 +169,35 @@ template <std::meta::info Constraint, typename Number, typename Source>
   if (const auto integer = view.unsigned_integer()) {
     return is_multiple(*integer, multiple);
   }
-  return std::fmod(*view.number(), factor) == 0.0;
+  return is_multiple(decimal_of(view.source()), multiple);
 }
 
-// A float is a multiple if the number it is written as is one.
+// A value is a multiple if the decimal written for it is one. From 2^53 up encode
+// writes the shortest digits, but in full where that is no longer and is an integer of
+// 64 bits.
 template <std::floating_point Number>
 [[nodiscard]] constexpr bool is_floating_multiple(const Number value,
-                                                  const double factor) noexcept {
-  if constexpr (std::same_as<Number, float>) {
-    return std::fmod(written_number(value), factor) == 0.0;
-  } else {
-    return std::fmod(value, factor) == 0.0;
+                                                  const checked_multiple& multiple) {
+  if (!std::isfinite(value)) {
+    return false;
   }
+  double number = value;
+  if constexpr (std::same_as<Number, float>) {
+    number = written_number(value);
+  }
+  const double magnitude = number < 0.0 ? -number : number;
+  if (magnitude < 0x1p53) {
+    const auto whole = static_cast<std::uint64_t>(magnitude);
+    if (static_cast<double>(whole) == magnitude) {
+      return is_multiple(whole, multiple);
+    }
+  }
+  auto shortest = shortest_digits(magnitude);
+  drop_trailing_zeros(shortest);
+  if (is_written_in_full(shortest) && number >= -0x1p63 && number < 0x1p64) {
+    return is_multiple(exact_decimal_of(magnitude), multiple);
+  }
+  return is_multiple(std::move(shortest), multiple);
 }
 
 // Floats from json_node check parsed then converted; `[[maybe_unused]]` Source splits
@@ -157,16 +208,16 @@ template <std::meta::info Constraint, typename Number, typename Source>
                                             const auto& here) {
   constexpr checked_multiple multiple = checked_multiple_of(Constraint, ^^Number);
   if constexpr (std::floating_point<Number> && std::same_as<Source, json_node>) {
-    if (!is_parsed_multiple(view, multiple, multiple.value.floating)) {
+    if (!is_parsed_multiple(view, multiple)) {
       here.report(IssueKind::violated_constraint, multiple.reason);
       return false;
     }
-    if (!is_floating_multiple(value, multiple.value.floating)) {
+    if (!is_floating_multiple(value, multiple)) {
       here.report(IssueKind::violated_constraint, multiple.rounded_reason);
       return false;
     }
   } else if constexpr (std::floating_point<Number>) {
-    if (!is_floating_multiple(value, multiple.value.floating)) {
+    if (!is_floating_multiple(value, multiple)) {
       here.report(IssueKind::violated_constraint, multiple.reason);
       return false;
     }

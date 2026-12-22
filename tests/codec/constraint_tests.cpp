@@ -4,16 +4,21 @@
 
 #include "mentions.hpp"
 
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <inplace_vector>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <random>
 #include <schemacpp/annotations.hpp>
 #include <schemacpp/codec.hpp>
 #include <schemacpp/detail/json_number.hpp>
@@ -88,6 +93,13 @@ struct FloatBounds {
   [[= range{.exclusive_max = 0.7f}]] float under_above{0};
   [[= range{.min = -0.1f, .max = 0x1p44}]] float far{0};
   [[= multiple_of{0.25}]] float quarter{0};
+};
+
+struct Multiples {
+  [[= multiple_of{6}]] float six{};
+  [[= multiple_of{6}]] double wide_six{};
+  [[= multiple_of{0.75}]] float step{};
+  [[= multiple_of{0.75}]] double wide_step{};
 };
 
 // Bounds between two integers, on each side of zero. The schema's verdict on an
@@ -529,6 +541,124 @@ TEST_CASE("a float is a multiple exactly when the number written for it is") {
   CHECK(rejection<Bounds>(R"({"quarter":2097152.25})") ==
         std::vector<std::string>{"violated_constraint $.quarter must be a multiple of "
                                  "0.25 even once rounded to single precision"});
+}
+
+// What can be told from the digits of a number as it is written, without dividing it:
+// whether they add up to a multiple of 3, and how they end.
+struct Written {
+  explicit Written(const std::string_view text) {
+    const auto split = std::min(text.find_first_of("eE"), text.size());
+    if (split < text.size()) {
+      exponent = std::stoi(std::string{text.substr(split + 1)});
+    }
+    bool fraction = false;
+    for (const char character : text.substr(0, split)) {
+      if (character == '.') {
+        fraction = true;
+      } else if (character != '-') {
+        digits += character;
+        exponent -= fraction ? 1 : 0;
+      }
+    }
+    while (digits.ends_with('0')) {
+      digits.pop_back();
+      ++exponent;
+    }
+  }
+
+  [[nodiscard]] bool threefold() const {
+    int sum = 0;
+    for (const char digit : digits) {
+      sum += digit - '0';
+    }
+    return sum % 3 == 0;
+  }
+  [[nodiscard]] bool of_six() const {
+    const bool even = exponent > 0 || digits.empty() || (digits.back() - '0') % 2 == 0;
+    return threefold() && exponent >= 0 && even;
+  }
+  [[nodiscard]] bool of_three_quarters() const {
+    return threefold() &&
+           (exponent >= 0 || (exponent == -1 && digits.ends_with('5')) ||
+            (exponent == -2 && (digits.ends_with("25") || digits.ends_with("75"))));
+  }
+
+  std::string digits{};
+  int exponent{};
+};
+
+template <auto Member, typename Number>
+void check_multiples(const std::vector<Number>& values, const auto& expected) {
+  std::size_t accepted = 0;
+  std::size_t mismatches = 0;
+  std::size_t written_in_full = 0;
+  for (const Number value : values) {
+    if (!std::isfinite(value)) {
+      continue;
+    }
+    Multiples model{};
+    model.*Member = value;
+    const auto text = schemacpp::encode(value).value().text;
+    const bool wanted = std::invoke(expected, Written{text});
+    // More digits than any shortest decimal has.
+    written_in_full += Written{text}.digits.size() > 17 ? 1U : 0U;
+    accepted += wanted ? 1U : 0U;
+    if ((schemacpp::encode(model, {.validate = true}).has_value() != wanted ||
+         decode_text<Multiples>(schemacpp::encode(model).value().text).has_value() !=
+             wanted) &&
+        ++mismatches <= 5) {
+      UNSCOPED_INFO(text << (wanted ? " is a multiple" : " is no multiple"));
+    }
+  }
+  CHECK(mismatches == 0);
+  CHECK(accepted > values.size() / 20);
+  CHECK(accepted < values.size() / 2);
+  CHECK((written_in_full > 0) == std::same_as<Number, double>);
+}
+
+TEST_CASE("a multiple is told from the decimal that is written") {
+  std::mt19937_64 generator{20261222};
+  std::vector<float> floats{2.9e22F, 3e22F, std::numeric_limits<float>::max()};
+  std::vector<double> doubles{2.9e22, 3e22, std::numeric_limits<double>::max()};
+  for (int sample = 0; sample < 5000; ++sample) {
+    const auto bits = generator();
+    floats.push_back(std::bit_cast<float>(static_cast<std::uint32_t>(bits)));
+    doubles.push_back(std::bit_cast<double>(bits));
+    // Near the end of what each type can count, where its last digits are lost.
+    const auto quarters = static_cast<double>(generator() % 4096) * 0.25;
+    floats.push_back(std::ldexp(1.0F, sample % 30) + static_cast<float>(quarters));
+    doubles.push_back(std::ldexp(1.0, sample % 60) + quarters);
+    doubles.push_back(std::ldexp(static_cast<double>(bits), sample % 8));
+    doubles.push_back(-doubles.back());
+  }
+  check_multiples<&Multiples::six>(floats, &Written::of_six);
+  check_multiples<&Multiples::wide_six>(doubles, &Written::of_six);
+  check_multiples<&Multiples::step>(floats, &Written::of_three_quarters);
+  check_multiples<&Multiples::wide_step>(doubles, &Written::of_three_quarters);
+}
+
+TEST_CASE("a multiple is not told from the double nearest to a decimal") {
+  // The digits of 2.9E22 add up to 11, but the nearest double is a multiple of 3.
+  static_assert(2.9e22 == 28999999999999997902848.0);
+  const auto refused = [](const std::string& member) {
+    return std::vector<std::string>{"violated_constraint $." + member +
+                                    " must be a multiple of 6"};
+  };
+  CHECK(rejection<Multiples>(R"({"six":2.9E22})") == refused("six"));
+  CHECK(rejection<Multiples>(R"({"wide_six":2.9E22})") == refused("wide_six"));
+  CHECK(rejection<Multiples>(R"({"wide_six":29000000000000000000000})") ==
+        refused("wide_six"));
+  constexpr schemacpp::EncodeOptions checked{.validate = true};
+  CHECK_FALSE(schemacpp::encode(Multiples{.six = 2.9e22F}, checked));
+  CHECK_FALSE(schemacpp::encode(Multiples{.wide_six = 2.9e22}, checked));
+
+  CHECK(schemacpp::encode(Multiples{.six = 3e22F, .wide_six = 3e22}, checked));
+  CHECK(decode_text<Multiples>(
+      R"({"six":3E22,"wide_six":30000000000000000000000.0,"step":0.750e2,"wide_step":-0E999})"));
+  // This one is a multiple as it is spelled, and is written back as 2.9E22.
+  CHECK(rejection<Multiples>(R"({"wide_six":28999999999999997902848})") ==
+        std::vector<std::string>{"violated_constraint $.wide_six must be a multiple of "
+                                 "6 even once rounded to double precision"});
 }
 
 TEST_CASE("a floating-point member's number is checked as parsed, then as stored") {

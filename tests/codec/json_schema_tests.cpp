@@ -2,7 +2,8 @@
 // is a SupportedValue wherever it sits, and decoding and encoding treat it as
 // they did before it had a schema.
 
-#include <algorithm>
+#include "canonical_schema.hpp"
+
 #include <array>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
@@ -153,9 +154,8 @@ TEST_CASE("a schema's Json positions are the empty schema, which is valid JSON")
         schemacpp::schema_v<any_json::Forum>}) {
     const auto parsed = schemacpp::JsonView::parse(schema);
     REQUIRE(parsed);
-    // A schema is spelled canonically, empty objects included: sorting its
-    // properties moves text and changes none of it.
-    CHECK(std::ranges::is_permutation(parsed->to_json().text, schema));
+    // A schema is spelled canonically, empty objects included.
+    CHECK(canonical_schema(*parsed) == schema);
   }
 }
 

@@ -298,7 +298,7 @@ consteval void append_tag_property(std::vector<char>& output,
 }
 
 consteval schema_keywords member_keywords(const field_layout& field,
-                                          const bool output) {
+                                          const schema_references& references) {
   schema_keywords keywords{};
   if (const auto text = annotated_text(field.member, ^^description)) {
     keywords.push_back({.key = "description", .value = string_value(*text)});
@@ -306,8 +306,8 @@ consteval schema_keywords member_keywords(const field_layout& field,
   // Suppress field default if an enclosing flattened member has its own initializer.
   const bool overridden = std::ranges::any_of(
       std::span{field.path, field.depth}, std::meta::has_default_member_initializer);
-  if (!output && !field.required && !field.omit_null && !overridden) {
-    if (const auto text = default_of(field.member); !text.empty()) {
+  if (!references.output && !field.required && !field.omit_null && !overridden) {
+    if (const auto text = default_of(field.member, references.strict); !text.empty()) {
       keywords.push_back({.key = "default", .value = owned_text(text)});
     }
   }
@@ -322,9 +322,8 @@ consteval schema_keywords value_keywords(const std::meta::info member) {
 
 consteval void append_field_schema(std::vector<char>& output, const field_layout& field,
                                    schema_references& references) {
-  append_schema(output, value_type_of(field.member),
-                member_keywords(field, references.output), value_keywords(field.member),
-                references);
+  append_schema(output, value_type_of(field.member), member_keywords(field, references),
+                value_keywords(field.member), references);
 }
 
 // Fields arrive in declaration order. A tagged alternative's tag precedes them, so a

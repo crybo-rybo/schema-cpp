@@ -1181,12 +1181,12 @@ schema of either form states:
 | `range`, `multiple_of`, `items`, an unsigned type, a set, a `std::array`, bytes | the rule in the description, as `decode` words it. `minItems` stays, as 0 or 1 |
 | `length` | the keywords and the rule in the description, because Claude accepts the keywords without enforcing them |
 | `pattern` | the keyword if it uses only what Claude documents: classes, groups, `*`, `+`, `?` and `{n,m}` with counts under 100. Otherwise `Pattern: "a\|b".` |
-| `format` | the keyword for `date-time`, `time`, `date`, `duration`, `email`, `hostname`, `ipv4`, `ipv6` and `uuid`. Otherwise `Format: "uri".` |
+| `format` | on a string, the keyword for `date-time`, `time`, `date`, `duration`, `email`, `hostname`, `ipv4`, `ipv6` and `uuid`. Otherwise `Format: "uri".` |
 | `deprecated`, `keyword`, `keyword_string` | `Deprecated: true.` and the like in the description |
 | titled enumerators | a plain `enum`, and `"eu" means "Europe"` in the description |
 | a `literal` | an `enum` of one value |
 | a recursive type, a map, an `extra` member, `Json`, a tuple or pair, a `patch_t`, a root that is not an object, more than 10 nested objects | does not compile |
-| a parameter with a default argument | does not compile, unless it is a `std::optional` |
+| a parameter with a default argument | does not compile |
 
 A type that has no strict schema fails to compile, with the member and what to use
 instead:
@@ -1201,13 +1201,14 @@ that has a key and a value member
 or an empty string.
 
 A strict schema has no `$ref`, so an object that is used in five places is written
-five times.
+five times, as in the standard form. That multiplies with depth: ten levels that each
+use the next one twice are too much for the compiler.
 
 A default that the compiler cannot read is not in the description, for the
 [reasons that a schema leaves out a `default`](#schemas). Neither is the value of a
-default argument, which is why such a parameter is refused. Take a struct, whose
-members can have initializers, or make the parameter a `std::optional`, for which
-the model writes `null`.
+default argument, which is why such a parameter is refused, even a `std::optional`:
+the model would write `null`, and never get the default. Take a struct, whose members
+can have initializers, or a `std::optional` parameter without a default.
 
 Say what `null` means, not what leaving the member out means, because the model
 cannot leave it out here: "Null for all documents", not "If left out, all documents".
@@ -1774,14 +1775,13 @@ status.error().message;
 `validate` goes through everything decoding goes through: optionals, vectors,
 arrays, maps, variants, nested and flattened members. It skips normalizers
 and checks every member, including one that still holds its default.
-A `double` is checked as the value it is, and a `float` as the number `encode`
-writes for it: `0.1f` is 0.10000000149011612, and is written `0.1`. A bound is
-that number too, so `range{.max = 0.1f}` publishes `"maximum":0.1`, and
-`validate`, decoding and the schema agree about every `float`. Decoding also
-checks the number as its text spelled it unless a normalizer changes it, so it
-refuses `0.10000000149011612` there. A large `float` has few digits left after the
-point: `2097152.25f` is written `2097152.2`, which is no `multiple_of{0.25}`. Use a
-`double` where that matters.
+A `float` or `double` is checked as the number `encode` writes for it: `0.1f` is
+0.10000000149011612, and is written `0.1`. A bound is that number too, so
+`range{.max = 0.1f}` publishes `"maximum":0.1`, and `validate`, decoding and the
+schema agree about every value. Decoding also checks the number as its text spelled
+it unless a normalizer changes it, so it refuses `0.10000000149011612` there. A large
+`float` has few digits left after the point: `2097152.25f` is written `2097152.2`,
+which is no `multiple_of{0.25}`. Use a `double` where that matters.
 
 `validate` accepts any type that `encode` takes. It checks constraints,
 validators and [domain conversions](#adapting-a-domain-type). It skips

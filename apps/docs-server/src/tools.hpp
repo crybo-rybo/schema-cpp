@@ -7,6 +7,7 @@
 #include <optional>
 #include <schemacpp/schemacpp.hpp>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -27,12 +28,22 @@ enum class Match : std::uint8_t {
 };
 
 inline void trim(std::string& text) {
-  text.erase(0, text.find_first_not_of(" \t\r\n"));
-  text.erase(text.find_last_not_of(" \t\r\n") + 1);
+  constexpr std::string_view blanks{" \t\r\n"};
+  const auto first = text.find_first_not_of(blanks);
+  if (first == std::string::npos) {
+    text.clear();
+    return;
+  }
+  text = text.substr(first, text.find_last_not_of(blanks) - first + 1);
 }
 
 // clang-format does not know annotations, and tears them from what they annotate.
 // clang-format off
+
+struct ListRequest {
+  [[= description{"Lists only what is below this folder. Null for everything"}]]
+  std::optional<std::string> folder{};
+};
 
 struct OutlineRequest {
   [[= description{"Path of the document, as list_documents gives it"}]]
@@ -51,7 +62,8 @@ struct SearchRequest {
   [[= description{"Path of the one document to search. Null for all documents"}]]
   std::optional<std::string> document{};
 
-  [[= description{"words: a section must have every word, anywhere in it. "
+  [[= description{"words: a section must have every word, in its heading or in "
+                  "its text above the first subsection. "
                   "phrase: a line must have the query as it is written"}]]
   Match match{Match::words};
 
@@ -99,9 +111,8 @@ public:
 
   [[= schemacpp::tool{
       "List the documents, with the title and the number of lines of each"}]]
-  schemacpp::Result<std::vector<ListedDocument>> list_documents(
-      [[= description{"Lists only what is below this folder. Null for everything"}]]
-      std::optional<std::string> folder = std::nullopt) const;
+  schemacpp::Result<std::vector<ListedDocument>>
+  list_documents(ListRequest request) const;
 
   [[= schemacpp::tool{
       "List the sections of a document, with the line and length of each"}]]

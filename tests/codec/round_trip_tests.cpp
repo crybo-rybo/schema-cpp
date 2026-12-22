@@ -39,7 +39,14 @@
 #include <variant>
 #include <vector>
 
-// Raw JSON is equal when it is the same value: encode re-spells its text.
+// Raw JSON is equal when it is the same value: encode re-spells its text. The defaulted
+// operators and the containers of the models below find this one only in the library's
+// namespace, and the library has none. If it ever gets one, delete this.
+template <typename Type>
+concept has_own_equality = requires(const Type& value) { value == value; };
+static_assert(!has_own_equality<schemacpp::Json> &&
+              !has_own_equality<schemacpp::JsonObject> &&
+              !has_own_equality<schemacpp::JsonArray>);
 namespace schemacpp {
 template <raw_json Raw> static bool operator==(const Raw& left, const Raw& right) {
   return JsonView::parse(left.text).value() == JsonView::parse(right.text).value();
