@@ -332,17 +332,15 @@ TEST_CASE("reflected codec", "[codec]") {
   const auto encoded = [&](const auto& json) {
     return json && json->text == text.text;
   };
+  // Canonical, because a payload read out of order is written that way as well.
+  const schemacpp::EncodeOptions sorted{.json = schemacpp::JsonSpelling::canonical};
   const auto decoded = [&](const auto& value) {
     return value && value->messages.size() == message_count &&
-           encoded(schemacpp::encode(*value));
+           encoded(schemacpp::encode(*value, sorted));
   };
   measure("encode", [&] { return schemacpp::encode(conversation); }, encoded);
   measure(
-      "encode, canonical Json",
-      [&] {
-        return schemacpp::encode(conversation,
-                                 {.json = schemacpp::JsonSpelling::canonical});
-      },
+      "encode, canonical Json", [&] { return schemacpp::encode(conversation, sorted); },
       encoded);
   std::string buffer{};
   buffer.reserve(text.text.size());
